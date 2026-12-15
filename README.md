@@ -19,12 +19,12 @@ Gunakan isi folder `github-pages/` (atau letakkan langsung di root repository Gi
 
 ## Cara Deploy Gratis ke GitHub Pages
 
-1. Buat repository baru di GitHub (misal: `free-ai-video-studio`).
+1. Buat repository baru di GitHub dengan nama **`Free-AI-VIDEO`**.
 2. Salin `index.html`, `style.css`, `app.js`, dan `README.md` ke root repository tersebut, lalu `git push` ke branch `main`.
 3. Buka **Settings → Pages** pada repository GitHub Anda.
 4. Di bagian **Build and deployment**, pilih **Source: Deploy from a branch**, lalu pilih branch `main` dan folder `/ (root)`, klik **Save**.
-5. Tunggu ~1 menit hingga URL GitHub Pages aktif, misalnya:
-   `https://username-anda.github.io/free-ai-video-studio/`
+5. Tunggu ~1 menit hingga URL GitHub Pages aktif di:
+   `https://username-anda.github.io/Free-AI-VIDEO/`
 
 ---
 
