@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { FileCode2, KeyRound, LogOut, User, X, Youtube } from 'lucide-react';
 import { AutopilotStudio } from './components/AutopilotStudio';
-import { EmailLoginGate, UserSession } from './components/EmailLoginGate';
+import {
+  EmailLoginGate,
+  STORAGE_SAVED_ACCOUNTS_KEY,
+  UserSession,
+} from './components/EmailLoginGate';
 import { FinalExportHub } from './components/FinalExportHub';
 import { GitHubExportModal } from './components/GitHubExportModal';
+import { ProjectHistoryView } from './components/ProjectHistoryView';
 import { SettingsModal } from './components/SettingsModal';
 import { Stage1Script } from './components/Stage1Script';
 import { Stage2Voiceover } from './components/Stage2Voiceover';
@@ -14,6 +19,8 @@ import { connectYouTubeAccount, disconnectYouTubeAccount } from './services/yout
 import {
   NoticeBanner,
   RenderResult,
+  SavedAccountProfile,
+  SavedProjectRecord,
   ScriptProject,
   SeoPackage,
   StudioConfig,
@@ -26,6 +33,8 @@ import {
 const STORAGE_SESSION_KEY = 'faivs_user_session_v1';
 const STORAGE_CONFIG_KEY = 'faivs_config_v1';
 const STORAGE_PROJECT_KEY = 'faivs_project_v1';
+const STORAGE_HISTORY_KEY = 'faivs_projects_history_v1';
+const STORAGE_KNOWN_GOOGLE_CLIENT_ID = 'faivs_known_google_client_id_v1';
 
 function getConfigStorageKey(email?: string): string {
   return email ? `${STORAGE_CONFIG_KEY}::${email.toLowerCase()}` : STORAGE_CONFIG_KEY;
@@ -33,6 +42,14 @@ function getConfigStorageKey(email?: string): string {
 
 function getProjectStorageKey(email?: string): string {
   return email ? `${STORAGE_PROJECT_KEY}::${email.toLowerCase()}` : STORAGE_PROJECT_KEY;
+}
+
+function getHistoryStorageKey(email?: string): string {
+  return email ? `${STORAGE_HISTORY_KEY}::${email.toLowerCase()}` : STORAGE_HISTORY_KEY;
+}
+
+function createProjectId(): string {
+  return `proj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 const DEFAULT_CONFIG: StudioConfig = {
@@ -59,6 +76,17 @@ const DEFAULT_PROJECT: ScriptProject = {
   scenes: [],
 };
 
+function createFreshProject(overrides?: Partial<ScriptProject>): ScriptProject {
+  return {
+    ...DEFAULT_PROJECT,
+    id: createProjectId(),
+    scenes: [],
+    titleOptions: [],
+    references: [],
+    ...overrides,
+  };
+}
+
 const EDITOR_STAGES: Array<{ id: StudioStage; label: string }> = [
   { id: 1, label: '1. Ide & Naskah' },
   { id: 2, label: '2. Voiceover' },
@@ -66,6 +94,93 @@ const EDITOR_STAGES: Array<{ id: StudioStage; label: string }> = [
   { id: 4, label: '4. Render Canvas' },
   { id: 5, label: '5. SEO & YouTube' },
 ];
+
+function loadKnownGoogleClientId(): string {
+  try {
+    const direct = localStorage.getItem(STORAGE_KNOWN_GOOGLE_CLIENT_ID);
+    if (direct && direct.trim()) return direct.trim();
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(STORAGE_CONFIG_KEY)) {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as Partial<StudioConfig> | null;
+        if (parsed?.googleClientId?.trim()) return parsed.googleClientId.trim();
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return '';
+}
+
+function saveAccountToDirectory(session: UserSession) {
+  try {
+    const raw = localStorage.getItem(STORAGE_SAVED_ACCOUNTS_KEY);
+    const existing: SavedAccountProfile[] = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(existing) ? existing : [];
+    const filtered = list.filter((a) => a?.email?.toLowerCase() !== session.email.toLowerCase());
+    const next: SavedAccountProfile[] = [
+      {
+        email: session.email.toLowerCase(),
+        name: session.name,
+        provider: session.provider,
+        lastLoginAt: session.loggedInAt,
+      },
+      ...filtered,
+    ].slice(0, 6);
+    localStorage.setItem(STORAGE_SAVED_ACCOUNTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+}
+
+function compactProjectForStorage(p: ScriptProject): ScriptProject {
+  return {
+    ...p,
+    id: p.id || createProjectId(),
+    thumbnailDataUrl: undefined,
+    scenes: Array.isArray(p.scenes)
+      ? p.scenes.filter(Boolean).map((s) => ({
+          ...s,
+          imageDataUrl: undefined,
+          audioDataUrl: undefined,
+        }))
+      : [],
+  };
+}
+
+function sanitizeProject(parsed: Partial<ScriptProject> | null | undefined): ScriptProject {
+  if (!parsed || typeof parsed !== 'object') return createFreshProject();
+  return {
+    ...DEFAULT_PROJECT,
+    id: parsed.id ? String(parsed.id) : createProjectId(),
+    seriesName: parsed.seriesName ? String(parsed.seriesName) : undefined,
+    episodeNumber: parsed.episodeNumber ? Number(parsed.episodeNumber) : undefined,
+    previousEpisodeSummary: parsed.previousEpisodeSummary
+      ? String(parsed.previousEpisodeSummary)
+      : undefined,
+    updatedAt: parsed.updatedAt ? String(parsed.updatedAt) : undefined,
+    topic: String(parsed.topic || ''),
+    aspectRatio: parsed.aspectRatio === '16:9' ? '16:9' : '9:16',
+    targetDurationSec: Number(parsed.targetDurationSec) || 45,
+    tone: String(parsed.tone || DEFAULT_PROJECT.tone),
+    language:
+      parsed.language === 'English' || parsed.language === 'Bilingual (ID + EN)'
+        ? parsed.language
+        : 'Bahasa Indonesia',
+    selectedTitle: String(parsed.selectedTitle || ''),
+    hookHeadline: String(parsed.hookHeadline || DEFAULT_PROJECT.hookHeadline),
+    thumbnailText: String(parsed.thumbnailText || DEFAULT_PROJECT.thumbnailText),
+    ctaText: String(parsed.ctaText || DEFAULT_PROJECT.ctaText),
+    visualStyle: parsed.visualStyle || 'Cinematic',
+    musicMood: parsed.musicMood || 'ambient',
+    knowledgeSummary: parsed.knowledgeSummary ? String(parsed.knowledgeSummary) : undefined,
+    scenes: Array.isArray(parsed.scenes) ? parsed.scenes.filter(Boolean) : [],
+    titleOptions: Array.isArray(parsed.titleOptions) ? parsed.titleOptions.map(String) : [],
+    references: Array.isArray(parsed.references) ? parsed.references.filter(Boolean) : [],
+  };
+}
 
 function loadInitialSession(): UserSession | null {
   try {
@@ -87,22 +202,23 @@ function loadInitialSession(): UserSession | null {
 }
 
 function loadInitialConfig(email?: string): StudioConfig {
+  const knownClientId = loadKnownGoogleClientId();
   try {
     const raw =
       localStorage.getItem(getConfigStorageKey(email)) ??
       (email ? localStorage.getItem(STORAGE_CONFIG_KEY) : null);
-    if (!raw) return DEFAULT_CONFIG;
+    if (!raw) return { ...DEFAULT_CONFIG, googleClientId: knownClientId };
     const parsed = JSON.parse(raw) as Partial<StudioConfig> | null;
-    if (!parsed || typeof parsed !== 'object') return DEFAULT_CONFIG;
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_CONFIG, googleClientId: knownClientId };
     return {
       geminiApiKey: String(parsed.geminiApiKey || ''),
       geminiModel: String(parsed.geminiModel || DEFAULT_CONFIG.geminiModel),
-      googleClientId: String(parsed.googleClientId || ''),
+      googleClientId: String(parsed.googleClientId || knownClientId || ''),
       ttsProvider: parsed.ttsProvider || 'webspeech',
       externalTtsApiKey: String(parsed.externalTtsApiKey || ''),
     };
   } catch {
-    return DEFAULT_CONFIG;
+    return { ...DEFAULT_CONFIG, googleClientId: knownClientId };
   }
 }
 
@@ -111,31 +227,51 @@ function loadInitialProject(email?: string): ScriptProject {
     const raw =
       localStorage.getItem(getProjectStorageKey(email)) ??
       (email ? localStorage.getItem(STORAGE_PROJECT_KEY) : null);
-    if (!raw) return DEFAULT_PROJECT;
-    const parsed = JSON.parse(raw) as Partial<ScriptProject> | null;
-    if (!parsed || typeof parsed !== 'object') return DEFAULT_PROJECT;
-    return {
-      ...DEFAULT_PROJECT,
-      topic: String(parsed.topic || ''),
-      aspectRatio: parsed.aspectRatio === '16:9' ? '16:9' : '9:16',
-      targetDurationSec: Number(parsed.targetDurationSec) || 45,
-      tone: String(parsed.tone || DEFAULT_PROJECT.tone),
-      language:
-        parsed.language === 'English' || parsed.language === 'Bilingual (ID + EN)'
-          ? parsed.language
-          : 'Bahasa Indonesia',
-      selectedTitle: String(parsed.selectedTitle || ''),
-      hookHeadline: String(parsed.hookHeadline || DEFAULT_PROJECT.hookHeadline),
-      thumbnailText: String(parsed.thumbnailText || DEFAULT_PROJECT.thumbnailText),
-      ctaText: String(parsed.ctaText || DEFAULT_PROJECT.ctaText),
-      visualStyle: parsed.visualStyle || 'Cinematic',
-      musicMood: parsed.musicMood || 'ambient',
-      scenes: Array.isArray(parsed.scenes) ? parsed.scenes.filter(Boolean) : [],
-      titleOptions: Array.isArray(parsed.titleOptions) ? parsed.titleOptions.map(String) : [],
-      references: Array.isArray(parsed.references) ? parsed.references.filter(Boolean) : [],
-    };
+    if (!raw) return createFreshProject();
+    return sanitizeProject(JSON.parse(raw) as Partial<ScriptProject> | null);
   } catch {
-    return DEFAULT_PROJECT;
+    return createFreshProject();
+  }
+}
+
+function loadProjectHistory(email?: string, seedProject?: ScriptProject): SavedProjectRecord[] {
+  if (!email) return [];
+  try {
+    const raw = localStorage.getItem(getHistoryStorageKey(email));
+    let list: SavedProjectRecord[] = [];
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        list = parsed
+          .filter((item) => item && typeof item === 'object' && item.project)
+          .map((item) => {
+            const p = sanitizeProject(item.project);
+            return {
+              id: String(item.id || p.id || createProjectId()),
+              seriesName: item.seriesName ? String(item.seriesName) : p.seriesName,
+              episodeNumber: item.episodeNumber ? Number(item.episodeNumber) : p.episodeNumber,
+              updatedAt: String(item.updatedAt || p.updatedAt || new Date().toISOString()),
+              project: p,
+              seo: item.seo,
+            };
+          });
+      }
+    }
+    if (list.length === 0 && seedProject && (seedProject.topic.trim() || seedProject.scenes.length > 0)) {
+      const id = seedProject.id || createProjectId();
+      list = [
+        {
+          id,
+          seriesName: seedProject.seriesName,
+          episodeNumber: seedProject.episodeNumber,
+          updatedAt: seedProject.updatedAt || new Date().toISOString(),
+          project: compactProjectForStorage({ ...seedProject, id }),
+        },
+      ];
+    }
+    return list;
+  } catch {
+    return [];
   }
 }
 
@@ -191,6 +327,11 @@ export default function App() {
   const [stage, setStage] = useState<StudioStage>(1);
   const [config, setConfig] = useState<StudioConfig>(() => loadInitialConfig(loadInitialSession()?.email));
   const [project, setProject] = useState<ScriptProject>(() => loadInitialProject(loadInitialSession()?.email));
+  const [projectHistory, setProjectHistory] = useState<SavedProjectRecord[]>(() => {
+    const s = loadInitialSession();
+    const p = loadInitialProject(s?.email);
+    return loadProjectHistory(s?.email, p);
+  });
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>({
     voiceURI: '',
     rate: 1.0,
@@ -217,6 +358,9 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(getConfigStorageKey(userSession?.email), JSON.stringify(config));
+      if (config.googleClientId.trim()) {
+        localStorage.setItem(STORAGE_KNOWN_GOOGLE_CLIENT_ID, config.googleClientId.trim());
+      }
     } catch {
       // Ignore storage write error
     }
@@ -224,24 +368,48 @@ export default function App() {
 
   useEffect(() => {
     if (!userSession?.email) return;
+    const compact = compactProjectForStorage(project);
     try {
-      const compact: ScriptProject = {
-        ...project,
-        thumbnailDataUrl: undefined,
-        scenes: project.scenes.map((s) => ({
-          ...s,
-          imageDataUrl: undefined,
-          audioDataUrl: undefined,
-        })),
-      };
       localStorage.setItem(getProjectStorageKey(userSession.email), JSON.stringify(compact));
     } catch {
       // Ignore quota exceeded
     }
-  }, [project, userSession?.email]);
+
+    if (compact.topic.trim() || compact.scenes.length > 0) {
+      const nowIso = new Date().toISOString();
+      const recordId = compact.id || createProjectId();
+      setProjectHistory((prev) => {
+        const entry: SavedProjectRecord = {
+          id: recordId,
+          seriesName: compact.seriesName,
+          episodeNumber: compact.episodeNumber,
+          updatedAt: nowIso,
+          project: { ...compact, id: recordId, updatedAt: nowIso },
+          seo: seo.title || seo.description ? seo : prev.find((x) => x.id === recordId)?.seo,
+        };
+        const next = [entry, ...prev.filter((x) => x.id !== recordId)].slice(0, 30);
+        try {
+          localStorage.setItem(getHistoryStorageKey(userSession.email), JSON.stringify(next));
+        } catch {
+          // Ignore quota exceeded
+        }
+        return next;
+      });
+    }
+  }, [project, seo, userSession?.email]);
 
   const notify = (type: NoticeBanner['type'], message: string) => {
     setNotice({ type, message });
+  };
+
+  const handleSaveGoogleClientIdFromGate = (clientId: string) => {
+    const clean = clientId.trim();
+    setConfig((prev) => ({ ...prev, googleClientId: clean }));
+    try {
+      if (clean) localStorage.setItem(STORAGE_KNOWN_GOOGLE_CLIENT_ID, clean);
+    } catch {
+      // Ignore
+    }
   };
 
   const handleLoginSuccess = (session: UserSession) => {
@@ -250,6 +418,8 @@ export default function App() {
     } catch {
       // Ignore
     }
+    saveAccountToDirectory(session);
+
     const nextConfig = loadInitialConfig(session.email);
     if (!nextConfig.googleClientId && config.googleClientId) {
       nextConfig.googleClientId = config.googleClientId;
@@ -257,14 +427,22 @@ export default function App() {
     if (!nextConfig.geminiApiKey && config.geminiApiKey) {
       nextConfig.geminiApiKey = config.geminiApiKey;
     }
+
+    const loadedProject = loadInitialProject(session.email);
+    const loadedHistory = loadProjectHistory(session.email, loadedProject);
+
     setUserSession(session);
     setConfig(nextConfig);
-    setProject(loadInitialProject(session.email));
+    setProject(loadedProject);
+    setProjectHistory(loadedHistory);
     setRenderResult(null);
     setViewMode('autopilot');
     setNotice({
       type: 'success',
-      message: `Selamat datang, ${session.email}. Ruang kerja lokal Anda siap digunakan.`,
+      message:
+        loadedHistory.length > 0
+          ? `Selamat datang kembali, ${session.email}. ${loadedHistory.length} proyek tersimpan siap dilanjutkan.`
+          : `Selamat datang, ${session.email}. Ruang kerja lokal Anda siap digunakan.`,
     });
   };
 
@@ -281,8 +459,99 @@ export default function App() {
     }
     setUserSession(null);
     setConfig(loadInitialConfig(undefined));
+    setProjectHistory([]);
     setRenderResult(null);
     setNotice(null);
+  };
+
+  const handleResumeProject = (record: SavedProjectRecord) => {
+    const restored = sanitizeProject({ ...record.project, id: record.id });
+    setProject(restored);
+    if (record.seo) {
+      setSeo(record.seo);
+    }
+    setRenderResult(null);
+    if (restored.scenes.length > 0) {
+      setViewMode('editor');
+      setStage(1);
+      notify('info', `Melanjutkan pengeditan "${restored.selectedTitle || restored.topic}".`);
+    } else {
+      setViewMode('autopilot');
+      notify('info', `Draf proyek "${restored.topic}" dimuat kembali.`);
+    }
+  };
+
+  const handleContinueSeries = (record: SavedProjectRecord) => {
+    const base = record.project;
+    const seriesName = (record.seriesName || base.seriesName || base.selectedTitle || base.topic || 'Seri Video').trim();
+    const maxEp = projectHistory.reduce((acc, item) => {
+      const s = (item.seriesName || item.project.seriesName || '').trim().toLowerCase();
+      if (s === seriesName.toLowerCase()) {
+        return Math.max(acc, item.episodeNumber || item.project.episodeNumber || 1);
+      }
+      return acc;
+    }, record.episodeNumber || base.episodeNumber || 1);
+    const nextEp = maxEp + 1;
+    const prevSummary = `${base.selectedTitle || base.topic}${base.scenes[0]?.narration ? ` — ${base.scenes[0].narration.slice(0, 110)}` : ''}`;
+
+    const nextProj = createFreshProject({
+      seriesName,
+      episodeNumber: nextEp,
+      previousEpisodeSummary: prevSummary,
+      topic: '',
+      aspectRatio: base.aspectRatio,
+      targetDurationSec: base.targetDurationSec,
+      tone: base.tone,
+      language: base.language,
+      musicMood: base.musicMood,
+      visualStyle: base.visualStyle,
+      ctaText: base.ctaText,
+    });
+
+    setProject(nextProj);
+    setSeo({
+      title: '',
+      description: '',
+      timestampsText: '',
+      tags: [],
+      hashtags: [],
+      thumbnailPrompt: '',
+    });
+    setRenderResult(null);
+    setViewMode('autopilot');
+    notify(
+      'success',
+      `Menyiapkan Episode ${nextEp} untuk seri "${seriesName}". Masukkan ide lanjutan Anda lalu jalankan Autopilot.`
+    );
+  };
+
+  const handleStartNewProject = () => {
+    setProject(createFreshProject());
+    setSeo({
+      title: '',
+      description: '',
+      timestampsText: '',
+      tags: [],
+      hashtags: [],
+      thumbnailPrompt: '',
+    });
+    setRenderResult(null);
+    setViewMode('autopilot');
+    notify('info', 'Kanvas proyek baru siap. Proyek sebelumnya tetap tersimpan aman di Riwayat & Seri.');
+  };
+
+  const handleDeleteHistoryRecord = (id: string) => {
+    if (!userSession?.email) return;
+    setProjectHistory((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      try {
+        localStorage.setItem(getHistoryStorageKey(userSession.email), JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+    notify('info', 'Proyek dihapus dari riwayat akun ini.');
   };
 
   const handleResetKeys = () => {
@@ -336,6 +605,7 @@ export default function App() {
       <StudioErrorBoundary>
         <EmailLoginGate
           savedGoogleClientId={config.googleClientId}
+          onSaveGoogleClientId={handleSaveGoogleClientIdFromGate}
           onLoginSuccess={handleLoginSuccess}
           onOpenSettings={() => setSettingsOpen(true)}
         />
@@ -377,6 +647,19 @@ export default function App() {
             >
               Autopilot FYP
               {viewMode === 'autopilot' && (
+                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('history')}
+              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'history' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              Riwayat &amp; Seri{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
+              {viewMode === 'history' && (
                 <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
               )}
             </button>
@@ -483,6 +766,15 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => setViewMode('history')}
+            className={`whitespace-nowrap shrink-0 py-1 ${
+              viewMode === 'history' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            }`}
+          >
+            Riwayat &amp; Seri
+          </button>
+          <button
+            type="button"
             onClick={() => setViewMode('editor')}
             className={`whitespace-nowrap shrink-0 py-1 ${
               viewMode === 'editor' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
@@ -527,6 +819,7 @@ export default function App() {
           <AutopilotStudio
             project={project}
             config={config}
+            recentProjects={projectHistory}
             onUpdateProject={setProject}
             onSetRenderResult={setRenderResult}
             onUpdateSeo={setSeo}
@@ -536,7 +829,22 @@ export default function App() {
               setViewMode('editor');
               setStage(1);
             }}
+            onOpenHistory={() => setViewMode('history')}
+            onResumeProject={handleResumeProject}
+            onStartNewProject={handleStartNewProject}
             onNotify={notify}
+          />
+        )}
+
+        {viewMode === 'history' && (
+          <ProjectHistoryView
+            userEmail={userSession.email}
+            activeProjectId={project.id}
+            history={projectHistory}
+            onResumeProject={handleResumeProject}
+            onContinueSeries={handleContinueSeries}
+            onDeleteRecord={handleDeleteHistoryRecord}
+            onStartNewProject={handleStartNewProject}
           />
         )}
 

@@ -1,6 +1,17 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ArrowRight, KeyRound, LockKeyhole, Mail, Play, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  KeyRound,
+  LockKeyhole,
+  Mail,
+  Play,
+  ShieldCheck,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import studioBackdropImg from '../assets/images/studio_login_backdrop_1797358269784.jpg';
+import { SavedAccountProfile } from '../types/studio';
 
 export interface UserSession {
   email: string;
@@ -11,32 +22,85 @@ export interface UserSession {
 
 interface EmailLoginGateProps {
   savedGoogleClientId?: string;
+  onSaveGoogleClientId: (clientId: string) => void;
   onLoginSuccess: (session: UserSession) => void;
   onOpenSettings: () => void;
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const STORAGE_SAVED_ACCOUNTS_KEY = 'faivs_saved_accounts_v1';
 
-function getRecentEmails(): string[] {
+function loadSavedAccounts(): SavedAccountProfile[] {
+  const byEmail = new Map<string, SavedAccountProfile>();
+
   try {
-    const emails: string[] = [];
+    const raw = localStorage.getItem(STORAGE_SAVED_ACCOUNTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((item: Partial<SavedAccountProfile>) => {
+          const email = String(item?.email || '').trim().toLowerCase();
+          if (EMAIL_REGEX.test(email)) {
+            byEmail.set(email, {
+              email,
+              name: String(item?.name || email.split('@')[0] || 'Kreator'),
+              provider: item?.provider === 'google' ? 'google' : 'email',
+              lastLoginAt: String(item?.lastLoginAt || new Date().toISOString()),
+            });
+          }
+        });
+      }
+    }
+  } catch {
+    // Ignore storage read error
+  }
+
+  try {
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
       if (k && k.startsWith('faivs_config_v1::')) {
         const email = k.replace('faivs_config_v1::', '').trim().toLowerCase();
-        if (EMAIL_REGEX.test(email) && !emails.includes(email)) {
-          emails.push(email);
+        if (EMAIL_REGEX.test(email) && !byEmail.has(email)) {
+          byEmail.set(email, {
+            email,
+            name: email.split('@')[0] || 'Kreator',
+            provider: email.endsWith('@gmail.com') ? 'google' : 'email',
+            lastLoginAt: new Date(0).toISOString(),
+          });
         }
       }
     }
-    return emails.slice(0, 3);
   } catch {
-    return [];
+    // Ignore
   }
+
+  return Array.from(byEmail.values()).slice(0, 6);
 }
+
+const GoogleLogoSvg: React.FC = () => (
+  <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+    <path
+      fill="#EA4335"
+      d="M12 5.04c1.64 0 3.11.56 4.27 1.66l3.2-3.2C17.53 1.7 14.95.67 12 .67 7.36.67 3.36 3.33 1.43 7.2l3.73 2.9C6.04 7.16 8.77 5.04 12 5.04Z"
+    />
+    <path
+      fill="#4285F4"
+      d="M23.49 12.27c0-.78-.07-1.53-.2-2.25H12v4.26h6.45c-.28 1.5-1.12 2.77-2.39 3.62l3.69 2.86c2.16-1.99 3.74-4.92 3.74-8.49Z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.16 14.9a7.17 7.17 0 0 1 0-4.56L1.43 7.44a11.33 11.33 0 0 0 0 10.36l3.73-2.9Z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 23.33c3.05 0 5.61-1.01 7.48-2.74l-3.69-2.86c-1.01.68-2.31 1.09-3.79 1.09-3.23 0-5.96-2.12-6.84-5.06L1.43 16.66C3.36 20.67 7.36 23.33 12 23.33Z"
+    />
+  </svg>
+);
 
 export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
   savedGoogleClientId,
+  onSaveGoogleClientId,
   onLoginSuccess,
   onOpenSettings,
 }) => {
@@ -46,15 +110,19 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
   const [highlightForm, setHighlightForm] = useState(false);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountProfile[]>(loadSavedAccounts);
+  const [showGoogleSetup, setShowGoogleSetup] = useState(false);
+  const [inlineClientId, setInlineClientId] = useState(savedGoogleClientId || '');
 
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const formCardRef = useRef<HTMLDivElement | null>(null);
-  const recentEmails = useMemo(() => getRecentEmails(), []);
 
-  const submitLogin = (targetEmail: string, targetName?: string) => {
+  const hasValidTypedEmail = useMemo(() => EMAIL_REGEX.test(email.trim().toLowerCase()), [email]);
+
+  const submitLogin = (targetEmail: string, targetName?: string, provider: 'email' | 'google' = 'email') => {
     const cleanEmail = targetEmail.trim().toLowerCase();
     if (!EMAIL_REGEX.test(cleanEmail)) {
-      setError('Masukkan alamat email yang valid (contoh: nama@gmail.com).');
+      setError('Masukkan alamat email atau Gmail yang valid (contoh: nama@gmail.com).');
       focusLoginForm();
       return;
     }
@@ -63,14 +131,24 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
     onLoginSuccess({
       email: cleanEmail,
       name: derivedName,
-      provider: 'email',
+      provider,
       loggedInAt: new Date().toISOString(),
     });
   };
 
   const handleEmailSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    submitLogin(email, name);
+    submitLogin(email, name, email.trim().toLowerCase().endsWith('@gmail.com') ? 'google' : 'email');
+  };
+
+  const handleRemoveSavedAccount = (targetEmail: string) => {
+    const updated = savedAccounts.filter((acc) => acc.email !== targetEmail);
+    setSavedAccounts(updated);
+    try {
+      localStorage.setItem(STORAGE_SAVED_ACCOUNTS_KEY, JSON.stringify(updated));
+    } catch {
+      // Ignore
+    }
   };
 
   const focusLoginForm = () => {
@@ -90,16 +168,19 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
       submitLogin(cleanEmail, name);
       return;
     }
+    if (savedAccounts.length === 1) {
+      const acc = savedAccounts[0];
+      submitLogin(acc.email, acc.name, acc.provider);
+      return;
+    }
     focusLoginForm();
   };
 
-  const handleGoogleSignIn = () => {
-    const cid = (savedGoogleClientId || '').trim();
+  const triggerGoogleOAuth = (clientIdOverride?: string) => {
+    const cid = (clientIdOverride ?? savedGoogleClientId ?? '').trim();
     if (!cid) {
-      onOpenSettings();
-      setError(
-        'Untuk login langsung dengan tombol Google, isi Google OAuth Client ID di Settings terlebih dahulu — atau masukkan email Anda di form sebelah.'
-      );
+      setShowGoogleSetup(true);
+      setError('');
       return;
     }
 
@@ -118,7 +199,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
     }).google?.accounts?.oauth2;
 
     if (!gAccounts) {
-      setError('Skrip Google Identity Services belum siap. Gunakan form email di atas atau muat ulang halaman.');
+      setError('Skrip Google Identity Services belum siap. Muat ulang halaman atau pilih akun Gmail tersimpan di bawah.');
       return;
     }
 
@@ -131,7 +212,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
         callback: async (resp) => {
           if (resp.error || !resp.access_token) {
             setIsGoogleLoading(false);
-            setError('Login Google dibatalkan atau gagal.');
+            setError('Login Google Gmail dibatalkan atau gagal.');
             return;
           }
           try {
@@ -158,13 +239,24 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
       client.requestAccessToken({ prompt: 'select_account' });
     } catch {
       setIsGoogleLoading(false);
-      setError('Gagal membuka jendela login Google.');
+      setError('Gagal membuka pemilih akun Google Gmail.');
     }
+  };
+
+  const handleSaveInlineClientId = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = inlineClientId.trim();
+    if (!trimmed) {
+      setError('Masukkan Google OAuth 2.0 Client ID terlebih dahulu.');
+      return;
+    }
+    onSaveGoogleClientId(trimmed);
+    setShowGoogleSetup(false);
+    triggerGoogleOAuth(trimmed);
   };
 
   return (
     <div className="relative min-h-screen flex flex-col bg-[#0B0E14] text-[#E6E9EF] overflow-x-clip">
-      {/* Subtle architectural grid & radial obsidian illumination */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(229,72,77,0.12),transparent_52%),radial-gradient(ellipse_at_bottom_left,rgba(56,189,248,0.06),transparent_50%)]"
@@ -185,7 +277,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
               Alur Produksi
             </a>
             <a href="#keunggulan-gratis" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              Mode Gratis
+              Riwayat &amp; Seri
             </a>
             <button
               type="button"
@@ -219,7 +311,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                 <span aria-hidden="true">·</span>
                 <span>100% Client-Side</span>
                 <span aria-hidden="true">·</span>
-                <span>Tanpa Biaya Server</span>
+                <span>Mendukung Video Berseri</span>
               </div>
 
               <h1
@@ -230,8 +322,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
               </h1>
 
               <p className="max-w-2xl text-base leading-relaxed text-[#9AA4B2]">
-                Riset fakta web otomatis layaknya mesin pencari, tulis naskah hook 3 detik, rakit narasi suara serta
-                visual storyboard di HTML5 Canvas, lalu unduh atau unggah langsung ke kanal Anda.
+                Masuk 1 klik lewat Google Gmail atau email Anda. Setiap akun otomatis menyimpan riwayat proyeknya sendiri sehingga video berseri dapat dilanjutkan kapan saja.
               </p>
             </div>
 
@@ -276,7 +367,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
               </div>
             </div>
 
-            {/* Clean Editorial Capability Strip (No Nested Cards) */}
+            {/* Clean Editorial Capability Strip */}
             <div
               id="alur-produksi"
               className="grid grid-cols-2 gap-6 border-t border-white/10 pt-6 sm:grid-cols-4"
@@ -288,8 +379,8 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
               </div>
               <div>
                 <p className="font-mono-tabular text-xs text-[#E5484D]">02</p>
-                <p className="mt-1 text-sm font-semibold text-white">Naskah Hook 3s</p>
-                <p className="mt-0.5 text-xs text-[#9AA4B2]">Struktur retensi &amp; CTA Subscribe</p>
+                <p className="mt-1 text-sm font-semibold text-white">Naskah &amp; Seri</p>
+                <p className="mt-0.5 text-xs text-[#9AA4B2]">Hook 3 detik &amp; lanjutan episode</p>
               </div>
               <div>
                 <p className="font-mono-tabular text-xs text-[#E5484D]">03</p>
@@ -298,8 +389,8 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
               </div>
               <div>
                 <p className="font-mono-tabular text-xs text-[#E5484D]">04</p>
-                <p className="mt-1 text-sm font-semibold text-white">Render &amp; Push</p>
-                <p className="mt-0.5 text-xs text-[#9AA4B2]">Simpan lokal atau unggah YouTube</p>
+                <p className="mt-1 text-sm font-semibold text-white">Riwayat Per Email</p>
+                <p className="mt-0.5 text-xs text-[#9AA4B2]">Lanjutkan edit atau buat seri baru</p>
               </div>
             </div>
           </section>
@@ -308,45 +399,131 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
           <section className="lg:col-span-5 flex flex-col justify-center">
             <div
               ref={formCardRef}
-              className={`rounded-2xl border bg-[#121722]/95 p-6 sm:p-8 shadow-[0_24px_70px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all duration-200 space-y-6 ${
+              className={`rounded-2xl border bg-[#121722]/95 p-6 sm:p-8 shadow-[0_24px_70px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all duration-200 space-y-5 ${
                 highlightForm
                   ? 'border-[#E5484D] ring-2 ring-[#E5484D]/35'
                   : 'border-white/15'
               }`}
             >
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-[#E5484D]">Akses Ruang Kerja Pribadi</p>
+                <p className="text-xs font-medium text-[#E5484D]">Akses Ruang Kerja &amp; Riwayat Proyek</p>
                 <h2 className="font-display text-2xl font-bold tracking-tight text-white">
                   Masuk ke Studio Kreator
                 </h2>
                 <p className="text-sm text-[#9AA4B2]">
-                  Gunakan email Anda untuk memisahkan riwayat proyek, preferensi format, dan kunci API secara lokal.
+                  Pilih akun Google Gmail Anda atau masuk sekali dengan email agar proyek tersimpan rapi per akun.
                 </p>
               </div>
 
-              {recentEmails.length > 0 && (
-                <div className="space-y-2 border-b border-white/10 pb-4">
-                  <p className="text-xs font-medium text-[#9AA4B2]">Akun tersimpan di browser ini:</p>
-                  <div className="flex flex-wrap gap-2">
-                    {recentEmails.map((savedEmail) => (
+              {/* Primary Google Gmail One-Click Button */}
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={isGoogleLoading}
+                  onClick={() => triggerGoogleOAuth()}
+                  className="w-full inline-flex items-center justify-center gap-3 rounded-xl border border-white/20 bg-white px-5 py-3.5 text-sm font-semibold text-[#0B0E14] shadow-[0_10px_28px_rgba(255,255,255,0.12)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F3F4F6] disabled:opacity-60"
+                >
+                  <GoogleLogoSvg />
+                  <span>{isGoogleLoading ? 'Membuka Google Gmail...' : 'Masuk dengan Google (Gmail)'}</span>
+                </button>
+
+                {showGoogleSetup && (
+                  <form
+                    onSubmit={handleSaveInlineClientId}
+                    className="rounded-xl border border-white/15 bg-[#0B0E14] p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs leading-relaxed text-[#9AA4B2]">
+                        Agar tombol pop-up Google Gmail aktif di situs statis ini, tempel{' '}
+                        <span className="text-white font-medium">Google OAuth Client ID</span> sekali saja (atau pilih akun tersimpan di bawah):
+                      </p>
                       <button
-                        key={savedEmail}
                         type="button"
-                        onClick={() => submitLogin(savedEmail)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white transition-colors"
+                        onClick={() => setShowGoogleSetup(false)}
+                        aria-label="Tutup form Client ID"
+                        className="text-[#9AA4B2] hover:text-white"
                       >
-                        <UserCheck className="h-3.5 w-3.5 text-[#E5484D]" />
-                        <span className="max-w-[200px] truncate">{savedEmail}</span>
+                        <X className="h-4 w-4" />
                       </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={inlineClientId}
+                      onChange={(e) => setInlineClientId(e.target.value)}
+                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                      className="w-full rounded-lg border border-white/15 bg-[#121722] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="text-xs text-[#9AA4B2] underline underline-offset-2 hover:text-white"
+                      >
+                        Buka Panduan di Settings
+                      </button>
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#F2555A]"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Simpan &amp; Lanjut Google
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              {/* Quick 1-Click Saved Gmail / Email Accounts (No Retyping!) */}
+              {savedAccounts.length > 0 && (
+                <div className="space-y-2 border-t border-white/10 pt-4">
+                  <p className="text-xs font-medium text-[#9AA4B2]">
+                    Masuk cepat 1 klik (tidak perlu ketik ulang email):
+                  </p>
+                  <div className="space-y-2">
+                    {savedAccounts.map((acc) => (
+                      <div
+                        key={acc.email}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-white/12 bg-[#0B0E14] px-3 py-2 hover:border-[#E5484D]/60 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => submitLogin(acc.email, acc.name, acc.provider)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
+                          {acc.provider === 'google' || acc.email.endsWith('@gmail.com') ? (
+                            <GoogleLogoSvg />
+                          ) : (
+                            <UserCheck className="h-4 w-4 text-[#E5484D] shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-white">{acc.name}</p>
+                            <p className="truncate text-[11px] text-[#9AA4B2]">{acc.email}</p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSavedAccount(acc.email)}
+                          title="Hapus akun dari daftar cepat"
+                          className="shrink-0 rounded p-1 text-[#6C7687] hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 </div>
               )}
 
-              <form onSubmit={handleEmailSubmit} className="space-y-4">
+              <div className="relative flex items-center">
+                <div className="flex-grow border-t border-white/10" />
+                <span className="mx-3 text-xs text-[#6C7687]">atau tulis email baru</span>
+                <div className="flex-grow border-t border-white/10" />
+              </div>
+
+              <form onSubmit={handleEmailSubmit} className="space-y-3.5">
                 <div>
                   <label htmlFor="login-email" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
-                    Alamat Email
+                    Alamat Gmail / Email
                   </label>
                   <div className="relative">
                     <Mail className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-[#6C7687]" />
@@ -366,7 +543,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
 
                 <div>
                   <label htmlFor="login-name" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                    Nama Kreator atau Channel (Opsional)
+                    Nama Kreator / Channel (Opsional)
                   </label>
                   <input
                     id="login-name"
@@ -375,7 +552,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Contoh: Studio Edukasi ID"
                     autoComplete="name"
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none transition-colors"
+                    className="w-full rounded-xl border border-white/12 bg-[#0B0E14] px-4 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -388,50 +565,33 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#E5484D] px-6 py-3.5 text-sm font-semibold text-white shadow-[0_12px_32px_rgba(229,72,77,0.38)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F2555A] hover:shadow-[0_16px_36px_rgba(229,72,77,0.48)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5484D]"
-                >
-                  <span>Masuk dengan Email</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
+                <div className="flex gap-2.5">
+                  <button
+                    type="submit"
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#E5484D] px-5 py-3 text-sm font-semibold text-white shadow-[0_12px_32px_rgba(229,72,77,0.38)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F2555A] whitespace-nowrap"
+                  >
+                    <span>Masuk dengan Email</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    title="Atur API Key & Google Client ID"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#0B0E14] px-3.5 py-3 text-xs font-medium text-[#E6E9EF] hover:border-white/25 hover:text-white whitespace-nowrap shrink-0"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-[#9AA4B2]" />
+                    <span>Settings</span>
+                  </button>
+                </div>
               </form>
 
-              <div className="relative flex items-center">
-                <div className="flex-grow border-t border-white/10" />
-                <span className="mx-3 text-xs text-[#6C7687]">atau lanjutkan dengan</span>
-                <div className="flex-grow border-t border-white/10" />
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  disabled={isGoogleLoading}
-                  onClick={handleGoogleSignIn}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-[#181E2C] px-4 py-3 text-xs font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-50 whitespace-nowrap"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#E5484D]" />
-                  <span>{isGoogleLoading ? 'Menghubungkan...' : 'Google OAuth'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-[#0B0E14] px-4 py-3 text-xs font-medium text-[#E6E9EF] transition-colors hover:border-white/25 hover:text-white whitespace-nowrap"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-[#9AA4B2]" />
-                  <span>Atur API Key</span>
-                </button>
-              </div>
-
-              <div id="keunggulan-gratis" className="border-t border-white/10 pt-5 space-y-2 text-xs text-[#9AA4B2]">
+              <div id="keunggulan-gratis" className="border-t border-white/10 pt-4 space-y-1.5 text-xs text-[#9AA4B2]">
                 <div className="flex items-center gap-2 font-medium text-white">
                   <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span>Gratis Permanen (Opsi B) · Tanpa Kartu Kredit</span>
+                  <span>Gratis Permanen (Opsi B) · Riwayat Proyek Tersimpan Per Email</span>
                 </div>
                 <p className="leading-relaxed">
-                  Seluruh proses berjalan langsung di browser Anda tanpa server berbayar. Anda tetap bisa meriset topik
-                  dan merender video tanpa API Key, atau menambahkan Gemini Free Tier Key pribadi kapan saja.
+                  Setiap akun menyimpan riwayat video &amp; seri masing-masing di browser Anda agar mudah dilanjutkan ke episode berikutnya.
                 </p>
               </div>
             </div>
@@ -442,7 +602,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
       {/* Quiet Footer */}
       <footer className="relative z-10 border-t border-white/10 bg-[#0B0E14] py-5 pb-24 sm:pb-6">
         <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-4 px-4 text-xs text-[#9AA4B2] sm:px-8">
-          <span>Free AI Video Studio · Workspace Lokal Terisolasi Per Email</span>
+          <span>Free AI Video Studio · Workspace &amp; Riwayat Proyek Per Email</span>
           <span className="inline-flex items-center gap-1.5">
             <LockKeyhole className="h-3.5 w-3.5 text-[#6C7687]" />
             Zero Hardcoded Secrets
@@ -458,7 +618,13 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
           className="group inline-flex items-center gap-2.5 rounded-xl border border-white/20 bg-[#E5484D] px-5 py-3 text-sm font-semibold text-white shadow-[0_18px_42px_rgba(229,72,77,0.48)] backdrop-blur-md transition-all duration-200 hover:-translate-y-1 hover:bg-[#F2555A] hover:shadow-[0_22px_48px_rgba(229,72,77,0.62)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white whitespace-nowrap shrink-0"
         >
           <LockKeyhole className="h-4 w-4 shrink-0" />
-          <span>{EMAIL_REGEX.test(email.trim().toLowerCase()) ? 'Masuk Sekarang' : 'Log In Studio'}</span>
+          <span>
+            {hasValidTypedEmail
+              ? 'Masuk Sekarang'
+              : savedAccounts.length === 1
+                ? `Masuk (${savedAccounts[0].name})`
+                : 'Log In Studio'}
+          </span>
           <ArrowRight className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
         </button>
       </div>

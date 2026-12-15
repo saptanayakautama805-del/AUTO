@@ -178,12 +178,19 @@ export interface GeneratedScriptResult {
   scenes: SceneSegment[];
 }
 
+export interface SeriesContextInput {
+  seriesName?: string;
+  episodeNumber?: number;
+  previousEpisodeSummary?: string;
+}
+
 export function buildViralTemplateFallback(params: {
   topic: string;
   aspectRatio: AspectRatio;
   targetDurationSec: number;
   language: string;
   knowledge?: KnowledgeBrief;
+  seriesContext?: SeriesContextInput;
 }): GeneratedScriptResult {
   const topicLabel = params.topic.trim() || 'Rahasia Produktivitas Harian';
   const isEnglish = params.language === 'English';
@@ -191,6 +198,11 @@ export function buildViralTemplateFallback(params: {
   const sceneDur = isShorts
     ? Math.max(4, Math.round(params.targetDurationSec / 5))
     : Math.max(8, Math.round(params.targetDurationSec / 5));
+
+  const epNum = params.seriesContext?.episodeNumber;
+  const seriesLabel = params.seriesContext?.seriesName?.trim();
+  const epPrefixId = seriesLabel ? `[${seriesLabel} · Ep ${epNum || 2}] ` : '';
+  const epPrefixEn = seriesLabel ? `[${seriesLabel} · Ep ${epNum || 2}] ` : '';
 
   const facts = params.knowledge?.keyFacts ?? [];
   const f1 = facts[0] || '';
@@ -202,23 +214,25 @@ export function buildViralTemplateFallback(params: {
   if (isEnglish) {
     return {
       titleOptions: [
-        `The Real Truth About ${topicLabel}`,
-        `How ${topicLabel} Actually Works (Explained Clearly)`,
-        `What Most People Miss About ${topicLabel}`,
+        `${epPrefixEn}The Real Truth About ${topicLabel}`,
+        `${epPrefixEn}How ${topicLabel} Actually Works`,
+        `${epPrefixEn}What Most People Miss About ${topicLabel}`,
       ],
-      hookHeadline: 'HERE IS THE REAL TRUTH',
-      thumbnailText: topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'DEEP DIVE',
-      ctaText: 'Subscribe for smart breakdowns',
+      hookHeadline: seriesLabel ? `PART ${epNum || 2}: THE NEXT STEP` : 'HERE IS THE REAL TRUTH',
+      thumbnailText: seriesLabel
+        ? `EP ${epNum || 2}: ${(topicLabel.split(/\s+/).slice(0, 2).join(' ') || 'SERIES').toUpperCase()}`
+        : topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'DEEP DIVE',
+      ctaText: 'Subscribe for the next episode',
       knowledgeSummary: params.knowledge?.summary,
       references: refs,
       scenes: [
         {
           id: `scene-${Date.now()}-1`,
           role: 'hook',
-          title: '3-Second Hook',
+          title: seriesLabel ? `Episode ${epNum || 2} Hook` : '3-Second Hook',
           narration: f1
-            ? `Wait—did you know this about ${topicLabel}? ${f1}`
-            : `Most people misunderstand ${topicLabel}, and that single gap changes everything. Here is how it really works.`,
+            ? `${seriesLabel ? `Continuing ${seriesLabel} in Episode ${epNum || 2}: ` : ''}Did you know this about ${topicLabel}? ${f1}`
+            : `${seriesLabel ? `Welcome back to Episode ${epNum || 2} of ${seriesLabel}. ` : ''}Most people misunderstand ${topicLabel}, and that gap changes everything.`,
           durationSec: Math.min(8, sceneDur),
           visualHint: 'Dramatic focal shot introducing the core question',
           visualPrompt: `Dramatic cinematic focal shot illustrating ${topicLabel}, moody studio lighting, sharp detail`,
@@ -271,23 +285,25 @@ export function buildViralTemplateFallback(params: {
 
   return {
     titleOptions: [
-      `Penjelasan Lengkap & Fakta Penting ${topicLabel}`,
-      `Mengapa ${topicLabel} Penting Dipahami? Ini Fakta Utamanya`,
-      `Membedah ${topicLabel} Secara Jelas & Mudah Dipahami`,
+      `${epPrefixId}Penjelasan Lengkap & Fakta Penting ${topicLabel}`,
+      `${epPrefixId}Mengapa ${topicLabel} Penting Dipahami?`,
+      `${epPrefixId}Membedah ${topicLabel} Secara Jelas`,
     ],
-    hookHeadline: 'FAKTA PENTING YANG JARANG DIBAHAS',
-    thumbnailText: topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS',
-    ctaText: 'Subscribe & nyalakan loncengnya',
+    hookHeadline: seriesLabel ? `LANJUTAN SERI EPISODE ${epNum || 2}` : 'FAKTA PENTING YANG JARANG DIBAHAS',
+    thumbnailText: seriesLabel
+      ? `EP ${epNum || 2} · ${(topicLabel.split(/\s+/).slice(0, 2).join(' ') || 'LANJUTAN').toUpperCase()}`
+      : topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS',
+    ctaText: 'Subscribe untuk episode berikutnya',
     knowledgeSummary: params.knowledge?.summary,
     references: refs,
     scenes: [
       {
         id: `scene-${Date.now()}-1`,
         role: 'hook',
-        title: 'Hook 3 Detik Pertama',
+        title: seriesLabel ? `Hook Episode ${epNum || 2}` : 'Hook 3 Detik Pertama',
         narration: f1
-          ? `Tahukah Anda fakta penting soal ${topicLabel}? ${f1}`
-          : `Banyak orang sering mendengar tentang ${topicLabel}, tetapi jarang memahami inti cara kerjanya. Simak ringkasannya berikut ini.`,
+          ? `${seriesLabel ? `Melanjutkan seri ${seriesLabel} di Episode ${epNum || 2}: ` : ''}Tahukah Anda fakta penting soal ${topicLabel}? ${f1}`
+          : `${seriesLabel ? `Selamat datang di Episode ${epNum || 2} seri ${seriesLabel}. ` : ''}Banyak orang sering mendengar tentang ${topicLabel}, tetapi jarang memahami inti cara kerjanya. Simak lanjutan pembahasannya berikut ini.`,
         durationSec: Math.min(8, sceneDur),
         visualHint: 'Visual pembuka kontras tinggi yang memicu rasa penasaran',
         visualPrompt: `Dramatic cinematic focal shot symbolizing ${topicLabel}, moody studio lighting, sharp detail`,
@@ -347,6 +363,7 @@ export async function generateScriptWithGemini(params: {
   tone: string;
   language: string;
   knowledge?: KnowledgeBrief;
+  seriesContext?: SeriesContextInput;
 }): Promise<GeneratedScriptResult> {
   const isShorts = params.aspectRatio === '9:16' || params.targetDurationSec <= 60;
   const recommendedScenes = Math.max(4, Math.min(9, Math.round(params.targetDurationSec / (isShorts ? 9 : 14))));
@@ -357,6 +374,10 @@ export async function generateScriptWithGemini(params: {
         .join('\n')}`
     : '';
 
+  const seriesPromptNote = params.seriesContext?.seriesName
+    ? `\nKONTEKS VIDEO BERSERI:\n- Nama Seri: ${params.seriesContext.seriesName}\n- Nomor Episode Sekarang: Episode ${params.seriesContext.episodeNumber || 2}\n- Ringkasan Episode Sebelumnya: ${params.seriesContext.previousEpisodeSummary || 'Pembahasan pengantar seri ini'}\nPastikan Hook membuka kesinambungan dari episode sebelumnya tanpa mengulang materi yang sudah dibahas, dan CTA mengajak menonton episode berikutnya.`
+    : '';
+
   const prompt = `Anda adalah YouTube Growth Strategist, periset ensiklopedis setara Google, dan sutradara visual.
 Gunakan pengetahuan faktual mendalam (termasuk Google Search grounding bila tersedia) untuk membuat paket naskah video yang AKURAT secara ilmiah/faktual sekaligus dirancang agar retensi tinggi, klik tinggi (CTR), dan layak masuk FYP / Rekomendasi YouTube—sekalipun topiknya sangat sulit, teknis, atau kompleks:
 - Topik: "${params.topic}"
@@ -364,7 +385,7 @@ Gunakan pengetahuan faktual mendalam (termasuk Google Search grounding bila ters
 - Estimasi Total Durasi: ${params.targetDurationSec} detik (pecah menjadi ${recommendedScenes} segmen)
 - Gaya Bahasa / Tone: ${params.tone}
 - Bahasa Naskah: ${params.language}
-${knowledgeContext}
+${knowledgeContext}${seriesPromptNote}
 
 ATURAN KUALITAS & STRATEGI FYP:
 1. Terjemahkan konsep sulit/teknis menjadi penjelasan yang jernih, faktual, dan mudah dicerna penonton awam tanpa kehilangan akurasi.

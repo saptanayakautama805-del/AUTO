@@ -2,7 +2,7 @@ export type AspectRatio = '16:9' | '9:16';
 
 export type StudioStage = 1 | 2 | 3 | 4 | 5;
 
-export type StudioViewMode = 'autopilot' | 'editor' | 'export';
+export type StudioViewMode = 'autopilot' | 'history' | 'editor' | 'export';
 
 export type MusicMood = 'ambient' | 'lofi' | 'upbeat' | 'none';
 
@@ -50,6 +50,11 @@ export interface KnowledgeReference {
 }
 
 export interface ScriptProject {
+  id?: string;
+  seriesName?: string;
+  episodeNumber?: number;
+  previousEpisodeSummary?: string;
+  updatedAt?: string;
   topic: string;
   aspectRatio: AspectRatio;
   targetDurationSec: number;
@@ -66,6 +71,22 @@ export interface ScriptProject {
   knowledgeSummary?: string;
   references?: KnowledgeReference[];
   scenes: SceneSegment[];
+}
+
+export interface SavedProjectRecord {
+  id: string;
+  seriesName?: string;
+  episodeNumber?: number;
+  updatedAt: string;
+  project: ScriptProject;
+  seo?: SeoPackage;
+}
+
+export interface SavedAccountProfile {
+  email: string;
+  name: string;
+  provider: 'email' | 'google';
+  lastLoginAt: string;
 }
 
 export interface VoiceSettings {

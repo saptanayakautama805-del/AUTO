@@ -28,6 +28,7 @@ import {
   AspectRatio,
   MusicMood,
   RenderResult,
+  SavedProjectRecord,
   SceneSegment,
   ScriptProject,
   SeoPackage,
@@ -38,12 +39,16 @@ import {
 interface AutopilotStudioProps {
   project: ScriptProject;
   config: StudioConfig;
+  recentProjects?: SavedProjectRecord[];
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onSetRenderResult: (res: RenderResult | null) => void;
   onUpdateSeo: (seo: SeoPackage) => void;
   onCompleteToExport: () => void;
   onOpenSettings: () => void;
   onOpenEditor: () => void;
+  onOpenHistory?: () => void;
+  onResumeProject?: (record: SavedProjectRecord) => void;
+  onStartNewProject?: () => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
 }
 
@@ -150,12 +155,16 @@ async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, styl
 export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   project,
   config,
+  recentProjects = [],
   onUpdateProject,
   onSetRenderResult,
   onUpdateSeo,
   onCompleteToExport,
   onOpenSettings,
   onOpenEditor,
+  onOpenHistory,
+  onResumeProject,
+  onStartNewProject,
   onNotify,
 }) => {
   const [isRunning, setIsRunning] = useState(false);
@@ -207,6 +216,14 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       setActiveLog('Menyusun naskah faktual + hook 3 detik, judul high-CTR, dan CTA...');
       let workingProject: ScriptProject = { ...project };
 
+      const seriesContext = project.seriesName?.trim()
+        ? {
+            seriesName: project.seriesName.trim(),
+            episodeNumber: project.episodeNumber || 1,
+            previousEpisodeSummary: project.previousEpisodeSummary,
+          }
+        : undefined;
+
       if (config.geminiApiKey.trim()) {
         try {
           const generated = await generateScriptWithGemini({
@@ -218,6 +235,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             tone: project.tone,
             language: project.language,
             knowledge,
+            seriesContext,
           });
           workingProject = {
             ...workingProject,
@@ -239,6 +257,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             targetDurationSec: project.targetDurationSec,
             language: project.language,
             knowledge,
+            seriesContext,
           });
           workingProject = {
             ...workingProject,
@@ -259,6 +278,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           targetDurationSec: project.targetDurationSec,
           language: project.language,
           knowledge,
+          seriesContext,
         });
         workingProject = {
           ...workingProject,
@@ -493,21 +513,95 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenEditor}
-          disabled={isRunning}
-          className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-4 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap shrink-0"
-        >
-          <SlidersHorizontal className="h-4 w-4 text-[#9AA4B2]" />
-          Mode Edit Detail Per Tahap
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onStartNewProject && (
+            <button
+              type="button"
+              onClick={onStartNewProject}
+              disabled={isRunning}
+              className="rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap"
+            >
+              + Proyek Baru
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenEditor}
+            disabled={isRunning}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-4 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <SlidersHorizontal className="h-4 w-4 text-[#9AA4B2]" />
+            Mode Edit Detail Per Tahap
+          </button>
+        </div>
       </div>
+
+      {/* Quick Recent Projects Strip per Email */}
+      {recentProjects.length > 0 && onResumeProject && onOpenHistory && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121722] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="font-medium text-[#9AA4B2]">Lanjutkan proyek tersimpan:</span>
+            {recentProjects.slice(0, 3).map((rec) => {
+              const label = rec.project.selectedTitle || rec.project.topic || 'Proyek Tanpa Judul';
+              const sLabel = rec.seriesName || rec.project.seriesName;
+              const epLabel = rec.episodeNumber || rec.project.episodeNumber;
+              return (
+                <button
+                  key={rec.id}
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => onResumeProject(rec)}
+                  className="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-left text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white transition-colors max-w-[260px] truncate"
+                >
+                  {sLabel ? `[${sLabel} Ep ${epLabel || 1}] ` : ''}
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className="text-xs font-semibold text-[#E5484D] hover:text-[#F2555A] whitespace-nowrap"
+          >
+            Lihat Semua Riwayat &amp; Seri →
+          </button>
+        </div>
+      )}
 
       {/* Main Two-Column Studio Workspace */}
       <div className="grid gap-6 lg:grid-cols-12 items-start">
         {/* Left: 2-Step Express Studio */}
         <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-6">
+          {project.seriesName && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E5484D]/35 bg-[#0B0E14] px-4 py-3 text-xs">
+              <div>
+                <p className="font-semibold text-white">
+                  Mode Video Berseri · {project.seriesName} · Episode {project.episodeNumber || 1}
+                </p>
+                {project.previousEpisodeSummary && (
+                  <p className="mt-0.5 text-[#9AA4B2]">
+                    Melanjutkan dari: {project.previousEpisodeSummary}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    seriesName: undefined,
+                    episodeNumber: undefined,
+                    previousEpisodeSummary: undefined,
+                  }))
+                }
+                className="text-[#9AA4B2] underline underline-offset-2 hover:text-white whitespace-nowrap"
+              >
+                Lepas Seri
+              </button>
+            </div>
+          )}
+
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
               <label htmlFor="autopilot-topic" className="text-sm font-semibold text-white">
@@ -586,6 +680,47 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
             {showAdvanced && (
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="autopilot-series-name" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Nama Seri Video (Opsional)
+                  </label>
+                  <input
+                    id="autopilot-series-name"
+                    type="text"
+                    disabled={isRunning}
+                    value={project.seriesName || ''}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        seriesName: e.target.value,
+                        episodeNumber: e.target.value ? prev.episodeNumber || 1 : undefined,
+                      }))
+                    }
+                    placeholder="Contoh: Belajar Kuantum"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-episode-num" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Nomor Episode
+                  </label>
+                  <input
+                    id="autopilot-episode-num"
+                    type="number"
+                    min={1}
+                    disabled={isRunning || !project.seriesName}
+                    value={project.episodeNumber || 1}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        episodeNumber: Math.max(1, Number(e.target.value) || 1),
+                      }))
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white disabled:opacity-50 focus:border-[#E5484D] focus:outline-none"
+                  />
+                </div>
+
                 <div>
                   <label htmlFor="autopilot-duration" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
                     Durasi Kustom

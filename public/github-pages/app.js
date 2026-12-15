@@ -4,6 +4,9 @@
   const STORAGE_SESSION_KEY = 'faivs_user_session_v1';
   const STORAGE_CONFIG_KEY = 'faivs_config_v1';
   const STORAGE_PROJECT_KEY = 'faivs_project_v1';
+  const STORAGE_HISTORY_KEY = 'faivs_projects_history_v1';
+  const STORAGE_SAVED_ACCOUNTS_KEY = 'faivs_saved_accounts_v1';
+  const STORAGE_KNOWN_GOOGLE_CLIENT_ID = 'faivs_known_google_client_id_v1';
   const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   const YOUTUBE_SCOPES =
     'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
@@ -21,6 +24,10 @@
   };
 
   const DEFAULT_PROJECT = {
+    id: '',
+    seriesName: '',
+    episodeNumber: 1,
+    previousEpisodeSummary: '',
     topic: '',
     aspectRatio: '9:16',
     targetDurationSec: 45,
@@ -37,12 +44,67 @@
     scenes: [],
   };
 
+  function createProjectId() {
+    return 'proj-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function createFreshProject(overrides) {
+    return {
+      ...DEFAULT_PROJECT,
+      id: createProjectId(),
+      scenes: [],
+      titleOptions: [],
+      ...(overrides || {}),
+    };
+  }
+
   function getConfigKey(email) {
     return email ? STORAGE_CONFIG_KEY + '::' + String(email).toLowerCase() : STORAGE_CONFIG_KEY;
   }
 
   function getProjectKey(email) {
     return email ? STORAGE_PROJECT_KEY + '::' + String(email).toLowerCase() : STORAGE_PROJECT_KEY;
+  }
+
+  function getHistoryKey(email) {
+    return email ? STORAGE_HISTORY_KEY + '::' + String(email).toLowerCase() : STORAGE_HISTORY_KEY;
+  }
+
+  function loadKnownGoogleClientId() {
+    try {
+      const direct = localStorage.getItem(STORAGE_KNOWN_GOOGLE_CLIENT_ID);
+      if (direct && direct.trim()) return direct.trim();
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf(STORAGE_CONFIG_KEY) === 0) {
+          const raw = localStorage.getItem(k);
+          if (!raw) continue;
+          const p = JSON.parse(raw);
+          if (p && p.googleClientId && String(p.googleClientId).trim()) return String(p.googleClientId).trim();
+        }
+      }
+    } catch {}
+    return '';
+  }
+
+  function saveAccountDirectory(session) {
+    try {
+      const raw = localStorage.getItem(STORAGE_SAVED_ACCOUNTS_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(list) ? list : [];
+      const filtered = arr.filter(function (a) {
+        return a && a.email && a.email.toLowerCase() !== session.email.toLowerCase();
+      });
+      const next = [
+        {
+          email: session.email.toLowerCase(),
+          name: session.name,
+          provider: session.provider,
+          lastLoginAt: session.loggedInAt,
+        },
+      ].concat(filtered).slice(0, 6);
+      localStorage.setItem(STORAGE_SAVED_ACCOUNTS_KEY, JSON.stringify(next));
+    } catch {}
   }
 
   function loadSession() {
@@ -63,13 +125,15 @@
   }
 
   const initialSession = loadSession();
+  const initialProj = loadProject(initialSession && initialSession.email);
 
   const state = {
     session: initialSession,
     view: 'autopilot',
     editorTab: 1,
     config: loadConfig(initialSession && initialSession.email),
-    project: loadProject(initialSession && initialSession.email),
+    project: initialProj,
+    history: loadHistory(initialSession && initialSession.email, initialProj),
     seo: { title: '', description: '', timestampsText: '', tags: [], hashtags: [] },
     voices: [],
     voiceURI: '',
@@ -82,34 +146,72 @@
   };
 
   function loadConfig(email) {
+    const knownCid = loadKnownGoogleClientId();
     try {
       const raw = localStorage.getItem(getConfigKey(email)) || (email ? localStorage.getItem(STORAGE_CONFIG_KEY) : null);
-      return raw ? { ...DEFAULT_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_CONFIG };
+      if (!raw) return { ...DEFAULT_CONFIG, googleClientId: knownCid };
+      const p = JSON.parse(raw);
+      return { ...DEFAULT_CONFIG, ...p, googleClientId: (p && p.googleClientId) || knownCid };
     } catch {
-      return { ...DEFAULT_CONFIG };
+      return { ...DEFAULT_CONFIG, googleClientId: knownCid };
     }
   }
 
   function saveConfig() {
     localStorage.setItem(getConfigKey(state.session && state.session.email), JSON.stringify(state.config));
+    if (state.config.googleClientId && state.config.googleClientId.trim()) {
+      try {
+        localStorage.setItem(STORAGE_KNOWN_GOOGLE_CLIENT_ID, state.config.googleClientId.trim());
+      } catch {}
+    }
   }
 
   function loadProject(email) {
     try {
       const raw = localStorage.getItem(getProjectKey(email)) || (email ? localStorage.getItem(STORAGE_PROJECT_KEY) : null);
-      if (!raw) return { ...DEFAULT_PROJECT };
+      if (!raw) return createFreshProject();
       const p = JSON.parse(raw);
-      return { ...DEFAULT_PROJECT, ...p, scenes: Array.isArray(p.scenes) ? p.scenes : [] };
+      return {
+        ...DEFAULT_PROJECT,
+        ...p,
+        id: (p && p.id) || createProjectId(),
+        scenes: Array.isArray(p.scenes) ? p.scenes : [],
+      };
     } catch {
-      return { ...DEFAULT_PROJECT };
+      return createFreshProject();
+    }
+  }
+
+  function loadHistory(email, seedProject) {
+    if (!email) return [];
+    try {
+      const raw = localStorage.getItem(getHistoryKey(email));
+      let list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) list = [];
+      if (!list.length && seedProject && (String(seedProject.topic || '').trim() || (seedProject.scenes && seedProject.scenes.length))) {
+        const id = seedProject.id || createProjectId();
+        list = [{
+          id: id,
+          seriesName: seedProject.seriesName || '',
+          episodeNumber: seedProject.episodeNumber || 1,
+          updatedAt: new Date().toISOString(),
+          project: { ...seedProject, id: id },
+        }];
+      }
+      return list;
+    } catch {
+      return [];
     }
   }
 
   function saveProject() {
     if (!state.session || !state.session.email) return;
     try {
+      const id = state.project.id || createProjectId();
+      state.project.id = id;
       const compact = {
         ...state.project,
+        id: id,
         thumbnailDataUrl: '',
         scenes: state.project.scenes.map(function (s) {
           return {
@@ -124,6 +226,22 @@
         }),
       };
       localStorage.setItem(getProjectKey(state.session.email), JSON.stringify(compact));
+
+      if (String(compact.topic || '').trim() || compact.scenes.length > 0) {
+        const nowIso = new Date().toISOString();
+        const prevMatch = state.history.find(function (x) { return x.id === id; });
+        const entry = {
+          id: id,
+          seriesName: compact.seriesName || '',
+          episodeNumber: compact.episodeNumber || 1,
+          updatedAt: nowIso,
+          project: compact,
+          seo: (state.seo && (state.seo.title || state.seo.description)) ? state.seo : (prevMatch && prevMatch.seo),
+        };
+        state.history = [entry].concat(state.history.filter(function (x) { return x.id !== id; })).slice(0, 30);
+        localStorage.setItem(getHistoryKey(state.session.email), JSON.stringify(state.history));
+        renderRecentAutopilotStrip();
+      }
     } catch {}
   }
 
@@ -170,6 +288,7 @@
     });
 
     if (viewName === 'autopilot') syncAutopilotInputs();
+    if (viewName === 'history') renderHistoryView();
     if (viewName === 'editor') renderEditor();
     if (viewName === 'export') renderExportView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -297,21 +416,30 @@
     const clean = topic.trim() || 'Rahasia Produktivitas';
     const per = Math.max(4, Math.round((durSec || 45) / 5));
     const facts = (knowledge && knowledge.facts) || [];
+    const sName = String((state.project && state.project.seriesName) || '').trim();
+    const epNum = (state.project && state.project.episodeNumber) || 1;
+    const prevSum = String((state.project && state.project.previousEpisodeSummary) || '').trim();
+    const epTag = sName ? ' (Episode ' + epNum + ')' : '';
+    const epHook = sName
+      ? (epNum > 1
+          ? 'Melanjutkan episode sebelumnya di seri ' + sName + ', kali ini kita bahas: ' + clean + '.'
+          : 'Selamat datang di Episode 1 seri ' + sName + '. Mari bedah: ' + clean + '.')
+      : '';
     return {
       titleOptions: [
-        'Penjelasan Lengkap & Fakta Penting ' + clean,
-        'Mengapa ' + clean + ' Penting Dipahami?',
-        'Membedah ' + clean + ' Secara Jelas',
+        (sName ? sName + ' Ep ' + epNum + ': ' : 'Penjelasan Lengkap & Fakta Penting ') + clean,
+        'Mengapa ' + clean + ' Penting Dipahami?' + epTag,
+        'Membedah ' + clean + ' Secara Jelas' + epTag,
       ],
-      hookHeadline: 'FAKTA PENTING YANG JARANG DIBAHAS',
-      thumbnailText: clean.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS',
-      ctaText: 'Subscribe & nyalakan loncengnya',
+      hookHeadline: sName ? ('EPISODE ' + epNum + ' · ' + sName.slice(0, 18)).toUpperCase() : 'FAKTA PENTING YANG JARANG DIBAHAS',
+      thumbnailText: (sName ? 'EP ' + epNum + ' ' : '') + (clean.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS'),
+      ctaText: sName ? 'Subscribe untuk Episode ' + (epNum + 1) : 'Subscribe & nyalakan loncengnya',
       scenes: [
         {
           id: 'sc-' + Date.now() + '-1',
           role: 'hook',
           title: 'Hook 3 Detik Pertama',
-          narration: facts[0] ? 'Tahukah Anda fakta penting soal ' + clean + '? ' + facts[0] : 'Banyak orang mendengar tentang ' + clean + ', tapi belum paham inti cara kerjanya.',
+          narration: (epHook ? epHook + ' ' : '') + (facts[0] ? 'Tahukah Anda fakta penting soal ' + clean + '? ' + facts[0] : (prevSum ? 'Melanjutkan bahasan sebelumnya, ' : 'Banyak orang mendengar tentang ' + clean + ', tapi belum paham inti cara kerjanya.')),
           durationSec: Math.min(8, per),
           visualPrompt: 'Dramatic cinematic focal shot symbolizing ' + clean,
         },
@@ -767,6 +895,28 @@
     $('auto-music').value = state.project.musicMood || 'ambient';
     $('auto-tone').value = state.project.tone || 'Edukatif & Jelas';
     $('auto-lang').value = state.project.language || 'Bahasa Indonesia';
+    if ($('auto-series-name')) $('auto-series-name').value = state.project.seriesName || '';
+    if ($('auto-episode-num')) $('auto-episode-num').value = String(state.project.episodeNumber || 1);
+
+    const seriesBanner = $('auto-series-banner');
+    if (seriesBanner) {
+      if (state.project.seriesName) {
+        seriesBanner.classList.remove('hidden');
+        seriesBanner.classList.add('flex');
+        if ($('auto-series-title')) {
+          $('auto-series-title').textContent = 'Mode Video Berseri · ' + state.project.seriesName + ' · Episode ' + (state.project.episodeNumber || 1);
+        }
+        if ($('auto-series-summary')) {
+          $('auto-series-summary').textContent = state.project.previousEpisodeSummary
+            ? 'Melanjutkan dari: ' + state.project.previousEpisodeSummary
+            : 'Naskah episode ini otomatis disambungkan dengan seri Anda.';
+        }
+      } else {
+        seriesBanner.classList.add('hidden');
+        seriesBanner.classList.remove('flex');
+      }
+    }
+
     $('auto-mode-hint').textContent = state.config.geminiApiKey.trim()
       ? 'Terhubung Gemini Free Tier (' + state.config.geminiModel + ')'
       : 'Tanpa API Key? Tetap jalan otomatis dengan Template FYP Lokal';
@@ -787,6 +937,7 @@
     } else {
       $('auto-canvas-box').className = 'relative w-full overflow-hidden rounded-lg border border-white/10 bg-[#0B0E14] aspect-video';
     }
+    renderRecentAutopilotStrip();
   }
 
   async function runAutopilot() {
@@ -819,6 +970,10 @@
           const factNote = knowledge.facts.length
             ? '\nReferensi Fakta:\n' + knowledge.facts.map(function (f, i) { return (i + 1) + '. ' + f; }).join('\n')
             : '';
+          const seriesNote = state.project.seriesName
+            ? '\nKonteks Seri: "' + state.project.seriesName + '", Episode ' + (state.project.episodeNumber || 1) +
+              (state.project.previousEpisodeSummary ? ', ringkasan sebelumnya: ' + state.project.previousEpisodeSummary : '')
+            : '';
           const raw = await callGemini(
             'Buat paket naskah video YouTube faktual & layak FYP (Hook 3 detik pertama, isi padat, CTA Subscribe) dalam JSON valid untuk topik: "' +
               topic +
@@ -829,6 +984,7 @@
               ' detik, bahasa ' +
               state.project.language +
               factNote +
+              seriesNote +
               '\nFormat JSON: {"titleOptions":["...","...","..."],"hookHeadline":"MAX 5 KATA","thumbnailText":"MAX 4 KATA","ctaText":"Subscribe untuk tips berikutnya","scenes":[{"role":"hook","title":"...","narration":"...","durationSec":6,"visualPrompt":"English prompt..."}]}',
             true
           );
@@ -1160,39 +1316,242 @@
     $('settings-modal').classList.add('flex');
   }
 
-  function renderRecentEmails() {
-    const wrap = $('login-recent-wrap');
-    const list = $('login-recent-list');
-    if (!wrap || !list) return;
-    const found = [];
+  function getSavedAccountsList() {
+    const map = {};
     try {
+      const raw = localStorage.getItem(STORAGE_SAVED_ACCOUNTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        parsed.forEach(function (item) {
+          const em = String((item && item.email) || '').trim().toLowerCase();
+          if (EMAIL_REGEX.test(em)) {
+            map[em] = {
+              email: em,
+              name: String(item.name || em.split('@')[0] || 'Kreator'),
+              provider: item.provider === 'google' ? 'google' : 'email',
+            };
+          }
+        });
+      }
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (k && k.indexOf(STORAGE_CONFIG_KEY + '::') === 0) {
           const em = k.slice((STORAGE_CONFIG_KEY + '::').length).trim().toLowerCase();
-          if (EMAIL_REGEX.test(em) && found.indexOf(em) === -1) found.push(em);
+          if (EMAIL_REGEX.test(em) && !map[em]) {
+            map[em] = { email: em, name: em.split('@')[0] || 'Kreator', provider: em.endsWith('@gmail.com') ? 'google' : 'email' };
+          }
         }
       }
     } catch {}
+    return Object.values(map).slice(0, 6);
+  }
+
+  function renderRecentEmails() {
+    const wrap = $('login-recent-wrap');
+    const list = $('login-recent-list');
+    if (!wrap || !list) return;
+    const found = getSavedAccountsList();
     if (!found.length) {
       wrap.classList.add('hidden');
       list.innerHTML = '';
       return;
     }
     wrap.classList.remove('hidden');
-    list.innerHTML = found.slice(0, 3).map(function (em) {
-      return '<button type="button" data-quick-email="' + escapeHtml(em) + '" class="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white">' + escapeHtml(em) + '</button>';
+    list.innerHTML = found.map(function (acc) {
+      return (
+        '<div class="flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#0B0E14] px-3 py-2 hover:border-[#E5484D]/60">' +
+        '<button type="button" data-quick-email="' + escapeHtml(acc.email) + '" class="flex-1 min-w-0 text-left">' +
+        '<p class="truncate text-xs font-semibold text-white">' + escapeHtml(acc.name) + '</p>' +
+        '<p class="truncate text-[11px] text-[#9AA4B2]">' + escapeHtml(acc.email) + '</p>' +
+        '</button>' +
+        '<button type="button" data-remove-email="' + escapeHtml(acc.email) + '" class="text-xs text-[#6C7687] hover:text-white px-1">×</button>' +
+        '</div>'
+      );
     }).join('');
     list.querySelectorAll('[data-quick-email]').forEach(function (btn) {
       btn.onclick = function () {
         const em = btn.getAttribute('data-quick-email');
         if (!em) return;
+        const hit = found.find(function (x) { return x.email === em; });
         completeLogin({
           email: em,
-          name: em.split('@')[0] || 'Kreator',
-          provider: 'email',
+          name: (hit && hit.name) || em.split('@')[0] || 'Kreator',
+          provider: (hit && hit.provider) || 'email',
           loggedInAt: new Date().toISOString(),
         });
+      };
+    });
+    list.querySelectorAll('[data-remove-email]').forEach(function (btn) {
+      btn.onclick = function () {
+        const em = btn.getAttribute('data-remove-email');
+        const next = found.filter(function (x) { return x.email !== em; });
+        try {
+          localStorage.setItem(STORAGE_SAVED_ACCOUNTS_KEY, JSON.stringify(next));
+        } catch {}
+        renderRecentEmails();
+      };
+    });
+  }
+
+  function renderRecentAutopilotStrip() {
+    const strip = $('auto-recent-strip');
+    const box = $('auto-recent-buttons');
+    if (!strip || !box) return;
+    if (!state.history || !state.history.length) {
+      strip.classList.add('hidden');
+      strip.classList.remove('flex');
+      return;
+    }
+    strip.classList.remove('hidden');
+    strip.classList.add('flex');
+    box.innerHTML =
+      '<span class="font-medium text-[#9AA4B2]">Lanjutkan proyek tersimpan:</span>' +
+      state.history.slice(0, 3).map(function (rec) {
+        const lbl = (rec.project && (rec.project.selectedTitle || rec.project.topic)) || 'Proyek Tanpa Judul';
+        const prefix = rec.seriesName ? '[' + rec.seriesName + ' Ep ' + (rec.episodeNumber || 1) + '] ' : '';
+        return (
+          '<button type="button" data-resume-id="' + escapeHtml(rec.id) + '" class="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-left text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white max-w-[240px] truncate">' +
+          escapeHtml(prefix + lbl) +
+          '</button>'
+        );
+      }).join('');
+    box.querySelectorAll('[data-resume-id]').forEach(function (btn) {
+      btn.onclick = function () {
+        const rec = state.history.find(function (x) { return x.id === btn.getAttribute('data-resume-id'); });
+        if (rec) resumeProjectRecord(rec);
+      };
+    });
+  }
+
+  function resumeProjectRecord(rec) {
+    state.project = { ...DEFAULT_PROJECT, ...rec.project, id: rec.id };
+    if (rec.seo) state.seo = { ...rec.seo };
+    state.renderResult = null;
+    saveProject();
+    if (state.project.scenes && state.project.scenes.length) {
+      setView('editor');
+      showNotice('info', 'Melanjutkan edit "' + (state.project.selectedTitle || state.project.topic) + '".');
+    } else {
+      setView('autopilot');
+      showNotice('info', 'Draf "' + state.project.topic + '" dimuat kembali.');
+    }
+  }
+
+  function continueSeriesRecord(rec) {
+    const base = rec.project || {};
+    const sName = String(rec.seriesName || base.seriesName || base.selectedTitle || base.topic || 'Seri Video').trim();
+    let maxEp = rec.episodeNumber || base.episodeNumber || 1;
+    state.history.forEach(function (item) {
+      const n = String(item.seriesName || (item.project && item.project.seriesName) || '').trim().toLowerCase();
+      if (n === sName.toLowerCase()) {
+        maxEp = Math.max(maxEp, item.episodeNumber || (item.project && item.project.episodeNumber) || 1);
+      }
+    });
+    const nextEp = maxEp + 1;
+    state.project = createFreshProject({
+      seriesName: sName,
+      episodeNumber: nextEp,
+      previousEpisodeSummary: String(base.selectedTitle || base.topic || ''),
+      aspectRatio: base.aspectRatio || '9:16',
+      targetDurationSec: base.targetDurationSec || 45,
+      tone: base.tone || 'Edukatif & Jelas',
+      language: base.language || 'Bahasa Indonesia',
+      musicMood: base.musicMood || 'ambient',
+      visualStyle: base.visualStyle || 'Cinematic',
+      ctaText: base.ctaText || 'Subscribe & nyalakan loncengnya',
+    });
+    state.seo = { title: '', description: '', timestampsText: '', tags: [], hashtags: [] };
+    state.renderResult = null;
+    setView('autopilot');
+    showNotice('success', 'Menyiapkan Episode ' + nextEp + ' untuk seri "' + sName + '". Masukkan topik episode lanjutan.');
+  }
+
+  function startNewProject() {
+    state.project = createFreshProject();
+    state.seo = { title: '', description: '', timestampsText: '', tags: [], hashtags: [] };
+    state.renderResult = null;
+    setView('autopilot');
+    showNotice('info', 'Kanvas proyek baru siap. Proyek sebelumnya tetap tersimpan di Riwayat & Seri.');
+  }
+
+  function renderHistoryView() {
+    if ($('history-owner-label') && state.session) {
+      $('history-owner-label').textContent = 'Riwayat Akun · ' + state.session.email;
+    }
+    const q = ($('history-search') ? $('history-search').value : '').trim().toLowerCase();
+    const filterEl = $('history-series-filter');
+    const seriesSet = [];
+    state.history.forEach(function (it) {
+      const s = String(it.seriesName || (it.project && it.project.seriesName) || '').trim();
+      if (s && seriesSet.indexOf(s) === -1) seriesSet.push(s);
+    });
+    if (filterEl) {
+      const prevVal = filterEl.value || 'all';
+      if (seriesSet.length) {
+        filterEl.classList.remove('hidden');
+        filterEl.innerHTML = '<option value="all">Semua Proyek (' + state.history.length + ')</option>' +
+          seriesSet.map(function (s) { return '<option value="' + escapeHtml(s) + '">Seri: ' + escapeHtml(s) + '</option>'; }).join('');
+        filterEl.value = seriesSet.indexOf(prevVal) !== -1 ? prevVal : 'all';
+      } else {
+        filterEl.classList.add('hidden');
+        filterEl.value = 'all';
+      }
+    }
+    const selectedSeries = filterEl ? filterEl.value : 'all';
+    const items = state.history.filter(function (it) {
+      const p = it.project || {};
+      const s = String(it.seriesName || p.seriesName || '').trim();
+      if (selectedSeries !== 'all' && s !== selectedSeries) return false;
+      if (!q) return true;
+      return (String(p.selectedTitle || '') + ' ' + String(p.topic || '') + ' ' + s).toLowerCase().indexOf(q) !== -1;
+    });
+    const listEl = $('history-list');
+    if (!items.length) {
+      listEl.innerHTML = '<div class="rounded-xl border border-white/10 bg-[#121722] p-8 text-center text-sm text-[#9AA4B2]">Belum ada riwayat proyek di akun ini. Buat video pertama Anda lewat Autopilot FYP.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map(function (it) {
+      const p = it.project || {};
+      const s = String(it.seriesName || p.seriesName || '').trim();
+      const ep = it.episodeNumber || p.episodeNumber || 1;
+      const title = p.selectedTitle || p.topic || 'Proyek Tanpa Judul';
+      const meta = (s ? '<span class="font-semibold text-[#E5484D]">Seri: ' + escapeHtml(s) + ' · Episode ' + ep + '</span> · ' : '') +
+        escapeHtml(p.aspectRatio || '9:16') + ' · ' + (p.targetDurationSec || 45) + 's · ' + ((p.scenes && p.scenes.length) || 0) + ' segmen';
+      return (
+        '<article class="rounded-xl border border-white/10 bg-[#121722] p-5 flex flex-wrap items-start justify-between gap-4">' +
+        '<div class="min-w-0 flex-1 space-y-1.5">' +
+        '<div class="font-mono text-xs text-[#9AA4B2]">' + meta + '</div>' +
+        '<h2 class="font-display text-lg font-semibold text-white">' + escapeHtml(title) + '</h2>' +
+        '<p class="text-xs text-[#9AA4B2]">' + escapeHtml((p.scenes && p.scenes[0] && p.scenes[0].narration) || p.topic || '') + '</p>' +
+        '</div>' +
+        '<div class="flex flex-wrap gap-2 shrink-0">' +
+        '<button type="button" data-hist-resume="' + escapeHtml(it.id) + '" class="rounded-lg border border-white/15 bg-[#181E2C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10">Lanjutkan Edit</button>' +
+        '<button type="button" data-hist-series="' + escapeHtml(it.id) + '" class="rounded-lg bg-[#E5484D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#F2555A]">Buat Episode Lanjutan</button>' +
+        '<button type="button" data-hist-del="' + escapeHtml(it.id) + '" class="rounded-lg border border-white/10 bg-[#0B0E14] px-2.5 py-2 text-xs text-[#9AA4B2] hover:text-red-300">Hapus</button>' +
+        '</div></article>'
+      );
+    }).join('');
+    listEl.querySelectorAll('[data-hist-resume]').forEach(function (btn) {
+      btn.onclick = function () {
+        const hit = state.history.find(function (x) { return x.id === btn.getAttribute('data-hist-resume'); });
+        if (hit) resumeProjectRecord(hit);
+      };
+    });
+    listEl.querySelectorAll('[data-hist-series]').forEach(function (btn) {
+      btn.onclick = function () {
+        const hit = state.history.find(function (x) { return x.id === btn.getAttribute('data-hist-series'); });
+        if (hit) continueSeriesRecord(hit);
+      };
+    });
+    listEl.querySelectorAll('[data-hist-del]').forEach(function (btn) {
+      btn.onclick = function () {
+        const id = btn.getAttribute('data-hist-del');
+        state.history = state.history.filter(function (x) { return x.id !== id; });
+        try {
+          localStorage.setItem(getHistoryKey(state.session.email), JSON.stringify(state.history));
+        } catch {}
+        renderHistoryView();
+        renderRecentAutopilotStrip();
       };
     });
   }
@@ -1205,7 +1564,17 @@
       completeLogin({
         email: email,
         name: name,
-        provider: 'email',
+        provider: email.endsWith('@gmail.com') ? 'google' : 'email',
+        loggedInAt: new Date().toISOString(),
+      });
+      return;
+    }
+    const saved = getSavedAccountsList();
+    if (saved.length === 1) {
+      completeLogin({
+        email: saved[0].email,
+        name: saved[0].name,
+        provider: saved[0].provider,
         loggedInAt: new Date().toISOString(),
       });
       return;
@@ -1230,6 +1599,7 @@
       $('studio-header').classList.remove('hidden');
       $('studio-main').classList.remove('hidden');
       $('header-user-email').textContent = state.session.email;
+      renderRecentAutopilotStrip();
     } else {
       $('login-gate').classList.remove('hidden');
       $('studio-header').classList.add('hidden');
@@ -1243,18 +1613,25 @@
     try {
       localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(session));
     } catch {}
+    saveAccountDirectory(session);
     const nextCfg = loadConfig(session.email);
     if (!nextCfg.googleClientId && state.config.googleClientId) nextCfg.googleClientId = state.config.googleClientId;
     if (!nextCfg.geminiApiKey && state.config.geminiApiKey) nextCfg.geminiApiKey = state.config.geminiApiKey;
     state.session = session;
     state.config = nextCfg;
     state.project = loadProject(session.email);
+    state.history = loadHistory(session.email, state.project);
     state.renderResult = null;
     renderAuthGate();
     syncAutopilotInputs();
     updateHeaderYouTubeStatus();
     setView('autopilot');
-    showNotice('success', 'Selamat datang, ' + session.email + '. Ruang kerja lokal Anda siap digunakan.');
+    showNotice(
+      'success',
+      state.history.length
+        ? 'Selamat datang kembali, ' + session.email + '. ' + state.history.length + ' proyek tersimpan siap dilanjutkan.'
+        : 'Selamat datang, ' + session.email + '. Ruang kerja lokal Anda siap digunakan.'
+    );
   }
 
   function logoutSession() {
@@ -1265,6 +1642,7 @@
     state.youtubeToken = null;
     state.youtubeChannel = null;
     state.config = loadConfig(null);
+    state.history = [];
     state.renderResult = null;
     renderAuthGate();
   }
@@ -1279,6 +1657,46 @@
       el.textContent = '';
       el.classList.add('hidden');
     }
+  }
+
+  function launchGoogleOAuth(cidOverride) {
+    const cid = (cidOverride || state.config.googleClientId || '').trim();
+    if (!cid) {
+      if ($('login-google-setup')) $('login-google-setup').classList.remove('hidden');
+      if ($('inline-google-client-id')) $('inline-google-client-id').value = state.config.googleClientId || '';
+      return;
+    }
+    if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+      setLoginError('Skrip Google Identity Services belum siap. Gunakan daftar akun cepat di bawah atau muat ulang halaman.');
+      return;
+    }
+    setLoginError('');
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: cid,
+      scope: 'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile',
+      callback: async function (resp) {
+        if (resp.error || !resp.access_token) {
+          setLoginError('Login Google Gmail dibatalkan atau gagal.');
+          return;
+        }
+        try {
+          const r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: 'Bearer ' + resp.access_token },
+          });
+          const p = await r.json();
+          if (!p || !p.email) throw new Error('Email Google tidak terbaca.');
+          completeLogin({
+            email: String(p.email).toLowerCase(),
+            name: p.name || String(p.email).split('@')[0],
+            provider: 'google',
+            loggedInAt: new Date().toISOString(),
+          });
+        } catch (err) {
+          setLoginError(err && err.message ? err.message : 'Gagal membaca profil Google.');
+        }
+      },
+    });
+    client.requestAccessToken({ prompt: 'select_account' });
   }
 
   function init() {
@@ -1313,7 +1731,7 @@
       completeLogin({
         email: email,
         name: name,
-        provider: 'email',
+        provider: email.endsWith('@gmail.com') ? 'google' : 'email',
         loggedInAt: new Date().toISOString(),
       });
     };
@@ -1322,45 +1740,24 @@
     if ($('btn-login-header')) $('btn-login-header').onclick = focusOrSubmitLogin;
     if ($('btn-login-hero-start')) $('btn-login-hero-start').onclick = focusOrSubmitLogin;
     if ($('btn-login-floating')) $('btn-login-floating').onclick = focusOrSubmitLogin;
-    $('btn-login-google').onclick = function () {
-      const cid = state.config.googleClientId.trim();
-      if (!cid) {
-        openSettings();
-        setLoginError('Isi Google OAuth Client ID di Settings untuk tombol Google, atau cukup masukkan email Anda di atas.');
-        return;
-      }
-      if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
-        setLoginError('Skrip Google Identity Services belum siap. Gunakan form email di atas.');
-        return;
-      }
-      setLoginError('');
-      const client = window.google.accounts.oauth2.initTokenClient({
-        client_id: cid,
-        scope: 'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile',
-        callback: async function (resp) {
-          if (resp.error || !resp.access_token) {
-            setLoginError('Login Google dibatalkan atau gagal.');
-            return;
-          }
-          try {
-            const r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-              headers: { Authorization: 'Bearer ' + resp.access_token },
-            });
-            const p = await r.json();
-            if (!p || !p.email) throw new Error('Email Google tidak terbaca.');
-            completeLogin({
-              email: String(p.email).toLowerCase(),
-              name: p.name || String(p.email).split('@')[0],
-              provider: 'google',
-              loggedInAt: new Date().toISOString(),
-            });
-          } catch (err) {
-            setLoginError(err && err.message ? err.message : 'Gagal membaca profil Google.');
-          }
-        },
-      });
-      client.requestAccessToken({ prompt: 'select_account' });
-    };
+    $('btn-login-google').onclick = function () { launchGoogleOAuth(); };
+    if ($('btn-close-google-setup')) {
+      $('btn-close-google-setup').onclick = function () {
+        $('login-google-setup').classList.add('hidden');
+      };
+    }
+    if ($('btn-google-setup-settings')) $('btn-google-setup-settings').onclick = openSettings;
+    if ($('login-google-setup')) {
+      $('login-google-setup').onsubmit = function (e) {
+        e.preventDefault();
+        const cid = ($('inline-google-client-id').value || '').trim();
+        if (!cid) return;
+        state.config.googleClientId = cid;
+        saveConfig();
+        $('login-google-setup').classList.add('hidden');
+        launchGoogleOAuth(cid);
+      };
+    }
     $('btn-logout-email').onclick = logoutSession;
 
     document.querySelectorAll('[data-view-nav]').forEach(function (btn) {
@@ -1368,6 +1765,33 @@
     });
     $('brand-home').onclick = function () { setView('autopilot'); };
     $('btn-goto-editor').onclick = function () { setView('editor'); };
+    if ($('btn-new-project-top')) $('btn-new-project-top').onclick = startNewProject;
+    if ($('btn-history-new-project')) $('btn-history-new-project').onclick = startNewProject;
+    if ($('history-search')) $('history-search').oninput = renderHistoryView;
+    if ($('history-series-filter')) $('history-series-filter').onchange = renderHistoryView;
+    if ($('btn-detach-series')) {
+      $('btn-detach-series').onclick = function () {
+        state.project.seriesName = '';
+        state.project.episodeNumber = 1;
+        state.project.previousEpisodeSummary = '';
+        saveProject();
+        syncAutopilotInputs();
+      };
+    }
+    if ($('auto-series-name')) {
+      $('auto-series-name').oninput = function (e) {
+        state.project.seriesName = e.target.value;
+        saveProject();
+        syncAutopilotInputs();
+      };
+    }
+    if ($('auto-episode-num')) {
+      $('auto-episode-num').oninput = function (e) {
+        state.project.episodeNumber = Math.max(1, Number(e.target.value) || 1);
+        saveProject();
+        syncAutopilotInputs();
+      };
+    }
     $('btn-open-settings').onclick = openSettings;
     $('btn-close-settings').onclick = function () {
       $('settings-modal').classList.add('hidden');
