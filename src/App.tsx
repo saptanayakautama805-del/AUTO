@@ -16,6 +16,7 @@ import { Stage3Visuals } from './components/Stage3Visuals';
 import { Stage4Assembly } from './components/Stage4Assembly';
 import { Stage5YouTube } from './components/Stage5YouTube';
 import { connectYouTubeAccount, disconnectYouTubeAccount } from './services/youtubeClient';
+import { normalizeFreeGeminiModel } from './services/geminiClient';
 import {
   NoticeBanner,
   RenderResult,
@@ -54,7 +55,7 @@ function createProjectId(): string {
 
 const DEFAULT_CONFIG: StudioConfig = {
   geminiApiKey: '',
-  geminiModel: 'gemini-3.8-flash',
+  geminiModel: 'gemini-4-hydrogen',
   googleClientId: '',
   ttsProvider: 'webspeech',
   externalTtsApiKey: '',
@@ -212,7 +213,7 @@ function loadInitialConfig(email?: string): StudioConfig {
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_CONFIG, googleClientId: knownClientId };
     return {
       geminiApiKey: String(parsed.geminiApiKey || ''),
-      geminiModel: String(parsed.geminiModel || DEFAULT_CONFIG.geminiModel),
+      geminiModel: normalizeFreeGeminiModel(String(parsed.geminiModel || DEFAULT_CONFIG.geminiModel)),
       googleClientId: String(parsed.googleClientId || knownClientId || ''),
       ttsProvider: parsed.ttsProvider || 'webspeech',
       externalTtsApiKey: String(parsed.externalTtsApiKey || ''),

@@ -40,7 +40,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       geminiApiKey: draft.geminiApiKey.trim(),
       googleClientId: draft.googleClientId.trim(),
       externalTtsApiKey: draft.externalTtsApiKey.trim(),
-      geminiModel: draft.geminiModel.trim() || 'gemini-3.8-flash',
+      geminiModel: draft.geminiModel.trim() || 'gemini-4-hydrogen',
     });
     onNotify('success', 'Konfigurasi Settings (Free Mode) disimpan ke localStorage browser.');
     onClose();
@@ -71,10 +71,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const imported = parsed.config ?? parsed;
       const merged: StudioConfig = {
         geminiApiKey: String(imported.geminiApiKey ?? ''),
-        geminiModel: String(imported.geminiModel ?? 'gemini-3.8-flash'),
+        geminiModel: String(imported.geminiModel ?? 'gemini-4-hydrogen'),
         googleClientId: String(imported.googleClientId ?? ''),
         ttsProvider:
-          imported.ttsProvider === 'voicerss' || imported.ttsProvider === 'huggingface'
+          imported.ttsProvider === 'gemini-tts' ||
+          imported.ttsProvider === 'voicerss' ||
+          imported.ttsProvider === 'huggingface'
             ? imported.ttsProvider
             : 'webspeech',
         externalTtsApiKey: String(imported.externalTtsApiKey ?? ''),
@@ -93,7 +95,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onResetKeys();
     setDraft({
       geminiApiKey: '',
-      geminiModel: 'gemini-3.8-flash',
+      geminiModel: 'gemini-4-hydrogen',
       googleClientId: '',
       ttsProvider: 'webspeech',
       externalTtsApiKey: '',
@@ -223,8 +225,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
                 >
                   <option value="webspeech">Web Speech API (Bawaan Browser Gratis)</option>
+                  <option value="gemini-tts">Gemini 3.8 Flash TTS (Gratis via Gemini Key)</option>
                   <option value="voicerss">VoiceRSS Free Tier (350 req/hari)</option>
-                  <option value="huggingface">Hugging Face Inference (Free Token)</option>
+                  <option value="huggingface">Hugging Face Router (Free Token)</option>
                 </select>
               </div>
 

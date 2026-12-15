@@ -92,22 +92,37 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
       const w = project.aspectRatio === '16:9' ? 1280 : 720;
       const h = project.aspectRatio === '16:9' ? 720 : 1280;
       const seed = Math.floor(Math.random() * 100000);
-      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+      const encodedPrompt = encodeURIComponent(
         `${promptText}, ${project.visualStyle}, high quality, no text`
-      )}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
+      );
+      const candidates = [
+        `https://gen.pollinations.ai/image/${encodedPrompt}?model=flux&width=${w}&height=${h}&seed=${seed}&nologo=true`,
+        `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`,
+      ];
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 25000);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
+      let blob: Blob | null = null;
+      let lastStatus = 0;
 
-      if (!res.ok) {
-        throw new Error(`Endpoint gambar gratis mengembalikan HTTP ${res.status}`);
+      for (const url of candidates) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 20000);
+          const res = await fetch(url, { signal: controller.signal });
+          clearTimeout(timeoutId);
+          lastStatus = res.status;
+          if (!res.ok) continue;
+          const b = await res.blob();
+          if (b.type.startsWith('image/')) {
+            blob = b;
+            break;
+          }
+        } catch {
+          // Try next endpoint
+        }
       }
 
-      const blob = await res.blob();
-      if (!blob.type.startsWith('image/')) {
-        throw new Error('Respons endpoint tidak berupa berkas gambar.');
+      if (!blob) {
+        throw new Error(`Endpoint gambar gratis mengembalikan HTTP ${lastStatus || 503}`);
       }
 
       const dataUrl = await new Promise<string>((resolve, reject) => {

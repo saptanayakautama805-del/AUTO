@@ -134,22 +134,29 @@ async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, styl
   const w = aspectRatio === '16:9' ? 1280 : 720;
   const h = aspectRatio === '16:9' ? 720 : 1280;
   const seed = Math.floor(Math.random() * 999999);
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+  const encodedPrompt = encodeURIComponent(
     `${prompt}, ${style}, dramatic lighting, high contrast, no text, no watermark`
-  )}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
+  );
+  const candidates = [
+    `https://gen.pollinations.ai/image/${encodedPrompt}?model=flux&width=${w}&height=${h}&seed=${seed}&nologo=true`,
+    `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`,
+  ];
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 14000);
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    if (!blob.type.startsWith('image/')) return null;
-    return await blobToDataUrl(blob);
-  } catch {
-    return null;
+  for (const url of candidates) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 14000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/')) continue;
+      return await blobToDataUrl(blob);
+    } catch {
+      // Try next free endpoint
+    }
   }
+  return null;
 }
 
 export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({

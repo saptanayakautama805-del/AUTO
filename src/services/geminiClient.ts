@@ -2,11 +2,18 @@ import { AspectRatio, KnowledgeReference, SceneSegment, SeoPackage, VisualStyle 
 import { KnowledgeBrief } from './knowledgeClient';
 
 export const FREE_TIER_GEMINI_MODELS = [
-  { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash (Free Tier Prioritas)' },
-  { id: 'gemini-3.6-flash', label: 'gemini-3.6-flash (Free Tier Alternatif)' },
-  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Free Tier Stabil)' },
-  { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen (Gemini Flash Terbaru)' },
+  { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen (Gemini 4 Flash Terbaru · Gratis)' },
+  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (Flash Lite Cepat · Gratis)' },
+  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Cadangan Free Tier Stabil)' },
 ];
+
+export function normalizeFreeGeminiModel(model?: string): string {
+  const clean = (model || '').trim();
+  if (!clean || clean === 'gemini-3.8-flash' || clean === 'gemini-3.6-flash') {
+    return 'gemini-4-hydrogen';
+  }
+  return clean;
+}
 
 export class GeminiQuotaError extends Error {
   status: number;
@@ -50,45 +57,67 @@ async function callGeminiWithOptionalSearch(
     );
   }
 
-  const chosenModel = (model || 'gemini-3.8-flash').trim();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    chosenModel
-  )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+  const primaryModel = normalizeFreeGeminiModel(model);
+  const candidateModels = Array.from(
+    new Set([primaryModel, 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'])
+  );
 
-  const execute = async (withSearch: boolean): Promise<Response> => {
-    const body: Record<string, unknown> = {
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: prompt }],
+  let chosenModel = primaryModel;
+  let response: Response | null = null;
+
+  for (const candidateModel of candidateModels) {
+    chosenModel = candidateModel;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      candidateModel
+    )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+
+    const execute = async (withSearch: boolean): Promise<Response> => {
+      const body: Record<string, unknown> = {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: prompt }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.7,
+          ...(jsonMode && !withSearch ? { responseMimeType: 'application/json' } : {}),
         },
-      ],
-      generationConfig: {
-        temperature: 0.7,
-        ...(jsonMode && !withSearch ? { responseMimeType: 'application/json' } : {}),
-      },
-      ...(withSearch ? { tools: [{ google_search: {} }] } : {}),
+        ...(withSearch ? { tools: [{ google_search: {} }] } : {}),
+      };
+
+      return fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
     };
 
-    return fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-  };
-
-  let response: Response;
-  try {
-    response = await execute(useSearchGrounding);
-    if (useSearchGrounding && (response.status === 400 || response.status === 404)) {
-      response = await execute(false);
+    try {
+      response = await execute(useSearchGrounding);
+      if (useSearchGrounding && (response.status === 400 || response.status === 404)) {
+        response = await execute(false);
+      }
+    } catch {
+      throw new Error(
+        'Gagal terhubung ke Gemini API. Periksa koneksi internet Anda, atau lanjutkan dengan mode riset lokal gratis.'
+      );
     }
-  } catch {
-    throw new Error(
-      'Gagal terhubung ke Gemini API. Periksa koneksi internet Anda, atau lanjutkan dengan mode riset lokal gratis.'
-    );
+
+    if (response.ok) {
+      break;
+    }
+
+    // Automatically rotate to next free-tier model if this model hits 404 or 429
+    if (response.status !== 404 && response.status !== 429) {
+      break;
+    }
+  }
+
+  if (!response) {
+    throw new Error('Gagal menghubungi endpoint Gemini API.');
   }
 
   if (!response.ok) {
@@ -118,7 +147,7 @@ async function callGeminiWithOptionalSearch(
 
     if (response.status === 404) {
       throw new GeminiQuotaError(
-        `Model "${chosenModel}" tidak ditemukan pada endpoint API Anda (HTTP 404). Coba pilih model lain di Settings, misalnya gemini-3.6-flash atau gemini-2.5-flash.`,
+        `Model "${chosenModel}" tidak ditemukan pada endpoint API Anda (HTTP 404). Coba pilih model lain di Settings, misalnya gemini-3.5-flash-lite atau gemini-2.5-flash.`,
         404
       );
     }
@@ -569,7 +598,11 @@ export async function tryGeminiFreeTts(params: {
   const cleanText = params.text.trim();
   if (!cleanKey || !cleanText) return null;
 
-  const ttsModels = ['gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-lite-tts'];
+  const ttsModels = [
+    'gemini-3.8-flash-lite-tts',
+    'gemini-3.8-flash-tts',
+    'gemini-2.5-flash-preview-tts',
+  ];
   for (const model of ttsModels) {
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(

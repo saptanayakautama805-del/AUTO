@@ -19,9 +19,17 @@
 
   const DEFAULT_CONFIG = {
     geminiApiKey: '',
-    geminiModel: 'gemini-3.8-flash',
+    geminiModel: 'gemini-4-hydrogen',
     googleClientId: '',
   };
+
+  function normalizeFreeGeminiModel(model) {
+    const clean = String(model || '').trim();
+    if (!clean || clean === 'gemini-3.8-flash' || clean === 'gemini-3.6-flash') {
+      return 'gemini-4-hydrogen';
+    }
+    return clean;
+  }
 
   const DEFAULT_PROJECT = {
     id: '',
@@ -151,7 +159,12 @@
       const raw = localStorage.getItem(getConfigKey(email)) || (email ? localStorage.getItem(STORAGE_CONFIG_KEY) : null);
       if (!raw) return { ...DEFAULT_CONFIG, googleClientId: knownCid };
       const p = JSON.parse(raw);
-      return { ...DEFAULT_CONFIG, ...p, googleClientId: (p && p.googleClientId) || knownCid };
+      return {
+        ...DEFAULT_CONFIG,
+        ...p,
+        geminiModel: normalizeFreeGeminiModel(p && p.geminiModel),
+        googleClientId: (p && p.googleClientId) || knownCid,
+      };
     } catch {
       return { ...DEFAULT_CONFIG, googleClientId: knownCid };
     }
@@ -370,33 +383,43 @@
   async function callGemini(prompt, useSearch) {
     const key = state.config.geminiApiKey.trim();
     if (!key) throw new Error('Gemini API Key belum diisi.');
-    const model = (state.config.geminiModel || 'gemini-3.8-flash').trim();
-    const ep = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
+    const primary = normalizeFreeGeminiModel(state.config.geminiModel);
+    const candidates = Array.from(new Set([primary, 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']));
 
-    function exec(withSearch) {
-      const payload = {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: withSearch ? { temperature: 0.7 } : { temperature: 0.7, responseMimeType: 'application/json' },
+    let res = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const ep = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(candidates[i]) + ':generateContent?key=' + encodeURIComponent(key);
+
+      const exec = function (withSearch) {
+        const payload = {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: withSearch ? { temperature: 0.7 } : { temperature: 0.7, responseMimeType: 'application/json' },
+        };
+        if (withSearch) payload.tools = [{ google_search: {} }];
+        return fetch(ep, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
       };
-      if (withSearch) payload.tools = [{ google_search: {} }];
-      return fetch(ep, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+
+      res = await exec(!!useSearch);
+      if (useSearch && (res.status === 400 || res.status === 404)) {
+        res = await exec(false);
+      }
+      if (res.ok || (res.status !== 404 && res.status !== 429)) {
+        break;
+      }
     }
 
-    let res = await exec(!!useSearch);
-    if (useSearch && (res.status === 400 || res.status === 404)) {
-      res = await exec(false);
-    }
-    if (!res.ok) {
-      let detail = 'HTTP ' + res.status;
+    if (!res || !res.ok) {
+      const status = res ? res.status : 500;
+      let detail = 'HTTP ' + status;
       try {
-        const err = await res.json();
+        const err = res ? await res.json() : null;
         if (err && err.error && err.error.message) detail = err.error.message;
       } catch {}
-      throw new Error(res.status === 429 ? 'Kuota Free Tier Gemini tercapai (HTTP 429): ' + detail : detail);
+      throw new Error(status === 429 ? 'Kuota Free Tier Gemini tercapai (HTTP 429): ' + detail : detail);
     }
     const data = await res.json();
     return (
@@ -508,7 +531,7 @@
   async function tryFreeGeminiTts(text) {
     const key = state.config.geminiApiKey.trim();
     if (!key || !text.trim()) return null;
-    const models = ['gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-lite-tts'];
+    const models = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
     for (let i = 0; i < models.length; i++) {
       try {
         const res = await fetch(
@@ -1036,20 +1059,22 @@
         const w = state.project.aspectRatio === '16:9' ? 1280 : 720;
         const h = state.project.aspectRatio === '16:9' ? 720 : 1280;
         const pTxt = sc.visualPrompt || state.project.visualStyle + ' scene of ' + sc.title;
-        try {
-          const ctrl = new AbortController();
-          setTimeout(function () { ctrl.abort(); }, 12000);
-          const imgRes = await fetch(
-            'https://image.pollinations.ai/prompt/' +
-              encodeURIComponent(pTxt + ', ' + state.project.visualStyle + ', no text') +
-              '?width=' + w + '&height=' + h + '&nologo=true',
-            { signal: ctrl.signal }
-          );
-          if (imgRes.ok) {
-            const b = await imgRes.blob();
-            if (b.type.startsWith('image/')) sc.imageDataUrl = await blobToDataUrl(b);
-          }
-        } catch {}
+        const enc = encodeURIComponent(pTxt + ', ' + state.project.visualStyle + ', no text');
+        const imgUrls = [
+          'https://gen.pollinations.ai/image/' + enc + '?model=flux&width=' + w + '&height=' + h + '&nologo=true',
+          'https://image.pollinations.ai/prompt/' + enc + '?width=' + w + '&height=' + h + '&nologo=true',
+        ];
+        for (let uIdx = 0; uIdx < imgUrls.length && !sc.imageDataUrl; uIdx++) {
+          try {
+            const ctrl = new AbortController();
+            setTimeout(function () { ctrl.abort(); }, 12000);
+            const imgRes = await fetch(imgUrls[uIdx], { signal: ctrl.signal });
+            if (imgRes.ok) {
+              const b = await imgRes.blob();
+              if (b.type.startsWith('image/')) sc.imageDataUrl = await blobToDataUrl(b);
+            }
+          } catch {}
+        }
         if (!sc.imageDataUrl) sc.imageDataUrl = createOfflineCard(sc, i, state.project.aspectRatio);
       }
 
@@ -1309,7 +1334,7 @@
 
   function openSettings() {
     $('cfg-gemini-key').value = state.config.geminiApiKey || '';
-    $('cfg-gemini-model').value = state.config.geminiModel || 'gemini-3.8-flash';
+    $('cfg-gemini-model').value = normalizeFreeGeminiModel(state.config.geminiModel);
     $('cfg-google-client-id').value = state.config.googleClientId || '';
     $('origin-display').textContent = window.location.origin;
     $('settings-modal').classList.remove('hidden');
@@ -1800,7 +1825,7 @@
     $('settings-form').onsubmit = function (e) {
       e.preventDefault();
       state.config.geminiApiKey = $('cfg-gemini-key').value.trim();
-      state.config.geminiModel = $('cfg-gemini-model').value || 'gemini-3.8-flash';
+      state.config.geminiModel = $('cfg-gemini-model').value || 'gemini-4-hydrogen';
       state.config.googleClientId = $('cfg-google-client-id').value.trim();
       saveConfig();
       $('settings-modal').classList.add('hidden');

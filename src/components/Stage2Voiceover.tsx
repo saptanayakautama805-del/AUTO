@@ -11,6 +11,7 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-react';
+import { tryGeminiFreeTts } from '../services/geminiClient';
 import { SceneSegment, ScriptProject, StudioConfig, VoiceSettings } from '../types/studio';
 
 interface Stage2VoiceoverProps {
@@ -213,15 +214,43 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   };
 
   const handleExternalTts = async (scene: SceneSegment) => {
+    if (!scene.narration.trim()) {
+      onNotify('warning', 'Narasi segmen kosong.');
+      return;
+    }
+
+    if (config.ttsProvider === 'gemini-tts') {
+      if (!config.geminiApiKey.trim()) {
+        onNotify('warning', 'Masukkan Gemini API Key gratis di menu Settings (Free Mode) untuk memakai Gemini 3.8 Flash TTS.');
+        return;
+      }
+      setSynthesizingSceneId(scene.id);
+      try {
+        const blob = await tryGeminiFreeTts({
+          apiKey: config.geminiApiKey,
+          text: scene.narration,
+        });
+        if (!blob) {
+          throw new Error('Gemini 3.8 Flash TTS sedang sibuk/kuota tercapai.');
+        }
+        await attachAudioBlobToScene(scene.id, blob, `${scene.title || 'gemini-tts'}.wav`, 'gemini-tts');
+        onNotify('success', 'Audio narasi berhasil dibuat via Gemini 3.8 Flash TTS (Gratis).');
+      } catch (err) {
+        onNotify(
+          'error',
+          `${err instanceof Error ? err.message : 'Gagal sintesis Gemini TTS.'} Gunakan Rekaman Mic atau Web Speech.`
+        );
+      } finally {
+        setSynthesizingSceneId(null);
+      }
+      return;
+    }
+
     if (config.ttsProvider === 'webspeech' || !config.externalTtsApiKey.trim()) {
       onNotify(
         'warning',
-        'Untuk menghasilkan file audio dari layanan eksternal, pilih VoiceRSS / HuggingFace dan masukkan API Key gratis di menu Settings (Free Mode).'
+        'Untuk menghasilkan file audio eksternal, pilih Gemini TTS / VoiceRSS / HuggingFace di Settings (Free Mode).'
       );
-      return;
-    }
-    if (!scene.narration.trim()) {
-      onNotify('warning', 'Narasi segmen kosong.');
       return;
     }
 
@@ -243,8 +272,9 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         await attachAudioBlobToScene(scene.id, blob, `${scene.title || 'voicerss'}.mp3`, 'external-tts');
         onNotify('success', 'Audio MP3 berhasil dibuat via VoiceRSS Free Tier.');
       } else if (config.ttsProvider === 'huggingface') {
+        const hfModel = project.language === 'English' ? 'facebook/mms-tts-eng' : 'facebook/mms-tts-ind';
         const res = await fetch(
-          'https://api-inference.huggingface.co/models/facebook/mms-tts-ind',
+          `https://router.huggingface.co/hf-inference/models/${hfModel}`,
           {
             method: 'POST',
             headers: {
@@ -255,11 +285,11 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           }
         );
         if (!res.ok) {
-          throw new Error(`Hugging Face TTS HTTP ${res.status} (model mungkin sedang warm-up atau limit).`);
+          throw new Error(`Hugging Face Router TTS HTTP ${res.status} (model mungkin sedang warm-up atau limit).`);
         }
         const blob = await res.blob();
         await attachAudioBlobToScene(scene.id, blob, `${scene.title || 'hf-tts'}.flac`, 'external-tts');
-        onNotify('success', 'Audio berhasil dibuat via Hugging Face Inference.');
+        onNotify('success', 'Audio berhasil dibuat via Hugging Face Router.');
       }
     } catch (err) {
       onNotify(
