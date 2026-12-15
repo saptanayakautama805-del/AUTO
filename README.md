@@ -19,12 +19,13 @@ Gunakan isi folder `github-pages/` (atau letakkan langsung di root repository Gi
 
 ## Cara Deploy Gratis ke GitHub Pages
 
-1. Buat repository baru di GitHub dengan nama **`Free-AI-VIDEO`**.
+1. Ubah nama repository `AUTO` Anda (atau buat repository baru) di GitHub menjadi **`Aivideo.github.io`**.
 2. Salin `index.html`, `style.css`, `app.js`, dan `README.md` ke root repository tersebut, lalu `git push` ke branch `main`.
 3. Buka **Settings → Pages** pada repository GitHub Anda.
 4. Di bagian **Build and deployment**, pilih **Source: Deploy from a branch**, lalu pilih branch `main` dan folder `/ (root)`, klik **Save**.
 5. Tunggu ~1 menit hingga URL GitHub Pages aktif di:
-   `https://username-anda.github.io/Free-AI-VIDEO/`
+   `https://saptanayakautama805-del.github.io/Aivideo.github.io/`
+   *(Catatan: apabila Anda ingin domain root `https://Aivideo.github.io/`, buat GitHub Organization bernama `Aivideo` dan tempatkan repository `Aivideo.github.io` di dalamnya).*
 
 ---
 
@@ -50,7 +51,7 @@ Agar aplikasi dapat login ke akun Google Anda dan mengunggah video langsung ke Y
    - Buka **APIs & Services → Credentials → + CREATE CREDENTIALS → OAuth client ID**.
    - Pilih **Application type: Web application**.
    - Pada bagian **Authorized JavaScript origins**, daftarkan URL tempat aplikasi berjalan **tanpa trailing slash `/`**, misalnya:
-     - Untuk GitHub Pages: `https://username-anda.github.io`
+     - Untuk GitHub Pages Anda: `https://saptanayakautama805-del.github.io`
      - Untuk testing lokal: `http://localhost:3000` atau `http://127.0.0.1:5500`
    - Kosongkan *Authorized redirect URIs* (karena alur Google Identity Services menggunakan token popup sisi klien).
    - Klik **Create**, lalu salin **Client ID** (`...apps.googleusercontent.com`) dan tempel ke menu **Settings (Free Mode)** di aplikasi.
