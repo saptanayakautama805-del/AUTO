@@ -26,6 +26,25 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(path.join(distDir, '.nojekyll'), '');
+            const redirectHtml = [
+              '<!doctype html>',
+              '<html lang="id">',
+              '<head><meta charset="UTF-8"><title>Free AI Video Studio</title></head>',
+              '<body style="background:#0B0E14;color:#E6E9EF;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">',
+              '<script>',
+              '(function(){',
+              '  var parts = window.location.pathname.split("/").filter(Boolean);',
+              '  var root = parts.length > 0 && window.location.hostname.endsWith(".github.io") ? "/" + parts[0] + "/" : "/";',
+              '  window.location.replace(root + window.location.search + window.location.hash);',
+              '})();',
+              '</script>',
+              '<noscript><a href="./" style="color:#E5484D;">Buka Free AI Video Studio</a></noscript>',
+              '</body></html>',
+            ].join('');
+            fs.writeFileSync(path.join(distDir, '404.html'), redirectHtml);
+          }
         },
       },
     ],
