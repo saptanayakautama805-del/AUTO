@@ -63,9 +63,9 @@ export const GitHubExportModal: React.FC<GitHubExportModalProps> = ({ isOpen, on
     const loadStaticFiles = async () => {
       try {
         const [htmlRes, cssRes, jsRes] = await Promise.all([
-          fetch('/github-pages/index.html'),
-          fetch('/github-pages/style.css'),
-          fetch('/github-pages/app.js'),
+          fetch('./github-pages/index.html'),
+          fetch('./github-pages/style.css'),
+          fetch('./github-pages/app.js'),
         ]);
         const [html, css, js] = await Promise.all([
           htmlRes.text(),
