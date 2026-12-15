@@ -670,13 +670,20 @@
       ? 'Terhubung Gemini Free Tier (' + state.config.geminiModel + ')'
       : 'Tanpa API Key? Tetap jalan otomatis dengan Template FYP Lokal';
 
+    const p45 = $('auto-preset-shorts45');
+    const p90 = $('auto-preset-yt90');
+    const p30 = $('auto-preset-shorts30');
+    const activeCls = 'rounded-lg border border-[#E5484D] bg-[#181E2C] p-3 text-left text-white';
+    const idleCls = 'rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left text-[#9AA4B2] hover:text-white';
+    if (p45 && p90 && p30) {
+      p45.className = state.project.aspectRatio === '9:16' && state.project.targetDurationSec === 45 ? activeCls : idleCls;
+      p90.className = state.project.aspectRatio === '16:9' && state.project.targetDurationSec === 90 ? activeCls : idleCls;
+      p30.className = state.project.aspectRatio === '9:16' && state.project.targetDurationSec === 30 ? activeCls : idleCls;
+    }
+
     if (state.project.aspectRatio === '9:16') {
-      $('auto-ratio-9-16').className = 'rounded-md px-3 py-2 text-xs font-medium ratio-btn-active';
-      $('auto-ratio-16-9').className = 'rounded-md px-3 py-2 text-xs font-medium ratio-btn-inactive';
       $('auto-canvas-box').className = 'relative w-full overflow-hidden rounded-lg border border-white/10 bg-[#0B0E14] aspect-[9/16] max-h-[340px] mx-auto';
     } else {
-      $('auto-ratio-16-9').className = 'rounded-md px-3 py-2 text-xs font-medium ratio-btn-active';
-      $('auto-ratio-9-16').className = 'rounded-md px-3 py-2 text-xs font-medium ratio-btn-inactive';
       $('auto-canvas-box').className = 'relative w-full overflow-hidden rounded-lg border border-white/10 bg-[#0B0E14] aspect-video';
     }
   }
@@ -1093,17 +1100,30 @@
       };
     });
 
-    $('auto-ratio-9-16').onclick = function () {
+    $('auto-preset-shorts45').onclick = function () {
       state.project.aspectRatio = '9:16';
       state.project.targetDurationSec = 45;
       saveProject();
       syncAutopilotInputs();
     };
-    $('auto-ratio-16-9').onclick = function () {
+    $('auto-preset-yt90').onclick = function () {
       state.project.aspectRatio = '16:9';
       state.project.targetDurationSec = 90;
       saveProject();
       syncAutopilotInputs();
+    };
+    $('auto-preset-shorts30').onclick = function () {
+      state.project.aspectRatio = '9:16';
+      state.project.targetDurationSec = 30;
+      saveProject();
+      syncAutopilotInputs();
+    };
+    $('btn-toggle-advanced').onclick = function () {
+      const panel = $('auto-advanced-panel');
+      const hidden = panel.classList.toggle('hidden');
+      $('btn-toggle-advanced').textContent = hidden
+        ? '+ Pengaturan Lanjutan (Gaya Visual, Musik, Bahasa)'
+        : '- Sembunyikan Pengaturan Lanjutan';
     };
     $('auto-duration').onchange = function (e) { state.project.targetDurationSec = Number(e.target.value); saveProject(); };
     $('auto-style').onchange = function (e) { state.project.visualStyle = e.target.value; saveProject(); };

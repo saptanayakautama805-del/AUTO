@@ -94,72 +94,91 @@
         <div class="grid gap-6 lg:grid-cols-12 items-start">
           <div class="lg:col-span-7 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-6">
             <div>
-              <label for="auto-topic" class="mb-2 block text-sm font-semibold text-white">Ide atau Topik Video Anda</label>
-              <textarea id="auto-topic" rows="3" placeholder="Contoh: 3 kebiasaan pagi 5 menit yang bikin fokus kerja lebih tajam..." class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"></textarea>
-              <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#9AA4B2]">
-                <span class="text-[#6C7687]">Contoh cepat:</span>
-                <button type="button" data-sample-idx="0" class="underline hover:text-white">Ide 1</button>
-                <button type="button" data-sample-idx="1" class="underline hover:text-white">Ide 2</button>
-                <button type="button" data-sample-idx="2" class="underline hover:text-white">Ide 3</button>
+              <div class="mb-2 flex items-center justify-between gap-2">
+                <label for="auto-topic" class="text-sm font-semibold text-white">1. Masukkan Ide atau Topik Video</label>
+                <span class="text-xs text-[#9AA4B2]">Gratis tanpa wajib API Key</span>
+              </div>
+              <textarea id="auto-topic" rows="3" placeholder="Contoh: 3 kebiasaan pagi 5 menit yang bikin fokus kerja meningkat drastis..." class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"></textarea>
+              <div class="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-[#9AA4B2]">
+                <span class="text-[#6C7687]">Pakai contoh instan:</span>
+                <button type="button" data-sample-idx="0" class="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white">3 Kebiasaan Pagi</button>
+                <button type="button" data-sample-idx="1" class="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white">Atur Gaji UMR</button>
+                <button type="button" data-sample-idx="2" class="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white">Algoritma FYP</button>
               </div>
             </div>
 
-            <div class="grid gap-4 sm:grid-cols-2">
-              <div>
-                <span class="mb-2 block text-xs font-medium text-[#9AA4B2]">Format Target FYP</span>
-                <div class="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#0B0E14] p-1">
-                  <button type="button" id="auto-ratio-9-16" class="rounded-md px-3 py-2 text-xs font-medium ratio-btn-active">9:16 Shorts FYP</button>
-                  <button type="button" id="auto-ratio-16-9" class="rounded-md px-3 py-2 text-xs font-medium ratio-btn-inactive">16:9 YouTube</button>
+            <div>
+              <span class="mb-2.5 block text-sm font-semibold text-white">2. Pilih Format Video (1 Klik)</span>
+              <div class="grid gap-2.5 sm:grid-cols-3">
+                <button type="button" id="auto-preset-shorts45" class="rounded-lg border border-[#E5484D] bg-[#181E2C] p-3 text-left text-white">
+                  <p class="text-xs font-semibold">Shorts / Reels FYP</p>
+                  <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">9:16 · 45 detik</p>
+                </button>
+                <button type="button" id="auto-preset-yt90" class="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left text-[#9AA4B2] hover:text-white">
+                  <p class="text-xs font-semibold text-white">YouTube Edukasi</p>
+                  <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">16:9 · 90 detik</p>
+                </button>
+                <button type="button" id="auto-preset-shorts30" class="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left text-[#9AA4B2] hover:text-white">
+                  <p class="text-xs font-semibold text-white">Shorts Cepat</p>
+                  <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">9:16 · 30 detik</p>
+                </button>
+              </div>
+            </div>
+
+            <div class="border-t border-white/10 pt-4">
+              <button type="button" id="btn-toggle-advanced" class="text-xs font-medium text-[#9AA4B2] hover:text-white">
+                + Pengaturan Lanjutan (Gaya Visual, Musik, Bahasa)
+              </button>
+              <div id="auto-advanced-panel" class="hidden mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label for="auto-duration" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Durasi Kustom</label>
+                  <select id="auto-duration" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
+                    <option value="30">30 detik (Shorts Cepat)</option>
+                    <option value="45" selected>45 detik (Shorts Optimal FYP)</option>
+                    <option value="60">60 detik (Shorts Maksimal)</option>
+                    <option value="90">90 detik (YouTube Ringkas)</option>
+                    <option value="180">180 detik (YouTube Edukasi)</option>
+                  </select>
                 </div>
-              </div>
-              <div>
-                <label for="auto-duration" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Target Durasi</label>
-                <select id="auto-duration" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
-                  <option value="30">30 detik (Shorts Cepat)</option>
-                  <option value="45" selected>45 detik (Shorts Optimal FYP)</option>
-                  <option value="60">60 detik (Shorts Maksimal)</option>
-                  <option value="90">90 detik (YouTube Ringkas)</option>
-                  <option value="180">180 detik (YouTube Edukasi)</option>
-                </select>
-              </div>
-              <div>
-                <label for="auto-style" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Gaya Visual Adegan</label>
-                <select id="auto-style" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
-                  <option value="Cinematic">Cinematic</option>
-                  <option value="Realistic Photography">Realistic Photography</option>
-                  <option value="Anime">Anime</option>
-                  <option value="3D Stylized">3D Stylized</option>
-                  <option value="Documentary">Documentary</option>
-                  <option value="Minimalist Illustration">Minimalist Illustration</option>
-                  <option value="Cyberpunk Neon">Cyberpunk Neon</option>
-                </select>
-              </div>
-              <div>
-                <label for="auto-music" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Musik Latar Bebas Copyright</label>
-                <select id="auto-music" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
-                  <option value="ambient">Cinematic Ambient (Gratis)</option>
-                  <option value="lofi">Lo-Fi Focus (Gratis)</option>
-                  <option value="upbeat">Upbeat Tech (Gratis)</option>
-                  <option value="none">Tanpa Musik Latar</option>
-                </select>
-              </div>
-              <div>
-                <label for="auto-tone" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Gaya Penyampaian</label>
-                <select id="auto-tone" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
-                  <option value="Edukatif & Jelas">Edukatif &amp; Jelas</option>
-                  <option value="Storytelling Emosional">Storytelling Emosional</option>
-                  <option value="Berita & Fakta Cepat">Berita &amp; Fakta Cepat</option>
-                  <option value="Santai & Komunikatif">Santai &amp; Komunikatif</option>
-                  <option value="Inspiratif & Motivasi">Inspiratif &amp; Motivasi</option>
-                </select>
-              </div>
-              <div>
-                <label for="auto-lang" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Bahasa Video</label>
-                <select id="auto-lang" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
-                  <option value="Bahasa Indonesia">Bahasa Indonesia</option>
-                  <option value="English">English</option>
-                  <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
-                </select>
+                <div>
+                  <label for="auto-style" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Gaya Visual Adegan</label>
+                  <select id="auto-style" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
+                    <option value="Cinematic">Cinematic</option>
+                    <option value="Realistic Photography">Realistic Photography</option>
+                    <option value="Anime">Anime</option>
+                    <option value="3D Stylized">3D Stylized</option>
+                    <option value="Documentary">Documentary</option>
+                    <option value="Minimalist Illustration">Minimalist Illustration</option>
+                    <option value="Cyberpunk Neon">Cyberpunk Neon</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="auto-music" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Musik Latar Bebas Copyright</label>
+                  <select id="auto-music" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
+                    <option value="ambient">Cinematic Ambient (Gratis)</option>
+                    <option value="lofi">Lo-Fi Focus (Gratis)</option>
+                    <option value="upbeat">Upbeat Tech (Gratis)</option>
+                    <option value="none">Tanpa Musik Latar</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="auto-tone" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Gaya Penyampaian</label>
+                  <select id="auto-tone" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
+                    <option value="Edukatif & Jelas">Edukatif &amp; Jelas</option>
+                    <option value="Storytelling Emosional">Storytelling Emosional</option>
+                    <option value="Berita & Fakta Cepat">Berita &amp; Fakta Cepat</option>
+                    <option value="Santai & Komunikatif">Santai &amp; Komunikatif</option>
+                    <option value="Inspiratif & Motivasi">Inspiratif &amp; Motivasi</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="auto-lang" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Bahasa Video</label>
+                  <select id="auto-lang" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
+                    <option value="Bahasa Indonesia">Bahasa Indonesia</option>
+                    <option value="English">English</option>
+                    <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -167,7 +186,7 @@
               <span id="auto-mode-hint" class="text-xs text-[#9AA4B2]"></span>
               <div class="flex gap-2">
                 <button type="button" id="btn-run-autopilot" class="rounded-lg bg-[#E5484D] px-6 py-3 text-sm font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap">
-                  Buat Semua Otomatis (Ide → Render)
+                  Buat Video Sekarang (Otomatis)
                 </button>
                 <button type="button" id="btn-cancel-autopilot" class="hidden rounded-lg border border-red-500/40 bg-red-500/15 px-5 py-3 text-sm font-semibold text-red-200">
                   Batalkan Proses

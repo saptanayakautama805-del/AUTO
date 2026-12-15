@@ -243,10 +243,10 @@ export default function App() {
           </nav>
 
           {/* Zone 3: Primary Action + Connected YouTube Channel */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {youtubeChannel ? (
-              <div className="hidden sm:flex items-center gap-2.5 text-xs">
-                <span className="max-w-[160px] truncate font-medium text-emerald-400">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="hidden sm:inline max-w-[140px] truncate font-medium text-emerald-400">
                   {youtubeChannel.title}
                 </span>
                 <button
@@ -255,7 +255,7 @@ export default function App() {
                   className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  Disconnect
+                  <span className="hidden sm:inline">Disconnect</span>
                 </button>
               </div>
             ) : (
@@ -263,20 +263,21 @@ export default function App() {
                 type="button"
                 disabled={isConnectingYt}
                 onClick={handleConnectYouTube}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Youtube className="h-3.5 w-3.5 text-[#E5484D]" />
-                {isConnectingYt ? 'Menghubungkan...' : 'Connect YouTube'}
+                <span className="hidden sm:inline">{isConnectingYt ? 'Menghubungkan...' : 'Connect YouTube'}</span>
+                <span className="sm:hidden">YouTube</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
             >
               <KeyRound className="h-3.5 w-3.5" />
-              Settings (Free Mode)
+              <span>Settings</span>
             </button>
           </div>
         </div>
@@ -342,6 +343,7 @@ export default function App() {
             onSetRenderResult={setRenderResult}
             onUpdateSeo={setSeo}
             onCompleteToExport={() => setViewMode('export')}
+            onOpenSettings={() => setSettingsOpen(true)}
             onOpenEditor={() => {
               setViewMode('editor');
               setStage(1);

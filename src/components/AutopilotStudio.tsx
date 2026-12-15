@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
   Loader2,
   Play,
@@ -39,6 +41,7 @@ interface AutopilotStudioProps {
   onSetRenderResult: (res: RenderResult | null) => void;
   onUpdateSeo: (seo: SeoPackage) => void;
   onCompleteToExport: () => void;
+  onOpenSettings: () => void;
   onOpenEditor: () => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
 }
@@ -47,9 +50,48 @@ type PipelineStepKey = 'script' | 'voice' | 'visual' | 'render';
 type StepStatus = 'idle' | 'running' | 'done';
 
 const STARTER_TOPICS = [
-  '3 kesalahan kecil yang diam-diam bikin fokus kerja hancur di pagi hari',
-  'Cara mengatur gaji UMR agar tetap bisa menabung tanpa menyiksa diri',
-  'Fakta mengejutkan kenapa algoritma YouTube lebih menyukai video pendek bernarasi padat',
+  {
+    label: '3 Kebiasaan Pagi',
+    topic: '3 kesalahan kecil yang diam-diam bikin fokus kerja hancur di pagi hari',
+  },
+  {
+    label: 'Atur Gaji UMR',
+    topic: 'Cara mengatur gaji UMR agar tetap bisa menabung tanpa menyiksa diri',
+  },
+  {
+    label: 'Algoritma FYP',
+    topic: 'Fakta mengejutkan kenapa algoritma YouTube lebih menyukai video pendek bernarasi padat',
+  },
+];
+
+const QUICK_FORMATS: Array<{
+  id: string;
+  title: string;
+  subtitle: string;
+  ratio: AspectRatio;
+  durationSec: number;
+}> = [
+  {
+    id: 'shorts-45',
+    title: 'Shorts / Reels FYP',
+    subtitle: '9:16 · 45 detik',
+    ratio: '9:16',
+    durationSec: 45,
+  },
+  {
+    id: 'youtube-90',
+    title: 'YouTube Edukasi',
+    subtitle: '16:9 · 90 detik',
+    ratio: '16:9',
+    durationSec: 90,
+  },
+  {
+    id: 'shorts-30',
+    title: 'Shorts Cepat',
+    subtitle: '9:16 · 30 detik',
+    ratio: '9:16',
+    durationSec: 30,
+  },
 ];
 
 const VISUAL_STYLES: VisualStyle[] = [
@@ -111,10 +153,12 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   onSetRenderResult,
   onUpdateSeo,
   onCompleteToExport,
+  onOpenSettings,
   onOpenEditor,
   onNotify,
 }) => {
   const [isRunning, setIsRunning] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [stepStatus, setStepStatus] = useState<Record<PipelineStepKey, StepStatus>>({
     script: 'idle',
     voice: 'idle',
@@ -436,180 +480,214 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
       {/* Main Two-Column Studio Workspace */}
       <div className="grid gap-6 lg:grid-cols-12 items-start">
-        {/* Left: Brief & Strategy Configuration */}
+        {/* Left: 2-Step Express Studio */}
         <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-6">
           <div>
-            <label htmlFor="autopilot-topic" className="mb-2 block text-sm font-semibold text-white">
-              Ide atau Topik Video Anda
-            </label>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <label htmlFor="autopilot-topic" className="text-sm font-semibold text-white">
+                1. Masukkan Ide atau Topik Video
+              </label>
+              <span className="text-xs text-[#9AA4B2]">Gratis tanpa wajib API Key</span>
+            </div>
             <textarea
               id="autopilot-topic"
               rows={3}
               disabled={isRunning}
               value={project.topic}
               onChange={(e) => onUpdateProject((prev) => ({ ...prev, topic: e.target.value }))}
-              placeholder="Contoh: 3 kebiasaan pagi 5 menit yang bikin otak lebih tajam tanpa kopi..."
+              placeholder="Contoh: 3 kebiasaan pagi 5 menit yang bikin fokus kerja meningkat drastis..."
               className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
             />
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <span className="text-xs text-[#6C7687]">Contoh cepat:</span>
-              {STARTER_TOPICS.map((sample, i) => (
+              <span className="text-xs text-[#6C7687]">Pakai contoh instan:</span>
+              {STARTER_TOPICS.map((sample) => (
                 <button
-                  key={i}
+                  key={sample.label}
                   type="button"
                   disabled={isRunning}
-                  onClick={() => onUpdateProject((prev) => ({ ...prev, topic: sample }))}
-                  className="text-xs text-[#9AA4B2] underline decoration-white/20 underline-offset-4 hover:text-white text-left"
+                  onClick={() => onUpdateProject((prev) => ({ ...prev, topic: sample.topic }))}
+                  className="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white transition-colors"
                 >
-                  Ide {i + 1}
+                  {sample.label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <span className="mb-2 block text-xs font-medium text-[#9AA4B2]">Format Target FYP</span>
-              <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#0B0E14] p-1">
-                {(['9:16', '16:9'] as AspectRatio[]).map((ratio) => (
+          <div>
+            <span className="mb-2.5 block text-sm font-semibold text-white">
+              2. Pilih Format Video (1 Klik)
+            </span>
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              {QUICK_FORMATS.map((fmt) => {
+                const active =
+                  project.aspectRatio === fmt.ratio && project.targetDurationSec === fmt.durationSec;
+                return (
                   <button
-                    key={ratio}
+                    key={fmt.id}
                     type="button"
                     disabled={isRunning}
                     onClick={() =>
                       onUpdateProject((prev) => ({
                         ...prev,
-                        aspectRatio: ratio,
-                        targetDurationSec: ratio === '9:16' ? 45 : 90,
+                        aspectRatio: fmt.ratio,
+                        targetDurationSec: fmt.durationSec,
                       }))
                     }
-                    className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-                      project.aspectRatio === ratio
-                        ? 'bg-[#181E2C] text-white border border-white/15'
-                        : 'text-[#9AA4B2] hover:text-white'
+                    className={`rounded-lg border p-3 text-left transition-colors ${
+                      active
+                        ? 'border-[#E5484D] bg-[#181E2C] text-white'
+                        : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:border-white/25 hover:text-white'
                     }`}
                   >
-                    {ratio === '9:16' ? '9:16 Shorts FYP' : '16:9 YouTube'}
+                    <p className="text-xs font-semibold text-white">{fmt.title}</p>
+                    <p className="mt-0.5 font-mono-tabular text-[11px] text-[#9AA4B2]">{fmt.subtitle}</p>
                   </button>
-                ))}
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="border-t border-white/10 pt-4">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9AA4B2] hover:text-white"
+            >
+              {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              {showAdvanced ? 'Sembunyikan Pengaturan Lanjutan' : 'Pengaturan Lanjutan (Gaya Visual, Musik, Bahasa)'}
+            </button>
+
+            {showAdvanced && (
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="autopilot-duration" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Durasi Kustom
+                  </label>
+                  <select
+                    id="autopilot-duration"
+                    disabled={isRunning}
+                    value={project.targetDurationSec}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({ ...prev, targetDurationSec: Number(e.target.value) }))
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    <option value={30}>30 detik (Shorts Cepat)</option>
+                    <option value={45}>45 detik (Shorts Optimal FYP)</option>
+                    <option value={60}>60 detik (Shorts Maksimal)</option>
+                    <option value={90}>90 detik (YouTube Ringkas)</option>
+                    <option value={180}>180 detik (YouTube Edukasi)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-style" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Gaya Visual Adegan
+                  </label>
+                  <select
+                    id="autopilot-style"
+                    disabled={isRunning}
+                    value={project.visualStyle}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        visualStyle: e.target.value as VisualStyle,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    {VISUAL_STYLES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-music" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Musik Latar Bebas Copyright
+                  </label>
+                  <select
+                    id="autopilot-music"
+                    disabled={isRunning}
+                    value={project.musicMood}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        musicMood: e.target.value as MusicMood,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    <option value="ambient">Cinematic Ambient (Gratis)</option>
+                    <option value="lofi">Lo-Fi Focus (Gratis)</option>
+                    <option value="upbeat">Upbeat Tech (Gratis)</option>
+                    <option value="none">Tanpa Musik Latar</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-tone" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Gaya Penyampaian
+                  </label>
+                  <select
+                    id="autopilot-tone"
+                    disabled={isRunning}
+                    value={project.tone}
+                    onChange={(e) => onUpdateProject((prev) => ({ ...prev, tone: e.target.value }))}
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    <option value="Edukatif & Jelas">Edukatif &amp; Jelas</option>
+                    <option value="Storytelling Emosional">Storytelling Emosional</option>
+                    <option value="Berita & Fakta Cepat">Berita &amp; Fakta Cepat</option>
+                    <option value="Santai & Komunikatif">Santai &amp; Komunikatif</option>
+                    <option value="Inspiratif & Motivasi">Inspiratif &amp; Motivasi</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-lang" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Bahasa Video
+                  </label>
+                  <select
+                    id="autopilot-lang"
+                    disabled={isRunning}
+                    value={project.language}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        language: e.target.value as ScriptProject['language'],
+                      }))
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    <option value="Bahasa Indonesia">Bahasa Indonesia</option>
+                    <option value="English">English</option>
+                    <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
+                  </select>
+                </div>
               </div>
-            </div>
-
-            <div>
-              <label htmlFor="autopilot-duration" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
-                Target Durasi
-              </label>
-              <select
-                id="autopilot-duration"
-                disabled={isRunning}
-                value={project.targetDurationSec}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({ ...prev, targetDurationSec: Number(e.target.value) }))
-                }
-                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
-              >
-                <option value={30}>30 detik (Shorts Cepat)</option>
-                <option value={45}>45 detik (Shorts Optimal FYP)</option>
-                <option value={60}>60 detik (Shorts Maksimal)</option>
-                <option value={90}>90 detik (YouTube Ringkas)</option>
-                <option value={180}>180 detik (YouTube Edukasi)</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="autopilot-style" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
-                Gaya Visual Adegan
-              </label>
-              <select
-                id="autopilot-style"
-                disabled={isRunning}
-                value={project.visualStyle}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    visualStyle: e.target.value as VisualStyle,
-                  }))
-                }
-                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
-              >
-                {VISUAL_STYLES.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="autopilot-music" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
-                Musik Latar Bebas Copyright (Web Audio)
-              </label>
-              <select
-                id="autopilot-music"
-                disabled={isRunning}
-                value={project.musicMood}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    musicMood: e.target.value as MusicMood,
-                  }))
-                }
-                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
-              >
-                <option value="ambient">Cinematic Ambient (Gratis)</option>
-                <option value="lofi">Lo-Fi Focus (Gratis)</option>
-                <option value="upbeat">Upbeat Tech (Gratis)</option>
-                <option value="none">Tanpa Musik Latar</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="autopilot-tone" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
-                Gaya Penyampaian
-              </label>
-              <select
-                id="autopilot-tone"
-                disabled={isRunning}
-                value={project.tone}
-                onChange={(e) => onUpdateProject((prev) => ({ ...prev, tone: e.target.value }))}
-                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
-              >
-                <option value="Edukatif & Jelas">Edukatif &amp; Jelas</option>
-                <option value="Storytelling Emosional">Storytelling Emosional</option>
-                <option value="Berita & Fakta Cepat">Berita &amp; Fakta Cepat</option>
-                <option value="Santai & Komunikatif">Santai &amp; Komunikatif</option>
-                <option value="Inspiratif & Motivasi">Inspiratif &amp; Motivasi</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="autopilot-lang" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
-                Bahasa Video
-              </label>
-              <select
-                id="autopilot-lang"
-                disabled={isRunning}
-                value={project.language}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    language: e.target.value as ScriptProject['language'],
-                  }))
-                }
-                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
-              >
-                <option value="Bahasa Indonesia">Bahasa Indonesia</option>
-                <option value="English">English</option>
-                <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
-              </select>
-            </div>
+            )}
           </div>
 
           <div className="border-t border-white/10 pt-5 flex flex-wrap items-center justify-between gap-4">
             <div className="text-xs text-[#9AA4B2]">
-              {config.geminiApiKey.trim()
-                ? `Terhubung Gemini Free Tier (${config.geminiModel})`
-                : 'Tanpa API Key? Tetap jalan otomatis dengan Template FYP Lokal'}
+              {config.geminiApiKey.trim() ? (
+                <span>AI Gemini aktif ({config.geminiModel})</span>
+              ) : (
+                <span>
+                  Mode Gratis aktif ·{' '}
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="text-white underline underline-offset-2 hover:text-[#E5484D]"
+                  >
+                    Isi API Key (Opsional)
+                  </button>
+                </span>
+              )}
             </div>
 
             {isRunning ? (
@@ -628,7 +706,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                 className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
               >
                 <Sparkles className="h-4 w-4" />
-                Buat Semua Otomatis (Ide → Render)
+                Buat Video Sekarang (Otomatis)
               </button>
             )}
           </div>
