@@ -1,0 +1,10 @@
+{
+  "name": "Free AI Video Studio",
+  "description": "Client-side 5-stage AI video studio with Gemini free-tier scripting, browser voiceover, storyboard visuals, canvas video rendering, and direct YouTube upload.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

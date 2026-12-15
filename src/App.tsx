@@ -1,0 +1,495 @@
+import React, { useEffect, useState } from 'react';
+import { FileCode2, KeyRound, LogOut, X, Youtube } from 'lucide-react';
+import { AutopilotStudio } from './components/AutopilotStudio';
+import { FinalExportHub } from './components/FinalExportHub';
+import { GitHubExportModal } from './components/GitHubExportModal';
+import { SettingsModal } from './components/SettingsModal';
+import { Stage1Script } from './components/Stage1Script';
+import { Stage2Voiceover } from './components/Stage2Voiceover';
+import { Stage3Visuals } from './components/Stage3Visuals';
+import { Stage4Assembly } from './components/Stage4Assembly';
+import { Stage5YouTube } from './components/Stage5YouTube';
+import { connectYouTubeAccount, disconnectYouTubeAccount } from './services/youtubeClient';
+import {
+  NoticeBanner,
+  RenderResult,
+  ScriptProject,
+  SeoPackage,
+  StudioConfig,
+  StudioStage,
+  StudioViewMode,
+  VoiceSettings,
+  YouTubeChannel,
+} from './types/studio';
+
+const STORAGE_CONFIG_KEY = 'faivs_config_v1';
+const STORAGE_PROJECT_KEY = 'faivs_project_v1';
+
+const DEFAULT_CONFIG: StudioConfig = {
+  geminiApiKey: '',
+  geminiModel: 'gemini-3.8-flash',
+  googleClientId: '',
+  ttsProvider: 'webspeech',
+  externalTtsApiKey: '',
+};
+
+const DEFAULT_PROJECT: ScriptProject = {
+  topic: '',
+  aspectRatio: '9:16',
+  targetDurationSec: 45,
+  tone: 'Edukatif & Jelas',
+  language: 'Bahasa Indonesia',
+  selectedTitle: '',
+  titleOptions: [],
+  hookHeadline: 'STOP! INI KESALAHAN TERBESARNYA',
+  thumbnailText: 'RAHASIA LAYAK FYP',
+  ctaText: 'Subscribe & nyalakan loncengnya',
+  musicMood: 'ambient',
+  visualStyle: 'Cinematic',
+  scenes: [],
+};
+
+const EDITOR_STAGES: Array<{ id: StudioStage; label: string }> = [
+  { id: 1, label: '1. Ide & Naskah' },
+  { id: 2, label: '2. Voiceover' },
+  { id: 3, label: '3. Visual & Adegan' },
+  { id: 4, label: '4. Render Canvas' },
+  { id: 5, label: '5. SEO & YouTube' },
+];
+
+function loadInitialConfig(): StudioConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_CONFIG_KEY);
+    if (!raw) return DEFAULT_CONFIG;
+    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_CONFIG;
+  }
+}
+
+function loadInitialProject(): ScriptProject {
+  try {
+    const raw = localStorage.getItem(STORAGE_PROJECT_KEY);
+    if (!raw) return DEFAULT_PROJECT;
+    const parsed = JSON.parse(raw) as Partial<ScriptProject>;
+    return {
+      ...DEFAULT_PROJECT,
+      ...parsed,
+      scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
+      titleOptions: Array.isArray(parsed.titleOptions) ? parsed.titleOptions : [],
+    };
+  } catch {
+    return DEFAULT_PROJECT;
+  }
+}
+
+export default function App() {
+  const [viewMode, setViewMode] = useState<StudioViewMode>('autopilot');
+  const [stage, setStage] = useState<StudioStage>(1);
+  const [config, setConfig] = useState<StudioConfig>(loadInitialConfig);
+  const [project, setProject] = useState<ScriptProject>(loadInitialProject);
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>({
+    voiceURI: '',
+    rate: 1.0,
+    pitch: 1.0,
+  });
+  const [renderResult, setRenderResult] = useState<RenderResult | null>(null);
+  const [seo, setSeo] = useState<SeoPackage>({
+    title: '',
+    description: '',
+    timestampsText: '',
+    tags: [],
+    hashtags: [],
+    thumbnailPrompt: '',
+  });
+
+  const [youtubeToken, setYoutubeToken] = useState<string | null>(null);
+  const [youtubeChannel, setYoutubeChannel] = useState<YouTubeChannel | null>(null);
+  const [isConnectingYt, setIsConnectingYt] = useState(false);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [notice, setNotice] = useState<NoticeBanner | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(config));
+    } catch {
+      // Ignore storage write error
+    }
+  }, [config]);
+
+  useEffect(() => {
+    try {
+      const compact: ScriptProject = {
+        ...project,
+        thumbnailDataUrl: undefined,
+        scenes: project.scenes.map((s) => ({
+          ...s,
+          imageDataUrl: undefined,
+          audioDataUrl: undefined,
+        })),
+      };
+      localStorage.setItem(STORAGE_PROJECT_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore quota exceeded
+    }
+  }, [project]);
+
+  const notify = (type: NoticeBanner['type'], message: string) => {
+    setNotice({ type, message });
+  };
+
+  const handleResetKeys = () => {
+    setConfig(DEFAULT_CONFIG);
+    try {
+      localStorage.removeItem(STORAGE_CONFIG_KEY);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleConnectYouTube = async () => {
+    if (!config.googleClientId.trim()) {
+      notify(
+        'warning',
+        'Masukkan Google OAuth 2.0 Client ID di menu Settings (Free Mode) sebelum menghubungkan YouTube.'
+      );
+      setSettingsOpen(true);
+      return;
+    }
+
+    setIsConnectingYt(true);
+    try {
+      const res = await connectYouTubeAccount(config.googleClientId);
+      setYoutubeToken(res.accessToken);
+      setYoutubeChannel(res.channel);
+      notify('success', `Channel "${res.channel.title}" berhasil terhubung.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Gagal menghubungkan akun YouTube.');
+    } finally {
+      setIsConnectingYt(false);
+    }
+  };
+
+  const handleDisconnectYouTube = () => {
+    disconnectYouTubeAccount(youtubeToken);
+    setYoutubeToken(null);
+    setYoutubeChannel(null);
+    notify('info', 'Koneksi akun YouTube diputus.');
+  };
+
+  const noticeStyles: Record<NoticeBanner['type'], string> = {
+    info: 'border-sky-500/30 bg-sky-500/10 text-sky-100',
+    success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100',
+    warning: 'border-amber-500/30 bg-amber-500/10 text-amber-100',
+    error: 'border-red-500/30 bg-red-500/10 text-red-100',
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0B0E14] text-[#E6E9EF]">
+      {/* Top Bar: 3-Zone Contract */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-4 py-3.5 sm:px-6">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => setViewMode('autopilot')}
+            className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 text-left"
+          >
+            Free AI Video Studio
+          </button>
+
+          {/* Zone 2: Clean concise navigation */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium" aria-label="Navigasi Utama">
+            <button
+              type="button"
+              onClick={() => setViewMode('autopilot')}
+              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'autopilot' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              Autopilot FYP
+              {viewMode === 'autopilot' && (
+                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('editor')}
+              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'editor' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              Editor Tahap
+              {viewMode === 'editor' && (
+                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('export')}
+              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'export' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              Simpan &amp; Push
+              {viewMode === 'export' && (
+                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+              )}
+            </button>
+          </nav>
+
+          {/* Zone 3: Primary Action + Connected YouTube Channel */}
+          <div className="flex items-center gap-3 shrink-0">
+            {youtubeChannel ? (
+              <div className="hidden sm:flex items-center gap-2.5 text-xs">
+                <span className="max-w-[160px] truncate font-medium text-emerald-400">
+                  {youtubeChannel.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDisconnectYouTube}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Disconnect
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isConnectingYt}
+                onClick={handleConnectYouTube}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Youtube className="h-3.5 w-3.5 text-[#E5484D]" />
+                {isConnectingYt ? 'Menghubungkan...' : 'Connect YouTube'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              Settings (Free Mode)
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Nav Strip */}
+        <div className="flex md:hidden items-center gap-4 overflow-x-auto border-t border-white/10 px-4 py-2 text-xs font-medium">
+          <button
+            type="button"
+            onClick={() => setViewMode('autopilot')}
+            className={`whitespace-nowrap shrink-0 py-1 ${
+              viewMode === 'autopilot' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            }`}
+          >
+            Autopilot FYP
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('editor')}
+            className={`whitespace-nowrap shrink-0 py-1 ${
+              viewMode === 'editor' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            }`}
+          >
+            Editor Tahap
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('export')}
+            className={`whitespace-nowrap shrink-0 py-1 ${
+              viewMode === 'export' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            }`}
+          >
+            Simpan &amp; Push
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-8 sm:px-6">
+        {notice && (
+          <div
+            role="status"
+            className={`mb-6 flex items-center justify-between gap-4 rounded-xl border px-4 py-3 text-sm ${
+              noticeStyles[notice.type]
+            }`}
+          >
+            <span>{notice.message}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Tutup notifikasi"
+              className="shrink-0 rounded p-1 opacity-80 hover:opacity-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {viewMode === 'autopilot' && (
+          <AutopilotStudio
+            project={project}
+            config={config}
+            onUpdateProject={setProject}
+            onSetRenderResult={setRenderResult}
+            onUpdateSeo={setSeo}
+            onCompleteToExport={() => setViewMode('export')}
+            onOpenEditor={() => {
+              setViewMode('editor');
+              setStage(1);
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {viewMode === 'export' && (
+          <FinalExportHub
+            project={project}
+            renderResult={renderResult}
+            seo={seo}
+            youtubeToken={youtubeToken}
+            youtubeChannel={youtubeChannel}
+            onUpdateProject={setProject}
+            onUpdateSeo={setSeo}
+            onConnectYouTube={handleConnectYouTube}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onBackToAutopilot={() => setViewMode('autopilot')}
+            onOpenEditor={() => {
+              setViewMode('editor');
+              setStage(1);
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {viewMode === 'editor' && (
+          <div className="space-y-6">
+            {/* Compact Step Selector Strip below top bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121722] p-2">
+              <div className="flex flex-wrap items-center gap-1">
+                {EDITOR_STAGES.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setStage(item.id)}
+                    className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      stage === item.id
+                        ? 'bg-[#E5484D] text-white'
+                        : 'text-[#9AA4B2] hover:bg-white/5 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {renderResult && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('export')}
+                  className="rounded-lg border border-white/15 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+                >
+                  Ke Halaman Simpan &amp; Push
+                </button>
+              )}
+            </div>
+
+            {stage === 1 && (
+              <Stage1Script
+                project={project}
+                config={config}
+                onUpdateProject={setProject}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onNotify={notify}
+                onNextStage={() => setStage(2)}
+              />
+            )}
+
+            {stage === 2 && (
+              <Stage2Voiceover
+                project={project}
+                config={config}
+                voiceSettings={voiceSettings}
+                onUpdateVoiceSettings={setVoiceSettings}
+                onUpdateProject={setProject}
+                onNotify={notify}
+                onNextStage={() => setStage(3)}
+              />
+            )}
+
+            {stage === 3 && (
+              <Stage3Visuals
+                project={project}
+                config={config}
+                onUpdateProject={setProject}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onNotify={notify}
+                onNextStage={() => setStage(4)}
+              />
+            )}
+
+            {stage === 4 && (
+              <Stage4Assembly
+                project={project}
+                renderResult={renderResult}
+                onSetRenderResult={setRenderResult}
+                onNotify={notify}
+                onNextStage={() => setViewMode('export')}
+              />
+            )}
+
+            {stage === 5 && (
+              <Stage5YouTube
+                project={project}
+                config={config}
+                renderResult={renderResult}
+                seo={seo}
+                onUpdateSeo={setSeo}
+                youtubeToken={youtubeToken}
+                youtubeChannel={youtubeChannel}
+                onConnectYouTube={handleConnectYouTube}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onNotify={notify}
+              />
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Quiet Studio Footer */}
+      <footer className="border-t border-white/10 bg-[#0B0E14] py-5">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 text-xs text-[#9AA4B2] sm:px-6">
+          <span>Free AI Video Studio · 100% Client-Side &amp; Zero Hardcoded Secrets</span>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setExportOpen(true)}
+              className="inline-flex items-center gap-1.5 text-[#E6E9EF] hover:text-white underline underline-offset-4"
+            >
+              <FileCode2 className="h-3.5 w-3.5 text-[#E5484D]" />
+              Export Paket GitHub Pages (index.html, style.css, app.js, README.md)
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        config={config}
+        onSaveConfig={setConfig}
+        onResetKeys={handleResetKeys}
+        onNotify={notify}
+      />
+
+      <GitHubExportModal isOpen={exportOpen} onClose={() => setExportOpen(false)} />
+    </div>
+  );
+}

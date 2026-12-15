@@ -1,0 +1,706 @@
+import React, { useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Circle,
+  Loader2,
+  Play,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+} from 'lucide-react';
+import {
+  buildLocalSeoFallback,
+  buildViralTemplateFallback,
+  generateScriptWithGemini,
+  generateVisualPromptsWithGemini,
+  generateYouTubeSeoWithGemini,
+  tryGeminiFreeTts,
+} from '../services/geminiClient';
+import {
+  generateHighCtrThumbnail,
+  generateOfflineCanvasCard,
+  renderVideoInBrowser,
+} from '../services/videoRenderer';
+import {
+  AspectRatio,
+  MusicMood,
+  RenderResult,
+  SceneSegment,
+  ScriptProject,
+  SeoPackage,
+  StudioConfig,
+  VisualStyle,
+} from '../types/studio';
+
+interface AutopilotStudioProps {
+  project: ScriptProject;
+  config: StudioConfig;
+  onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
+  onSetRenderResult: (res: RenderResult | null) => void;
+  onUpdateSeo: (seo: SeoPackage) => void;
+  onCompleteToExport: () => void;
+  onOpenEditor: () => void;
+  onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
+}
+
+type PipelineStepKey = 'script' | 'voice' | 'visual' | 'render';
+type StepStatus = 'idle' | 'running' | 'done';
+
+const STARTER_TOPICS = [
+  '3 kesalahan kecil yang diam-diam bikin fokus kerja hancur di pagi hari',
+  'Cara mengatur gaji UMR agar tetap bisa menabung tanpa menyiksa diri',
+  'Fakta mengejutkan kenapa algoritma YouTube lebih menyukai video pendek bernarasi padat',
+];
+
+const VISUAL_STYLES: VisualStyle[] = [
+  'Cinematic',
+  'Realistic Photography',
+  'Anime',
+  '3D Stylized',
+  'Documentary',
+  'Minimalist Illustration',
+  'Cyberpunk Neon',
+];
+
+function measureAudioDuration(dataUrl: string): Promise<number> {
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    audio.onloadedmetadata = () => {
+      resolve(Number.isFinite(audio.duration) ? Math.max(1.5, Math.round(audio.duration * 10) / 10) : 6);
+    };
+    audio.onerror = () => resolve(6);
+    audio.src = dataUrl;
+  });
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Gagal membaca berkas ke memori.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, style: VisualStyle): Promise<string | null> {
+  const w = aspectRatio === '16:9' ? 1280 : 720;
+  const h = aspectRatio === '16:9' ? 720 : 1280;
+  const seed = Math.floor(Math.random() * 999999);
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+    `${prompt}, ${style}, dramatic lighting, high contrast, no text, no watermark`
+  )}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 14000);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/')) return null;
+    return await blobToDataUrl(blob);
+  } catch {
+    return null;
+  }
+}
+
+export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
+  project,
+  config,
+  onUpdateProject,
+  onSetRenderResult,
+  onUpdateSeo,
+  onCompleteToExport,
+  onOpenEditor,
+  onNotify,
+}) => {
+  const [isRunning, setIsRunning] = useState(false);
+  const [stepStatus, setStepStatus] = useState<Record<PipelineStepKey, StepStatus>>({
+    script: 'idle',
+    voice: 'idle',
+    visual: 'idle',
+    render: 'idle',
+  });
+  const [activeLog, setActiveLog] = useState('');
+  const [renderPercent, setRenderPercent] = useState(0);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
+  };
+
+  const handleRunAutopilot = async () => {
+    const cleanTopic = project.topic.trim();
+    if (!cleanTopic) {
+      onNotify('warning', 'Masukkan topik atau ide video terlebih dahulu sebelum menjalankan AI Autopilot.');
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsRunning(true);
+    setRenderPercent(0);
+    setStepStatus({ script: 'running', voice: 'idle', visual: 'idle', render: 'idle' });
+
+    try {
+      // STEP 1: IDEATION, HOOK & VIRAL SCRIPT
+      setActiveLog('Menyusun hook 3 detik pertama, struktur retensi FYP, judul high-CTR, dan CTA...');
+      let workingProject: ScriptProject = { ...project };
+
+      if (config.geminiApiKey.trim()) {
+        try {
+          const generated = await generateScriptWithGemini({
+            apiKey: config.geminiApiKey,
+            model: config.geminiModel,
+            topic: cleanTopic,
+            aspectRatio: project.aspectRatio,
+            targetDurationSec: project.targetDurationSec,
+            tone: project.tone,
+            language: project.language,
+          });
+          workingProject = {
+            ...workingProject,
+            titleOptions: generated.titleOptions,
+            selectedTitle: generated.titleOptions[0] || cleanTopic,
+            hookHeadline: generated.hookHeadline,
+            thumbnailText: generated.thumbnailText,
+            ctaText: generated.ctaText,
+            scenes: generated.scenes,
+          };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Gemini gagal';
+          onNotify('warning', `${msg} — beralih otomatis ke generator struktur FYP lokal gratis.`);
+          const fallback = buildViralTemplateFallback({
+            topic: cleanTopic,
+            aspectRatio: project.aspectRatio,
+            targetDurationSec: project.targetDurationSec,
+            language: project.language,
+          });
+          workingProject = {
+            ...workingProject,
+            titleOptions: fallback.titleOptions,
+            selectedTitle: fallback.titleOptions[0] || cleanTopic,
+            hookHeadline: fallback.hookHeadline,
+            thumbnailText: fallback.thumbnailText,
+            ctaText: fallback.ctaText,
+            scenes: fallback.scenes,
+          };
+        }
+      } else {
+        const fallback = buildViralTemplateFallback({
+          topic: cleanTopic,
+          aspectRatio: project.aspectRatio,
+          targetDurationSec: project.targetDurationSec,
+          language: project.language,
+        });
+        workingProject = {
+          ...workingProject,
+          titleOptions: fallback.titleOptions,
+          selectedTitle: fallback.titleOptions[0] || cleanTopic,
+          hookHeadline: fallback.hookHeadline,
+          thumbnailText: fallback.thumbnailText,
+          ctaText: fallback.ctaText,
+          scenes: fallback.scenes,
+        };
+      }
+
+      if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
+      onUpdateProject(() => workingProject);
+      setStepStatus({ script: 'done', voice: 'running', visual: 'idle', render: 'idle' });
+
+      // STEP 2: AI VOICEOVER (FREE GEMINI TTS IF KEY SUPPORTS + GRACEFUL FALLBACK)
+      setActiveLog('Menyiapkan audio narasi & sinkronisasi durasi segmen...');
+      const voicedScenes: SceneSegment[] = [];
+      for (let i = 0; i < workingProject.scenes.length; i++) {
+        if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
+        const sc = workingProject.scenes[i];
+        let nextScene = { ...sc };
+
+        if (config.geminiApiKey.trim() && sc.narration.trim() && !sc.audioDataUrl) {
+          setActiveLog(`Menghasilkan suara AI untuk segmen ${i + 1}/${workingProject.scenes.length}...`);
+          const audioBlob = await tryGeminiFreeTts({
+            apiKey: config.geminiApiKey,
+            text: sc.narration,
+          });
+          if (audioBlob) {
+            const dataUrl = await blobToDataUrl(audioBlob);
+            const dur = await measureAudioDuration(dataUrl);
+            nextScene = {
+              ...nextScene,
+              audioDataUrl: dataUrl,
+              audioFileName: `ai-voice-${i + 1}.wav`,
+              audioDurationSec: dur,
+              durationSec: Math.max(2, Math.round(dur)),
+              audioSource: 'gemini-tts',
+            };
+          }
+        }
+        voicedScenes.push(nextScene);
+      }
+
+      workingProject = { ...workingProject, scenes: voicedScenes };
+      onUpdateProject(() => workingProject);
+      setStepStatus({ script: 'done', voice: 'done', visual: 'running', render: 'idle' });
+
+      // STEP 3: VISUAL PROMPTS, AI SCENE IMAGES & HIGH-CTR THUMBNAIL
+      setActiveLog('Membuat prompt visual & menghasilkan gambar setiap adegan...');
+      if (config.geminiApiKey.trim()) {
+        try {
+          const prompts = await generateVisualPromptsWithGemini({
+            apiKey: config.geminiApiKey,
+            model: config.geminiModel,
+            topic: cleanTopic,
+            aspectRatio: workingProject.aspectRatio,
+            visualStyle: workingProject.visualStyle,
+            scenes: workingProject.scenes,
+          });
+          workingProject = {
+            ...workingProject,
+            scenes: workingProject.scenes.map((s, idx) => {
+              const hit = prompts.find((p) => p.id === s.id) ?? prompts[idx];
+              return hit?.visualPrompt ? { ...s, visualPrompt: hit.visualPrompt } : s;
+            }),
+          };
+        } catch {
+          // Keep existing visualPrompt / visualHint
+        }
+      }
+
+      const visualScenes: SceneSegment[] = [];
+      for (let i = 0; i < workingProject.scenes.length; i++) {
+        if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
+        const sc = workingProject.scenes[i];
+        if (sc.imageDataUrl) {
+          visualScenes.push(sc);
+          continue;
+        }
+        setActiveLog(`Membuat visual adegan ${i + 1}/${workingProject.scenes.length}...`);
+        const promptText =
+          sc.visualPrompt ||
+          `${workingProject.visualStyle} scene of ${sc.title}, ${sc.visualHint || sc.narration.slice(0, 90)}`;
+        const openImg = await fetchFreeOpenImage(
+          promptText,
+          workingProject.aspectRatio,
+          workingProject.visualStyle
+        );
+        if (openImg) {
+          visualScenes.push({
+            ...sc,
+            visualPrompt: promptText,
+            imageDataUrl: openImg,
+            imageSource: 'pollinations',
+          });
+        } else {
+          const offlineCard = generateOfflineCanvasCard(sc, i, workingProject.aspectRatio);
+          visualScenes.push({
+            ...sc,
+            visualPrompt: promptText,
+            imageDataUrl: offlineCard,
+            imageSource: 'canvas-card',
+          });
+        }
+      }
+
+      // Generate High-CTR Thumbnail from Scene 1 + bold thumbnailText
+      setActiveLog('Merancang Thumbnail high-CTR...');
+      const thumbUrl = await generateHighCtrThumbnail({
+        aspectRatio: workingProject.aspectRatio,
+        thumbnailText: workingProject.thumbnailText,
+        title: workingProject.selectedTitle,
+        backgroundImageUrl: visualScenes[0]?.imageDataUrl,
+      });
+
+      workingProject = {
+        ...workingProject,
+        scenes: visualScenes,
+        thumbnailDataUrl: thumbUrl,
+      };
+      onUpdateProject(() => workingProject);
+
+      // Prepare SEO Package in parallel before render completes
+      let seoPkg: SeoPackage;
+      if (config.geminiApiKey.trim()) {
+        try {
+          seoPkg = await generateYouTubeSeoWithGemini({
+            apiKey: config.geminiApiKey,
+            model: config.geminiModel,
+            topic: cleanTopic,
+            selectedTitle: workingProject.selectedTitle,
+            aspectRatio: workingProject.aspectRatio,
+            language: workingProject.language,
+            scenes: workingProject.scenes,
+          });
+        } catch {
+          seoPkg = buildLocalSeoFallback({
+            topic: cleanTopic,
+            selectedTitle: workingProject.selectedTitle,
+            aspectRatio: workingProject.aspectRatio,
+            language: workingProject.language,
+            scenes: workingProject.scenes,
+          });
+        }
+      } else {
+        seoPkg = buildLocalSeoFallback({
+          topic: cleanTopic,
+          selectedTitle: workingProject.selectedTitle,
+          aspectRatio: workingProject.aspectRatio,
+          language: workingProject.language,
+          scenes: workingProject.scenes,
+        });
+      }
+      onUpdateSeo(seoPkg);
+
+      setStepStatus({ script: 'done', voice: 'done', visual: 'done', render: 'running' });
+
+      // STEP 4: RENDER VIDEO ON CANVAS + MEDIARECORDER
+      if (!canvasRef.current) throw new Error('Canvas render tidak siap.');
+      setActiveLog('Merender video lengkap (Hook 3s · Subtitles FYP · CTA Subscribe · Audio)...');
+      const rendered = await renderVideoInBrowser({
+        scenes: workingProject.scenes,
+        aspectRatio: workingProject.aspectRatio,
+        canvasEl: canvasRef.current,
+        signal: controller.signal,
+        options: {
+          fps: 30,
+          resolution: '720p',
+          enableKenBurns: true,
+          enableCrossfade: true,
+          showSubtitles: true,
+          subtitlePosition: workingProject.aspectRatio === '9:16' ? 'center' : 'bottom',
+          subtitleFontSize: workingProject.aspectRatio === '9:16' ? 'lg' : 'md',
+          showHookBanner: true,
+          showSubscribeCta: true,
+          musicMood: workingProject.musicMood,
+          hookHeadline: workingProject.hookHeadline,
+          ctaText: workingProject.ctaText,
+        },
+        onProgress: (info) => {
+          setRenderPercent(info.percent);
+          setActiveLog(
+            `Merender adegan ${info.currentSceneIndex + 1}/${info.totalScenes} (${info.elapsedSec.toFixed(1)}s / ${info.totalSec.toFixed(1)}s)`
+          );
+        },
+      });
+
+      onSetRenderResult(rendered);
+      setStepStatus({ script: 'done', voice: 'done', visual: 'done', render: 'done' });
+      onNotify(
+        'success',
+        'Semua tahap selesai! Video & Thumbnail siap disimpan ke perangkat atau langsung di-push ke YouTube.'
+      );
+      onCompleteToExport();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Terjadi kendala saat menjalankan AI Autopilot.';
+      onNotify('error', msg);
+    } finally {
+      setIsRunning(false);
+      abortRef.current = null;
+    }
+  };
+
+  const pipelineSteps: Array<{ key: PipelineStepKey; title: string; subtitle: string }> = [
+    { key: 'script', title: '01. Ide, Hook 3s & Naskah FYP', subtitle: 'Judul high-CTR & alur retensi' },
+    { key: 'voice', title: '02. Suara Narasi Gratis', subtitle: 'AI TTS & sinkronisasi waktu' },
+    { key: 'visual', title: '03. Visual Adegan & Thumbnail', subtitle: 'Storyboard + Thumbnail kontras tinggi' },
+    { key: 'render', title: '04. Render Video Siap Tayang', subtitle: 'Subtitles dinamis + CTA Subscribe' },
+  ];
+
+  return (
+    <div className="space-y-8">
+      {/* Studio Hero Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
+        <div className="max-w-2xl">
+          <p className="text-xs font-medium text-[#9AA4B2]">
+            AI Autopilot Pipeline · 100% Gratis &amp; Client-Side
+          </p>
+          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl text-balance">
+            Dari Ide ke Video Layak FYP dalam Satu Alur Otomatis
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-[#9AA4B2]">
+            Siapkan seluruh ide, hook 3 detik, suara, visual, thumbnail high-CTR, dan render video terlebih dahulu — lalu pilih simpan ke perangkat atau langsung push ke YouTube.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenEditor}
+          disabled={isRunning}
+          className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-4 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap shrink-0"
+        >
+          <SlidersHorizontal className="h-4 w-4 text-[#9AA4B2]" />
+          Mode Edit Detail Per Tahap
+        </button>
+      </div>
+
+      {/* Main Two-Column Studio Workspace */}
+      <div className="grid gap-6 lg:grid-cols-12 items-start">
+        {/* Left: Brief & Strategy Configuration */}
+        <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-6">
+          <div>
+            <label htmlFor="autopilot-topic" className="mb-2 block text-sm font-semibold text-white">
+              Ide atau Topik Video Anda
+            </label>
+            <textarea
+              id="autopilot-topic"
+              rows={3}
+              disabled={isRunning}
+              value={project.topic}
+              onChange={(e) => onUpdateProject((prev) => ({ ...prev, topic: e.target.value }))}
+              placeholder="Contoh: 3 kebiasaan pagi 5 menit yang bikin otak lebih tajam tanpa kopi..."
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+            />
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-[#6C7687]">Contoh cepat:</span>
+              {STARTER_TOPICS.map((sample, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => onUpdateProject((prev) => ({ ...prev, topic: sample }))}
+                  className="text-xs text-[#9AA4B2] underline decoration-white/20 underline-offset-4 hover:text-white text-left"
+                >
+                  Ide {i + 1}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <span className="mb-2 block text-xs font-medium text-[#9AA4B2]">Format Target FYP</span>
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#0B0E14] p-1">
+                {(['9:16', '16:9'] as AspectRatio[]).map((ratio) => (
+                  <button
+                    key={ratio}
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        aspectRatio: ratio,
+                        targetDurationSec: ratio === '9:16' ? 45 : 90,
+                      }))
+                    }
+                    className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                      project.aspectRatio === ratio
+                        ? 'bg-[#181E2C] text-white border border-white/15'
+                        : 'text-[#9AA4B2] hover:text-white'
+                    }`}
+                  >
+                    {ratio === '9:16' ? '9:16 Shorts FYP' : '16:9 YouTube'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="autopilot-duration" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                Target Durasi
+              </label>
+              <select
+                id="autopilot-duration"
+                disabled={isRunning}
+                value={project.targetDurationSec}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({ ...prev, targetDurationSec: Number(e.target.value) }))
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value={30}>30 detik (Shorts Cepat)</option>
+                <option value={45}>45 detik (Shorts Optimal FYP)</option>
+                <option value={60}>60 detik (Shorts Maksimal)</option>
+                <option value={90}>90 detik (YouTube Ringkas)</option>
+                <option value={180}>180 detik (YouTube Edukasi)</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="autopilot-style" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                Gaya Visual Adegan
+              </label>
+              <select
+                id="autopilot-style"
+                disabled={isRunning}
+                value={project.visualStyle}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    visualStyle: e.target.value as VisualStyle,
+                  }))
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                {VISUAL_STYLES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="autopilot-music" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                Musik Latar Bebas Copyright (Web Audio)
+              </label>
+              <select
+                id="autopilot-music"
+                disabled={isRunning}
+                value={project.musicMood}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    musicMood: e.target.value as MusicMood,
+                  }))
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="ambient">Cinematic Ambient (Gratis)</option>
+                <option value="lofi">Lo-Fi Focus (Gratis)</option>
+                <option value="upbeat">Upbeat Tech (Gratis)</option>
+                <option value="none">Tanpa Musik Latar</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="autopilot-tone" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                Gaya Penyampaian
+              </label>
+              <select
+                id="autopilot-tone"
+                disabled={isRunning}
+                value={project.tone}
+                onChange={(e) => onUpdateProject((prev) => ({ ...prev, tone: e.target.value }))}
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="Edukatif & Jelas">Edukatif &amp; Jelas</option>
+                <option value="Storytelling Emosional">Storytelling Emosional</option>
+                <option value="Berita & Fakta Cepat">Berita &amp; Fakta Cepat</option>
+                <option value="Santai & Komunikatif">Santai &amp; Komunikatif</option>
+                <option value="Inspiratif & Motivasi">Inspiratif &amp; Motivasi</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="autopilot-lang" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                Bahasa Video
+              </label>
+              <select
+                id="autopilot-lang"
+                disabled={isRunning}
+                value={project.language}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    language: e.target.value as ScriptProject['language'],
+                  }))
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="Bahasa Indonesia">Bahasa Indonesia</option>
+                <option value="English">English</option>
+                <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="border-t border-white/10 pt-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="text-xs text-[#9AA4B2]">
+              {config.geminiApiKey.trim()
+                ? `Terhubung Gemini Free Tier (${config.geminiModel})`
+                : 'Tanpa API Key? Tetap jalan otomatis dengan Template FYP Lokal'}
+            </div>
+
+            {isRunning ? (
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-5 py-3 text-sm font-semibold text-red-200 hover:bg-red-500/25 whitespace-nowrap shrink-0"
+              >
+                <Square className="h-4 w-4" />
+                Batalkan Proses
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRunAutopilot}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="h-4 w-4" />
+                Buat Semua Otomatis (Ide → Render)
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* Right: Live Pipeline Progress + Render Viewport */}
+        <section className="lg:col-span-5 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-white">Proses Produksi Otomatis</h2>
+            <span className="font-mono-tabular text-xs text-[#9AA4B2]">
+              {isRunning ? `${renderPercent}%` : 'Siap'}
+            </span>
+          </div>
+
+          <div className="divide-y divide-white/10 border-y border-white/10">
+            {pipelineSteps.map((step) => {
+              const status = stepStatus[step.key];
+              return (
+                <div key={step.key} className="flex items-center justify-between gap-3 py-3">
+                  <div>
+                    <p
+                      className={`text-sm font-medium ${
+                        status === 'done'
+                          ? 'text-emerald-300'
+                          : status === 'running'
+                          ? 'text-white'
+                          : 'text-[#9AA4B2]'
+                      }`}
+                    >
+                      {step.title}
+                    </p>
+                    <p className="text-xs text-[#6C7687]">{step.subtitle}</p>
+                  </div>
+                  <div className="shrink-0">
+                    {status === 'running' && (
+                      <Loader2 className="h-4 w-4 animate-spin text-[#E5484D]" />
+                    )}
+                    {status === 'done' && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+                    {status === 'idle' && <Circle className="h-4 w-4 text-[#343D4F]" />}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Live Render Canvas Viewport */}
+          <div
+            className={`relative w-full overflow-hidden rounded-lg border border-white/10 bg-[#0B0E14] ${
+              project.aspectRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[340px] mx-auto'
+            }`}
+          >
+            <canvas ref={canvasRef} className="h-full w-full object-contain" />
+            {!isRunning && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
+                <Play className="h-8 w-8 text-[#6C7687]" />
+                <p className="mt-2.5 text-xs font-medium text-[#E6E9EF]">
+                  Pratinjau Live Render
+                </p>
+                <p className="mt-1 text-xs text-[#6C7687]">
+                  Setelah klik Buat Semua Otomatis, video Anda akan dirakit langsung di sini lalu membuka pilihan Simpan atau Push YouTube.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {activeLog && (
+            <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs text-[#E6E9EF]">
+              {activeLog}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

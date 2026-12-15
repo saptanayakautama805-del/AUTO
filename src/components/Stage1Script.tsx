@@ -1,0 +1,470 @@
+import React, { useState } from 'react';
+import { ArrowDown, ArrowRight, ArrowUp, FileText, Loader2, Plus, Trash2, Wand2 } from 'lucide-react';
+import { buildViralTemplateFallback, generateScriptWithGemini } from '../services/geminiClient';
+import { AspectRatio, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
+
+interface Stage1ScriptProps {
+  project: ScriptProject;
+  config: StudioConfig;
+  onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
+  onOpenSettings: () => void;
+  onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
+  onNextStage: () => void;
+}
+
+const TONE_OPTIONS = [
+  'Edukatif & Jelas',
+  'Storytelling Emosional',
+  'Dokumenter Profesional',
+  'Santai & Komunikatif',
+  'Berita & Fakta Cepat',
+  'Inspiratif & Motivasi',
+];
+
+const DURATION_OPTIONS = [
+  { label: '30 detik (Shorts)', value: 30 },
+  { label: '45 detik (Shorts FYP)', value: 45 },
+  { label: '60 detik (1 menit)', value: 60 },
+  { label: '90 detik (1.5 menit)', value: 90 },
+  { label: '180 detik (3 menit)', value: 180 },
+  { label: '300 detik (5 menit)', value: 300 },
+];
+
+export const Stage1Script: React.FC<Stage1ScriptProps> = ({
+  project,
+  config,
+  onUpdateProject,
+  onOpenSettings,
+  onNotify,
+  onNextStage,
+}) => {
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  const totalEstimatedSec = project.scenes.reduce((acc, s) => acc + (Number(s.durationSec) || 0), 0);
+
+  const handleGenerateScript = async () => {
+    if (!project.topic.trim()) {
+      onNotify('warning', 'Tuliskan topik atau ide video terlebih dahulu.');
+      return;
+    }
+    if (!config.geminiApiKey.trim()) {
+      onNotify(
+        'warning',
+        'Gemini API Key belum diisi. Buka "Settings (Free Mode)" untuk mengisi key gratis atau gunakan tombol Buat Template Manual.'
+      );
+      onOpenSettings();
+      return;
+    }
+
+    setIsGenerating(true);
+    try {
+      const result = await generateScriptWithGemini({
+        apiKey: config.geminiApiKey,
+        model: config.geminiModel,
+        topic: project.topic,
+        aspectRatio: project.aspectRatio,
+        targetDurationSec: project.targetDurationSec,
+        tone: project.tone,
+        language: project.language,
+      });
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        titleOptions: result.titleOptions,
+        selectedTitle: result.titleOptions[0] || prev.topic,
+        hookHeadline: result.hookHeadline,
+        thumbnailText: result.thumbnailText,
+        ctaText: result.ctaText,
+        scenes: result.scenes,
+      }));
+      onNotify('success', `Naskah FYP berhasil dibuat (${result.scenes.length} segmen adegan).`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Gagal membuat naskah.';
+      onNotify('error', message);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleCreateManualTemplate = () => {
+    const fallback = buildViralTemplateFallback({
+      topic: project.topic,
+      aspectRatio: project.aspectRatio,
+      targetDurationSec: project.targetDurationSec,
+      language: project.language,
+    });
+
+    onUpdateProject((prev) => ({
+      ...prev,
+      titleOptions: fallback.titleOptions,
+      selectedTitle: fallback.titleOptions[0] || prev.topic,
+      hookHeadline: fallback.hookHeadline,
+      thumbnailText: fallback.thumbnailText,
+      ctaText: fallback.ctaText,
+      scenes: fallback.scenes,
+    }));
+    onNotify('info', 'Template FYP (Hook + Value + CTA Subscribe) dibuat tanpa memakai kuota Gemini API.');
+  };
+
+  const updateScene = (id: string, patch: Partial<SceneSegment>) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    }));
+  };
+
+  const addScene = () => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: [
+        ...prev.scenes,
+        {
+          id: `scene-${Date.now()}`,
+          title: `Scene ${prev.scenes.length + 1}`,
+          narration: '',
+          durationSec: 8,
+          visualHint: '',
+          visualPrompt: '',
+        },
+      ],
+    }));
+  };
+
+  const deleteScene = (id: string) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.filter((s) => s.id !== id),
+    }));
+  };
+
+  const moveScene = (index: number, direction: -1 | 1) => {
+    onUpdateProject((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.scenes.length) return prev;
+      const copy = [...prev.scenes];
+      const [item] = copy.splice(index, 1);
+      copy.splice(target, 0, item);
+      return { ...prev, scenes: copy };
+    });
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 01 · Ideation & Script Generator</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+            Rancang Konsep & Naskah Video
+          </h1>
+        </div>
+        <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
+          <span>Model: {config.geminiModel}</span>
+          <span aria-hidden="true">·</span>
+          <span>{project.scenes.length} segmen</span>
+          <span aria-hidden="true">·</span>
+          <span>Total {totalEstimatedSec}s</span>
+        </div>
+      </div>
+
+      {/* Input Configuration Grid */}
+      <section className="rounded-xl border border-white/10 bg-[#121722] p-6">
+        <div className="grid gap-5 lg:grid-cols-12">
+          <div className="lg:col-span-12">
+            <label htmlFor="video-topic" className="mb-2 block text-sm font-medium text-[#E6E9EF]">
+              Topik / Ide Utama Video
+            </label>
+            <textarea
+              id="video-topic"
+              rows={2}
+              value={project.topic}
+              onChange={(e) => onUpdateProject((prev) => ({ ...prev, topic: e.target.value }))}
+              placeholder="Contoh: 5 kebiasaan pagi sederhana untuk meningkatkan fokus kerja tanpa kopi berlebihan"
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <span className="mb-2 block text-sm font-medium text-[#E6E9EF]">Rasio Video</span>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#0B0E14] p-1">
+              {(['16:9', '9:16'] as AspectRatio[]).map((ratio) => (
+                <button
+                  key={ratio}
+                  type="button"
+                  onClick={() => onUpdateProject((prev) => ({ ...prev, aspectRatio: ratio }))}
+                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                    project.aspectRatio === ratio
+                      ? 'bg-[#181E2C] text-white border border-white/15'
+                      : 'text-[#9AA4B2] hover:text-white'
+                  }`}
+                >
+                  {ratio === '16:9' ? '16:9 YouTube' : '9:16 Shorts'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-3">
+            <label htmlFor="target-duration" className="mb-2 block text-sm font-medium text-[#E6E9EF]">
+              Estimasi Durasi
+            </label>
+            <select
+              id="target-duration"
+              value={project.targetDurationSec}
+              onChange={(e) =>
+                onUpdateProject((prev) => ({
+                  ...prev,
+                  targetDurationSec: Number(e.target.value),
+                }))
+              }
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            >
+              {DURATION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-3">
+            <label htmlFor="script-tone" className="mb-2 block text-sm font-medium text-[#E6E9EF]">
+              Gaya Bahasa
+            </label>
+            <select
+              id="script-tone"
+              value={project.tone}
+              onChange={(e) => onUpdateProject((prev) => ({ ...prev, tone: e.target.value }))}
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            >
+              {TONE_OPTIONS.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-3">
+            <label htmlFor="script-lang" className="mb-2 block text-sm font-medium text-[#E6E9EF]">
+              Bahasa Naskah
+            </label>
+            <select
+              id="script-lang"
+              value={project.language}
+              onChange={(e) =>
+                onUpdateProject((prev) => ({
+                  ...prev,
+                  language: e.target.value as ScriptProject['language'],
+                }))
+              }
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            >
+              <option value="Bahasa Indonesia">Bahasa Indonesia</option>
+              <option value="English">English</option>
+              <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
+          <button
+            type="button"
+            onClick={handleCreateManualTemplate}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+          >
+            <FileText className="h-4 w-4 text-[#9AA4B2]" />
+            Buat Template Manual (0 Kuota API)
+          </button>
+
+          <button
+            type="button"
+            disabled={isGenerating}
+            onClick={handleGenerateScript}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            {isGenerating ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Menyusun Naskah...
+              </>
+            ) : (
+              <>
+                <Wand2 className="h-4 w-4" />
+                Generate Naskah dengan Gemini
+              </>
+            )}
+          </button>
+        </div>
+      </section>
+
+      {/* Title Options */}
+      {project.titleOptions.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-white">3 Opsi Judul Video</h2>
+            <span className="text-xs text-[#9AA4B2]">Klik salah satu opsi atau edit langsung</span>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            {project.titleOptions.map((title, idx) => {
+              const active = project.selectedTitle === title;
+              return (
+                <button
+                  key={`${title}-${idx}`}
+                  type="button"
+                  onClick={() => onUpdateProject((prev) => ({ ...prev, selectedTitle: title }))}
+                  className={`rounded-xl border p-4 text-left transition-colors ${
+                    active
+                      ? 'border-[#E5484D] bg-[#E5484D]/10 text-white'
+                      : 'border-white/10 bg-[#121722] text-[#9AA4B2] hover:border-white/20 hover:text-white'
+                  }`}
+                >
+                  <div className="text-xs font-mono-tabular text-[#9AA4B2]">
+                    Opsi {idx + 1} {active ? '· Dipilih' : ''}
+                  </div>
+                  <div className="mt-1.5 text-sm font-medium leading-snug text-white">{title}</div>
+                </button>
+              );
+            })}
+          </div>
+          <div>
+            <label htmlFor="selected-title-input" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+              Judul Aktif Proyek
+            </label>
+            <input
+              id="selected-title-input"
+              type="text"
+              value={project.selectedTitle}
+              onChange={(e) => onUpdateProject((prev) => ({ ...prev, selectedTitle: e.target.value }))}
+              placeholder="Judul video terpilih..."
+              className="w-full rounded-lg border border-white/10 bg-[#121722] px-4 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Scene Editor */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-white">Daftar Segmen Naskah (Storyboard Script)</h2>
+            <p className="text-xs text-[#9AA4B2]">
+              Edit narasi, durasi estimasi, tambah atau hapus adegan sesuai kebutuhan.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={addScene}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            Tambah Segmen
+          </button>
+        </div>
+
+        {project.scenes.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-white/15 bg-[#121722] p-10 text-center">
+            <p className="text-sm font-medium text-white">Belum ada segmen naskah</p>
+            <p className="mt-1 text-xs text-[#9AA4B2]">
+              Masukkan topik di atas lalu klik "Generate Naskah dengan Gemini", atau klik "Buat Template Manual" / "Tambah Segmen".
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {project.scenes.map((scene, index) => (
+              <div
+                key={scene.id}
+                className="rounded-xl border border-white/10 bg-[#121722] p-5 transition-colors hover:border-white/20"
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 text-xs text-[#9AA4B2] font-mono-tabular">
+                    <span className="font-semibold text-white">Scene {String(index + 1).padStart(2, '0')}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{scene.durationSec} detik</span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => moveScene(index, -1)}
+                      disabled={index === 0}
+                      aria-label={`Pindahkan Scene ${index + 1} ke atas`}
+                      className="rounded-md border border-white/10 p-1.5 text-[#9AA4B2] hover:text-white disabled:opacity-30"
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveScene(index, 1)}
+                      disabled={index === project.scenes.length - 1}
+                      aria-label={`Pindahkan Scene ${index + 1} ke bawah`}
+                      className="rounded-md border border-white/10 p-1.5 text-[#9AA4B2] hover:text-white disabled:opacity-30"
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteScene(scene.id)}
+                      aria-label={`Hapus Scene ${index + 1}`}
+                      className="rounded-md border border-red-500/25 bg-red-500/10 p-1.5 text-red-300 hover:bg-red-500/20"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-12">
+                  <div className="md:col-span-8">
+                    <label className="mb-1 block text-xs text-[#9AA4B2]">Judul Segmen / Chapter</label>
+                    <input
+                      type="text"
+                      value={scene.title}
+                      onChange={(e) => updateScene(scene.id, { title: e.target.value })}
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                    />
+                  </div>
+                  <div className="md:col-span-4">
+                    <label className="mb-1 block text-xs text-[#9AA4B2]">Durasi Slide (detik)</label>
+                    <input
+                      type="number"
+                      min={2}
+                      max={180}
+                      value={scene.durationSec}
+                      onChange={(e) =>
+                        updateScene(scene.id, {
+                          durationSec: Math.max(2, Number(e.target.value) || 5),
+                        })
+                      }
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white font-mono-tabular focus:border-[#E5484D] focus:outline-none"
+                    />
+                  </div>
+                  <div className="md:col-span-12">
+                    <label className="mb-1 block text-xs text-[#9AA4B2]">Naskah Narasi (Voiceover & Subtitle)</label>
+                    <textarea
+                      rows={3}
+                      value={scene.narration}
+                      onChange={(e) => updateScene(scene.id, { narration: e.target.value })}
+                      placeholder="Tuliskan kalimat narasi yang akan dibacakan..."
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <div className="flex justify-end border-t border-white/10 pt-5">
+        <button
+          type="button"
+          onClick={onNextStage}
+          disabled={project.scenes.length === 0}
+          className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
+        >
+          Lanjut ke Tahap 2: Voiceover
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+};

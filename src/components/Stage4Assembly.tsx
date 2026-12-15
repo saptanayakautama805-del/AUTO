@@ -1,0 +1,342 @@
+import React, { useRef, useState } from 'react';
+import { ArrowRight, Download, Film, Loader2, Play, Square } from 'lucide-react';
+import { renderVideoInBrowser } from '../services/videoRenderer';
+import { RenderOptions, RenderResult, ScriptProject } from '../types/studio';
+
+interface Stage4AssemblyProps {
+  project: ScriptProject;
+  renderResult: RenderResult | null;
+  onSetRenderResult: (res: RenderResult | null) => void;
+  onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
+  onNextStage: () => void;
+}
+
+export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
+  project,
+  renderResult,
+  onSetRenderResult,
+  onNotify,
+  onNextStage,
+}) => {
+  const [options, setOptions] = useState<RenderOptions>({
+    fps: 30,
+    resolution: '720p',
+    enableKenBurns: true,
+    enableCrossfade: true,
+    showSubtitles: true,
+    subtitlePosition: project.aspectRatio === '9:16' ? 'center' : 'bottom',
+    subtitleFontSize: project.aspectRatio === '9:16' ? 'lg' : 'md',
+    showHookBanner: true,
+    showSubscribeCta: true,
+    musicMood: project.musicMood || 'ambient',
+    hookHeadline: project.hookHeadline || '',
+    ctaText: project.ctaText || 'Subscribe & nyalakan loncengnya',
+  });
+
+  const [isRendering, setIsRendering] = useState(false);
+  const [progress, setProgress] = useState({
+    percent: 0,
+    currentSceneIndex: 0,
+    totalScenes: project.scenes.length,
+    elapsedSec: 0,
+    totalSec: 0,
+  });
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const estimatedTotalSec = project.scenes.reduce(
+    (sum, s) => sum + (s.audioDurationSec || s.durationSec || 6),
+    0
+  );
+
+  const handleStartRender = async () => {
+    if (!canvasRef.current) return;
+    if (project.scenes.length === 0) {
+      onNotify('warning', 'Belum ada segmen adegan untuk dirender.');
+      return;
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setIsRendering(true);
+    setProgress({
+      percent: 0,
+      currentSceneIndex: 0,
+      totalScenes: project.scenes.length,
+      elapsedSec: 0,
+      totalSec: estimatedTotalSec,
+    });
+
+    try {
+      const result = await renderVideoInBrowser({
+        scenes: project.scenes,
+        aspectRatio: project.aspectRatio,
+        options: {
+          ...options,
+          hookHeadline: project.hookHeadline,
+          ctaText: project.ctaText,
+          musicMood: project.musicMood,
+        },
+        canvasEl: canvasRef.current,
+        signal: controller.signal,
+        onProgress: (info) => setProgress(info),
+      });
+
+      if (renderResult?.url) {
+        URL.revokeObjectURL(renderResult.url);
+      }
+      onSetRenderResult(result);
+      onNotify(
+        'success',
+        `Render selesai (${Math.round(result.durationSec)}s · ${(result.sizeBytes / (1024 * 1024)).toFixed(2)} MB).`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Proses render gagal.');
+    } finally {
+      setIsRendering(false);
+      abortControllerRef.current = null;
+    }
+  };
+
+  const handleCancelRender = () => {
+    abortControllerRef.current?.abort();
+  };
+
+  const handleDownloadVideo = () => {
+    if (!renderResult) return;
+    const ext = renderResult.mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const safeSlug = (project.selectedTitle || project.topic || 'free-ai-video')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+    const a = document.createElement('a');
+    a.href = renderResult.url;
+    a.download = `${safeSlug || 'video-studio'}.${ext}`;
+    a.click();
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 04 · Auto-Assembly & Video Rendering</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+            Gabungkan Adegan, Audio & Subtitle di Browser
+          </h1>
+        </div>
+        <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
+          <span>{project.scenes.length} segmen</span>
+          <span aria-hidden="true">·</span>
+          <span>Estimasi {Math.round(estimatedTotalSec)}s</span>
+          <span aria-hidden="true">·</span>
+          <span>100% Client-Side Canvas</span>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12 items-start">
+        {/* Render Options */}
+        <section className="lg:col-span-5 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
+          <h2 className="text-base font-semibold text-white">Pengaturan Render</h2>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="render-resolution" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Resolusi Output
+              </label>
+              <select
+                id="render-resolution"
+                disabled={isRendering}
+                value={options.resolution}
+                onChange={(e) =>
+                  setOptions({ ...options, resolution: e.target.value as RenderOptions['resolution'] })
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="720p">720p HD (Cepat & Ringan)</option>
+                <option value="1080p">1080p Full HD</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="subtitle-pos" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Posisi Subtitle
+              </label>
+              <select
+                id="subtitle-pos"
+                disabled={isRendering}
+                value={options.subtitlePosition}
+                onChange={(e) =>
+                  setOptions({
+                    ...options,
+                    subtitlePosition: e.target.value as RenderOptions['subtitlePosition'],
+                  })
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="bottom">Bawah (Standar YouTube)</option>
+                <option value="center">Tengah (Gaya Shorts/Reels)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t border-white/10 pt-4">
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-sm text-[#E6E9EF]">Efek Gerak Halus (Zoom & Pan)</span>
+              <input
+                type="checkbox"
+                checked={options.enableKenBurns}
+                disabled={isRendering}
+                onChange={(e) => setOptions({ ...options, enableKenBurns: e.target.checked })}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-sm text-[#E6E9EF]">Transisi Crossfade Antar Adegan</span>
+              <input
+                type="checkbox"
+                checked={options.enableCrossfade}
+                disabled={isRendering}
+                onChange={(e) => setOptions({ ...options, enableCrossfade: e.target.checked })}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-sm text-[#E6E9EF]">Tampilkan Subtitle di Layar</span>
+              <input
+                type="checkbox"
+                checked={options.showSubtitles}
+                disabled={isRendering}
+                onChange={(e) => setOptions({ ...options, showSubtitles: e.target.checked })}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
+          </div>
+
+          <div className="border-t border-white/10 pt-4 text-xs text-[#9AA4B2] leading-relaxed">
+            Rendering dijalankan secara real-time di tab browser Anda menggunakan <code className="font-mono-tabular">Canvas</code> + <code className="font-mono-tabular">MediaRecorder</code>. Jangan tutup atau minimize tab selama proses render berjalan agar frame rate tetap stabil.
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {isRendering ? (
+              <button
+                type="button"
+                onClick={handleCancelRender}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-5 py-2.5 text-sm font-semibold text-red-200 hover:bg-red-500/25"
+              >
+                <Square className="h-4 w-4" />
+                Batalkan Render
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleStartRender}
+                disabled={project.scenes.length === 0}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50"
+              >
+                <Play className="h-4 w-4" />
+                Mulai Render Video ({Math.round(estimatedTotalSec)}s)
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* Preview & Output Viewport */}
+        <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-white">
+              {isRendering
+                ? 'Live Canvas Rendering'
+                : renderResult
+                ? 'Hasil Video Siap Putar'
+                : 'Pratinjau Studio'}
+            </h2>
+            {renderResult && !isRendering && (
+              <span className="text-xs font-mono-tabular text-[#9AA4B2]">
+                {(renderResult.sizeBytes / (1024 * 1024)).toFixed(2)} MB · {Math.round(renderResult.durationSec)}s
+              </span>
+            )}
+          </div>
+
+          {/* Live Canvas (shown while rendering or before first render) */}
+          <div
+            className={`relative w-full overflow-hidden rounded-lg border border-white/10 bg-[#0B0E14] ${
+              project.aspectRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[480px] mx-auto'
+            }`}
+          >
+            <canvas
+              ref={canvasRef}
+              className={`h-full w-full object-contain ${!isRendering && renderResult ? 'hidden' : 'block'}`}
+            />
+
+            {!isRendering && !renderResult && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
+                <Film className="h-10 w-10 text-[#6C7687]" />
+                <p className="mt-3 text-sm font-medium text-white">Siap Merender {project.scenes.length} Segmen</p>
+                <p className="mt-1 max-w-sm text-xs text-[#9AA4B2]">
+                  Klik "Mulai Render Video" untuk menggabungkan seluruh visual, audio narasi, dan subtitle menjadi file video.
+                </p>
+              </div>
+            )}
+
+            {!isRendering && renderResult && (
+              <video
+                key={renderResult.url}
+                src={renderResult.url}
+                controls
+                className="h-full w-full object-contain bg-black"
+              />
+            )}
+          </div>
+
+          {/* Render Progress Bar */}
+          {isRendering && (
+            <div className="space-y-2 rounded-lg border border-white/10 bg-[#0B0E14] p-4">
+              <div className="flex items-center justify-between text-xs font-mono-tabular">
+                <span className="inline-flex items-center gap-2 text-white">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                  Merender Scene {progress.currentSceneIndex + 1}/{progress.totalScenes}
+                </span>
+                <span className="text-[#9AA4B2]">
+                  {progress.elapsedSec.toFixed(1)}s / {progress.totalSec.toFixed(1)}s ({progress.percent}%)
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full bg-[#E5484D] transition-all duration-150"
+                  style={{ width: `${progress.percent}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Action Buttons after render */}
+          {renderResult && !isRendering && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+              <button
+                type="button"
+                onClick={handleDownloadVideo}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-4 w-4" />
+                Download Video
+              </button>
+
+              <button
+                type="button"
+                onClick={onNextStage}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+              >
+                Lanjut ke Upload YouTube
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

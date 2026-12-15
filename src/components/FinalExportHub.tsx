@@ -1,0 +1,548 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  UploadCloud,
+  Youtube,
+} from 'lucide-react';
+import { generateHighCtrThumbnail } from '../services/videoRenderer';
+import { uploadVideoToYouTube } from '../services/youtubeClient';
+import {
+  PrivacyStatus,
+  RenderResult,
+  ScriptProject,
+  SeoPackage,
+  YouTubeChannel,
+  YouTubeUploadResult,
+} from '../types/studio';
+
+interface FinalExportHubProps {
+  project: ScriptProject;
+  renderResult: RenderResult | null;
+  seo: SeoPackage;
+  youtubeToken: string | null;
+  youtubeChannel: YouTubeChannel | null;
+  onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
+  onUpdateSeo: (next: SeoPackage) => void;
+  onConnectYouTube: () => Promise<void>;
+  onOpenSettings: () => void;
+  onBackToAutopilot: () => void;
+  onOpenEditor: () => void;
+  onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
+}
+
+export const FinalExportHub: React.FC<FinalExportHubProps> = ({
+  project,
+  renderResult,
+  seo,
+  youtubeToken,
+  youtubeChannel,
+  onUpdateProject,
+  onUpdateSeo,
+  onConnectYouTube,
+  onOpenSettings,
+  onBackToAutopilot,
+  onOpenEditor,
+  onNotify,
+}) => {
+  const [privacyStatus, setPrivacyStatus] = useState<PrivacyStatus>('private');
+  const [categoryId, setCategoryId] = useState('22');
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
+  const [isRegenThumb, setIsRegenThumb] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const handleDownloadVideo = () => {
+    if (!renderResult) {
+      onNotify('warning', 'Belum ada video hasil render. Jalankan Autopilot atau Render di Editor.');
+      return;
+    }
+    const ext = renderResult.mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const slug = (seo.title || project.selectedTitle || project.topic || 'fyp-video')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+    const a = document.createElement('a');
+    a.href = renderResult.url;
+    a.download = `${slug || 'fyp-video'}.${ext}`;
+    a.click();
+    onNotify('success', 'Video mulai diunduh ke perangkat Anda.');
+  };
+
+  const handleDownloadThumbnail = () => {
+    if (!project.thumbnailDataUrl) return;
+    const a = document.createElement('a');
+    a.href = project.thumbnailDataUrl;
+    a.download = 'youtube-thumbnail.jpg';
+    a.click();
+    onNotify('success', 'Thumbnail high-CTR berhasil diunduh.');
+  };
+
+  const handleRegenerateThumbnail = async () => {
+    setIsRegenThumb(true);
+    try {
+      const thumbUrl = await generateHighCtrThumbnail({
+        aspectRatio: project.aspectRatio,
+        thumbnailText: project.thumbnailText,
+        title: seo.title || project.selectedTitle,
+        backgroundImageUrl: project.scenes[0]?.imageDataUrl,
+      });
+      onUpdateProject((prev) => ({ ...prev, thumbnailDataUrl: thumbUrl }));
+      onNotify('info', 'Teks thumbnail diperbarui.');
+    } finally {
+      setIsRegenThumb(false);
+    }
+  };
+
+  const handlePushYouTube = async () => {
+    if (!renderResult) {
+      onNotify('warning', 'Video belum dirender.');
+      return;
+    }
+    if (!youtubeToken) {
+      await onConnectYouTube();
+      return;
+    }
+
+    setIsUploading(true);
+    setUploadPercent(0);
+    setUploadResult(null);
+
+    try {
+      const fullDesc = [
+        seo.description.trim(),
+        seo.hashtags.length > 0 ? `\n\n${seo.hashtags.join(' ')}` : '',
+      ]
+        .join('')
+        .trim();
+
+      const res = await uploadVideoToYouTube({
+        accessToken: youtubeToken,
+        file: renderResult.blob,
+        mimeType: renderResult.mimeType,
+        title: seo.title || project.selectedTitle || project.topic,
+        description: fullDesc,
+        tags: seo.tags,
+        privacyStatus,
+        categoryId,
+        onProgress: (pct) => setUploadPercent(pct),
+      });
+
+      setUploadResult(res);
+      onNotify('success', `Video berhasil di-push ke YouTube (${res.privacyStatus})!`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal push video ke YouTube.');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleCopy = async (key: string, value: string) => {
+    if (!value.trim()) return;
+    await navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  const fypChecklist = [
+    { label: 'Hook 3 detik pembuka aktif di layar', ok: Boolean(project.hookHeadline.trim()) },
+    { label: 'Subtitle dinamis per frasa (retensi mobile)', ok: true },
+    { label: 'Thumbnail kontras tinggi siap unduh', ok: Boolean(project.thumbnailDataUrl) },
+    { label: 'CTA Subscribe terpasang di akhir video', ok: Boolean(project.ctaText.trim()) },
+    { label: 'SEO Judul, Chapters & Hashtags YouTube', ok: Boolean(seo.title.trim()) },
+  ];
+
+  return (
+    <div className="space-y-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <p className="text-xs font-medium text-[#9AA4B2]">
+            Produksi Selesai · Pilihan Simpan atau Publikasi
+          </p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+            Video &amp; Thumbnail Siap: Simpan ke Perangkat atau Push YouTube
+          </h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBackToAutopilot}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-[#181E2C] whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Buat Video Baru
+          </button>
+          <button
+            type="button"
+            onClick={onOpenEditor}
+            className="rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs font-medium text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
+          >
+            Edit Detail Segmen
+          </button>
+        </div>
+      </div>
+
+      {/* Primary Choice Action Strip */}
+      <section className="grid gap-4 md:grid-cols-2">
+        <div className="rounded-xl border border-white/10 bg-[#121722] p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-white">1. Simpan ke Perangkat</h2>
+            <p className="mt-0.5 text-xs text-[#9AA4B2]">
+              Unduh file video hasil render dan thumbnail high-CTR tanpa watermark.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!renderResult}
+              onClick={handleDownloadVideo}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#181E2C] border border-white/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Download className="h-4 w-4" />
+              Save Video
+            </button>
+            <button
+              type="button"
+              disabled={!project.thumbnailDataUrl}
+              onClick={handleDownloadThumbnail}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <ImageIcon className="h-4 w-4" />
+              Save Thumbnail
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#E5484D]/40 bg-[#121722] p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-white">2. Langsung Push ke YouTube</h2>
+            <p className="mt-0.5 text-xs text-[#9AA4B2]">
+              {youtubeChannel
+                ? `Siap unggah ke channel: ${youtubeChannel.title}`
+                : 'Hubungkan akun Google YouTube Anda (gratis via OAuth 2.0).'}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!renderResult || isUploading}
+            onClick={handlePushYouTube}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            {isUploading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Mengunggah ({uploadPercent}%)
+              </>
+            ) : youtubeToken ? (
+              <>
+                <UploadCloud className="h-4 w-4" />
+                Push ke YouTube Sekarang
+              </>
+            ) : (
+              <>
+                <Youtube className="h-4 w-4" />
+                Connect &amp; Push YouTube
+              </>
+            )}
+          </button>
+        </div>
+      </section>
+
+      {/* Main Content Split */}
+      <div className="grid gap-6 lg:grid-cols-12 items-start">
+        {/* Left: Video Preview + Thumbnail Studio + FYP Checklist */}
+        <section className="lg:col-span-5 space-y-6">
+          <div className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">Pratinjau Video Hasil Render</h3>
+              {renderResult && (
+                <span className="font-mono-tabular text-xs text-[#9AA4B2]">
+                  {Math.round(renderResult.durationSec)}s ·{' '}
+                  {(renderResult.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                </span>
+              )}
+            </div>
+
+            <div
+              className={`overflow-hidden rounded-lg border border-white/10 bg-black ${
+                project.aspectRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[420px] mx-auto'
+              }`}
+            >
+              {renderResult ? (
+                <video src={renderResult.url} controls className="h-full w-full object-contain" />
+              ) : (
+                <div className="flex h-full items-center justify-center p-6 text-center text-xs text-[#6C7687]">
+                  Belum ada hasil render. Jalankan Autopilot terlebih dahulu.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* High-CTR Thumbnail Editor */}
+          <div className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">Thumbnail High-CTR</h3>
+              <button
+                type="button"
+                disabled={isRegenThumb}
+                onClick={handleRegenerateThumbnail}
+                className="inline-flex items-center gap-1.5 text-xs text-[#9AA4B2] hover:text-white"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isRegenThumb ? 'animate-spin' : ''}`} />
+                Perbarui
+              </button>
+            </div>
+
+            {project.thumbnailDataUrl && (
+              <div
+                className={`overflow-hidden rounded-lg border border-white/10 bg-[#0B0E14] ${
+                  project.aspectRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[260px] mx-auto'
+                }`}
+              >
+                <img
+                  src={project.thumbnailDataUrl}
+                  alt="Thumbnail YouTube"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="thumb-headline-input" className="mb-1 block text-xs text-[#9AA4B2]">
+                Teks Utama Thumbnail (3–5 kata kontras)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="thumb-headline-input"
+                  type="text"
+                  value={project.thumbnailText}
+                  onChange={(e) =>
+                    onUpdateProject((prev) => ({ ...prev, thumbnailText: e.target.value }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleRegenerateThumbnail}
+                  className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10"
+                >
+                  Terapkan
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* FYP Checklist */}
+          <div className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-white">Kesiapan Algoritma &amp; Subscriber</h3>
+            <div className="divide-y divide-white/10">
+              {fypChecklist.map((item) => (
+                <div key={item.label} className="flex items-center justify-between gap-3 py-2 text-xs">
+                  <span className="text-[#E6E9EF]">{item.label}</span>
+                  <CheckCircle2
+                    className={`h-4 w-4 shrink-0 ${item.ok ? 'text-emerald-400' : 'text-[#6C7687]'}`}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Right: YouTube SEO & Direct Upload Configuration */}
+        <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-white">Konfigurasi Upload &amp; SEO YouTube</h3>
+              <p className="text-xs text-[#9AA4B2]">
+                Judul, deskripsi hook, chapters, dan hashtags sudah disusun otomatis.
+              </p>
+            </div>
+            {!youtubeChannel && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="text-xs text-[#9AA4B2] underline hover:text-white"
+              >
+                Atur OAuth Client ID
+              </button>
+            )}
+          </div>
+
+          {isUploading && (
+            <div className="space-y-2 rounded-lg border border-white/10 bg-[#0B0E14] p-4">
+              <div className="flex items-center justify-between font-mono-tabular text-xs">
+                <span className="text-white">Mengunggah video ke YouTube...</span>
+                <span className="text-[#9AA4B2]">{uploadPercent}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div className="h-full bg-[#E5484D]" style={{ width: `${uploadPercent}%` }} />
+              </div>
+            </div>
+          )}
+
+          {uploadResult && (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs space-y-1.5">
+              <p className="font-semibold text-emerald-200">
+                Berhasil Tayang di YouTube ({uploadResult.privacyStatus})
+              </p>
+              <div className="flex flex-wrap gap-4 pt-1">
+                <a
+                  href={uploadResult.watchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-white underline"
+                >
+                  Lihat Video <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+                <a
+                  href={uploadResult.studioUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-emerald-200 underline"
+                >
+                  Buka YouTube Studio <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="export-privacy" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Visibilitas Publikasi
+              </label>
+              <select
+                id="export-privacy"
+                value={privacyStatus}
+                onChange={(e) => setPrivacyStatus(e.target.value as PrivacyStatus)}
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="private">Private (Aman untuk Cek Ulang)</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="public">Public (Langsung Tayang)</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="export-category" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Kategori Channel
+              </label>
+              <select
+                id="export-category"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="22">People &amp; Blogs</option>
+                <option value="27">Education</option>
+                <option value="28">Science &amp; Technology</option>
+                <option value="24">Entertainment</option>
+                <option value="26">Howto &amp; Style</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label htmlFor="export-seo-title" className="text-xs font-medium text-[#9AA4B2]">
+                Judul High-CTR YouTube
+              </label>
+              <button
+                type="button"
+                onClick={() => handleCopy('title', seo.title)}
+                className="inline-flex items-center gap-1 text-xs text-[#9AA4B2] hover:text-white"
+              >
+                {copiedKey === 'title' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey === 'title' ? 'Disalin' : 'Copy'}
+              </button>
+            </div>
+            <input
+              id="export-seo-title"
+              type="text"
+              maxLength={100}
+              value={seo.title}
+              onChange={(e) => onUpdateSeo({ ...seo, title: e.target.value })}
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label htmlFor="export-seo-desc" className="text-xs font-medium text-[#9AA4B2]">
+                Deskripsi + Chapters Otomatis
+              </label>
+              <button
+                type="button"
+                onClick={() => handleCopy('desc', seo.description)}
+                className="inline-flex items-center gap-1 text-xs text-[#9AA4B2] hover:text-white"
+              >
+                {copiedKey === 'desc' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey === 'desc' ? 'Disalin' : 'Copy'}
+              </button>
+            </div>
+            <textarea
+              id="export-seo-desc"
+              rows={7}
+              value={seo.description}
+              onChange={(e) => onUpdateSeo({ ...seo, description: e.target.value })}
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="export-seo-tags" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Tags Pencarian
+              </label>
+              <input
+                id="export-seo-tags"
+                type="text"
+                value={seo.tags.join(', ')}
+                onChange={(e) =>
+                  onUpdateSeo({
+                    ...seo,
+                    tags: e.target.value
+                      .split(',')
+                      .map((t) => t.trim())
+                      .filter(Boolean),
+                  })
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="export-seo-hashtags" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Hashtags (#Shorts / #FYP)
+              </label>
+              <input
+                id="export-seo-hashtags"
+                type="text"
+                value={seo.hashtags.join(' ')}
+                onChange={(e) =>
+                  onUpdateSeo({
+                    ...seo,
+                    hashtags: e.target.value
+                      .split(/\s+/)
+                      .map((h) => h.trim())
+                      .filter(Boolean),
+                  })
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+              />
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

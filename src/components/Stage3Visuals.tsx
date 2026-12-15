@@ -1,0 +1,399 @@
+import React, { useState } from 'react';
+import {
+  ArrowRight,
+  Copy,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Sparkles,
+  Trash2,
+  Upload,
+  Wand2,
+} from 'lucide-react';
+import { generateVisualPromptsWithGemini } from '../services/geminiClient';
+import { generateOfflineCanvasCard } from '../services/videoRenderer';
+import { SceneSegment, ScriptProject, StudioConfig, VisualStyle } from '../types/studio';
+
+interface Stage3VisualsProps {
+  project: ScriptProject;
+  config: StudioConfig;
+  onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
+  onOpenSettings: () => void;
+  onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
+  onNextStage: () => void;
+}
+
+const VISUAL_STYLES: VisualStyle[] = [
+  'Cinematic',
+  'Realistic Photography',
+  'Anime',
+  '3D Stylized',
+  'Documentary',
+  'Minimalist Illustration',
+  'Retro Film',
+  'Cyberpunk Neon',
+];
+
+export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
+  project,
+  config,
+  onUpdateProject,
+  onOpenSettings,
+  onNotify,
+  onNextStage,
+}) => {
+  const [isGeneratingPrompts, setIsGeneratingPrompts] = useState(false);
+  const [generatingImageId, setGeneratingImageId] = useState<string | null>(null);
+
+  const handleGeneratePrompts = async () => {
+    if (project.scenes.length === 0) return;
+    if (!config.geminiApiKey.trim()) {
+      onNotify(
+        'warning',
+        'Gemini API Key belum diisi. Buka "Settings (Free Mode)" atau tulis/edit prompt gambar secara manual.'
+      );
+      onOpenSettings();
+      return;
+    }
+
+    setIsGeneratingPrompts(true);
+    try {
+      const results = await generateVisualPromptsWithGemini({
+        apiKey: config.geminiApiKey,
+        model: config.geminiModel,
+        topic: project.topic || project.selectedTitle,
+        aspectRatio: project.aspectRatio,
+        visualStyle: project.visualStyle,
+        scenes: project.scenes,
+      });
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((scene, idx) => {
+          const match = results.find((r) => r.id === scene.id) ?? results[idx];
+          return match?.visualPrompt ? { ...scene, visualPrompt: match.visualPrompt } : scene;
+        }),
+      }));
+      onNotify('success', 'Prompt gambar berbahasa Inggris berhasil dibuat untuk semua adegan.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat prompt gambar.');
+    } finally {
+      setIsGeneratingPrompts(false);
+    }
+  };
+
+  const handleGenerateOpenImage = async (scene: SceneSegment) => {
+    const promptText =
+      scene.visualPrompt.trim() ||
+      `${project.visualStyle} scene of ${scene.title}, ${scene.visualHint || scene.narration.slice(0, 120)}`;
+
+    setGeneratingImageId(scene.id);
+    try {
+      const w = project.aspectRatio === '16:9' ? 1280 : 720;
+      const h = project.aspectRatio === '16:9' ? 720 : 1280;
+      const seed = Math.floor(Math.random() * 100000);
+      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+        `${promptText}, ${project.visualStyle}, high quality, no text`
+      )}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeoutId);
+
+      if (!res.ok) {
+        throw new Error(`Endpoint gambar gratis mengembalikan HTTP ${res.status}`);
+      }
+
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/')) {
+        throw new Error('Respons endpoint tidak berupa berkas gambar.');
+      }
+
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Gagal memproses gambar ke memori browser.'));
+        reader.readAsDataURL(blob);
+      });
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) =>
+          s.id === scene.id
+            ? {
+                ...s,
+                visualPrompt: s.visualPrompt || promptText,
+                imageDataUrl: dataUrl,
+                imageSource: 'pollinations',
+              }
+            : s
+        ),
+      }));
+      onNotify('success', `Gambar gratis untuk "${scene.title}" berhasil dibuat.`);
+    } catch (err) {
+      onNotify(
+        'warning',
+        `Endpoint gambar terbuka sedang sibuk/limit (${
+          err instanceof Error ? err.message : 'timeout'
+        }). Gunakan tombol "Upload Gambar" manual atau "Kartu Offline".`
+      );
+    } finally {
+      setGeneratingImageId(null);
+    }
+  };
+
+  const handleGenerateOfflineCard = (scene: SceneSegment, index: number) => {
+    const dataUrl = generateOfflineCanvasCard(scene, index, project.aspectRatio);
+    if (!dataUrl) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) =>
+        s.id === scene.id
+          ? { ...s, imageDataUrl: dataUrl, imageSource: 'canvas-card' }
+          : s
+      ),
+    }));
+    onNotify('info', `Slide grafis offline dibuat untuk "${scene.title}".`);
+  };
+
+  const handleUploadImage = async (sceneId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+        reader.readAsDataURL(file);
+      });
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) =>
+          s.id === sceneId
+            ? { ...s, imageDataUrl: dataUrl, imageSource: 'uploaded' }
+            : s
+        ),
+      }));
+      onNotify('success', `Gambar "${file.name}" berhasil dipasang.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal unggah gambar.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleCopyPrompt = async (prompt: string) => {
+    if (!prompt.trim()) return;
+    await navigator.clipboard.writeText(prompt);
+    onNotify('info', 'Prompt gambar disalin ke clipboard.');
+  };
+
+  const updatePrompt = (sceneId: string, visualPrompt: string) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) => (s.id === sceneId ? { ...s, visualPrompt } : s)),
+    }));
+  };
+
+  const clearImage = (sceneId: string) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) =>
+        s.id === sceneId ? { ...s, imageDataUrl: undefined, imageSource: undefined } : s
+      ),
+    }));
+  };
+
+  const readyImages = project.scenes.filter((s) => Boolean(s.imageDataUrl)).length;
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 03 · Visual & Scene Generator</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+            Storyboard & Aset Visual ({project.aspectRatio})
+          </h1>
+        </div>
+        <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
+          <span>Visual siap: {readyImages}/{project.scenes.length}</span>
+          <span aria-hidden="true">·</span>
+          <span>Rasio {project.aspectRatio}</span>
+        </div>
+      </div>
+
+      {/* Style & Gemini Prompt Bar */}
+      <section className="rounded-xl border border-white/10 bg-[#121722] p-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-[240px] flex-1 max-w-md">
+            <label htmlFor="visual-style" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
+              Gaya Visual Utama
+            </label>
+            <select
+              id="visual-style"
+              value={project.visualStyle}
+              onChange={(e) =>
+                onUpdateProject((prev) => ({
+                  ...prev,
+                  visualStyle: e.target.value as VisualStyle,
+                }))
+              }
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            >
+              {VISUAL_STYLES.map((style) => (
+                <option key={style} value={style}>
+                  {style}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            disabled={isGeneratingPrompts || project.scenes.length === 0}
+            onClick={handleGeneratePrompts}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            {isGeneratingPrompts ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Menyusun Prompt...
+              </>
+            ) : (
+              <>
+                <Wand2 className="h-4 w-4" />
+                Generate Prompt Gambar (Gemini)
+              </>
+            )}
+          </button>
+        </div>
+
+        <p className="mt-3 text-xs text-[#9AA4B2]">
+          Anda dapat memakai endpoint gambar gratis terbuka, membuat slide judul offline, atau langsung mengunggah gambar pribadi dari perangkat (.jpg/.png/.webp) tanpa batas kuota.
+        </p>
+      </section>
+
+      {/* Storyboard Grid */}
+      <section className={`grid gap-6 ${project.aspectRatio === '9:16' ? 'md:grid-cols-2 lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
+        {project.scenes.map((scene, index) => {
+          const isGenImg = generatingImageId === scene.id;
+
+          return (
+            <article key={scene.id} className="rounded-xl border border-white/10 bg-[#121722] p-5 flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2 text-xs font-mono-tabular text-[#9AA4B2]">
+                <span>
+                  Scene {String(index + 1).padStart(2, '0')} · {scene.title}
+                </span>
+                {scene.imageDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => clearImage(scene.id)}
+                    aria-label={`Hapus gambar Scene ${index + 1}`}
+                    className="rounded p-1 text-red-300 hover:bg-red-500/10"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Aspect-ratio matched preview frame */}
+              <div
+                className={`relative w-full overflow-hidden rounded-lg border border-white/10 bg-[#0B0E14] ${
+                  project.aspectRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[420px] mx-auto'
+                }`}
+              >
+                {scene.imageDataUrl ? (
+                  <img
+                    src={scene.imageDataUrl}
+                    alt={`Visual untuk ${scene.title}`}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
+                    <ImageIcon className="h-8 w-8 text-[#6C7687]" />
+                    <p className="mt-2 text-xs font-medium text-[#E6E9EF]">
+                      Belum ada gambar adegan
+                    </p>
+                    <p className="mt-1 text-xs text-[#6C7687]">
+                      Unggah gambar manual atau generate otomatis di bawah.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-medium text-[#9AA4B2]">Prompt Gambar (English)</label>
+                  {scene.visualPrompt && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyPrompt(scene.visualPrompt)}
+                      className="inline-flex items-center gap-1 text-xs text-[#9AA4B2] hover:text-white"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copy
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  value={scene.visualPrompt}
+                  onChange={(e) => updatePrompt(scene.id, e.target.value)}
+                  placeholder="Tulis atau generate prompt bahasa Inggris untuk adegan ini..."
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isGenImg}
+                  onClick={() => handleGenerateOpenImage(scene)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {isGenImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#E5484D]" />}
+                  Generate Gambar Gratis
+                </button>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
+                  <Upload className="h-3.5 w-3.5" />
+                  Upload Gambar Manual
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleUploadImage(scene.id, e)}
+                    className="hidden"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => handleGenerateOfflineCard(scene, index)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  Kartu Offline
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+
+      <div className="flex justify-end border-t border-white/10 pt-5">
+        <button
+          type="button"
+          onClick={onNextStage}
+          disabled={project.scenes.length === 0}
+          className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
+        >
+          Lanjut ke Tahap 4: Render Video
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+};
