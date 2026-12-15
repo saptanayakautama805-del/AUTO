@@ -18,6 +18,7 @@ import {
   generateYouTubeSeoWithGemini,
   tryGeminiFreeTts,
 } from '../services/geminiClient';
+import { KnowledgeBrief, researchTopicKnowledge } from '../services/knowledgeClient';
 import {
   generateHighCtrThumbnail,
   generateOfflineCanvasCard,
@@ -46,21 +47,21 @@ interface AutopilotStudioProps {
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
 }
 
-type PipelineStepKey = 'script' | 'voice' | 'visual' | 'render';
+type PipelineStepKey = 'research' | 'script' | 'voice' | 'visual' | 'render';
 type StepStatus = 'idle' | 'running' | 'done';
 
 const STARTER_TOPICS = [
   {
+    label: 'Komputasi Kuantum',
+    topic: 'Bagaimana komputer kuantum bekerja dan kenapa bisa memecahkan enkripsi modern',
+  },
+  {
+    label: 'CRISPR Edit DNA',
+    topic: 'Cara kerja teknologi CRISPR Cas9 dalam menyunting DNA manusia',
+  },
+  {
     label: '3 Kebiasaan Pagi',
     topic: '3 kesalahan kecil yang diam-diam bikin fokus kerja hancur di pagi hari',
-  },
-  {
-    label: 'Atur Gaji UMR',
-    topic: 'Cara mengatur gaji UMR agar tetap bisa menabung tanpa menyiksa diri',
-  },
-  {
-    label: 'Algoritma FYP',
-    topic: 'Fakta mengejutkan kenapa algoritma YouTube lebih menyukai video pendek bernarasi padat',
   },
 ];
 
@@ -160,6 +161,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   const [isRunning, setIsRunning] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [stepStatus, setStepStatus] = useState<Record<PipelineStepKey, StepStatus>>({
+    research: 'idle',
     script: 'idle',
     voice: 'idle',
     visual: 'idle',
@@ -186,11 +188,23 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     abortRef.current = controller;
     setIsRunning(true);
     setRenderPercent(0);
-    setStepStatus({ script: 'running', voice: 'idle', visual: 'idle', render: 'idle' });
+    setStepStatus({ research: 'running', script: 'idle', voice: 'idle', visual: 'idle', render: 'idle' });
 
     try {
+      // STEP 0: LIVE KNOWLEDGE & WEB RESEARCH (WIKIPEDIA + DUCKDUCKGO + GOOGLE SEARCH)
+      setActiveLog('Mencari referensi pengetahuan & fakta terverifikasi dari ensiklopedia web...');
+      let knowledge: KnowledgeBrief | undefined;
+      try {
+        knowledge = await researchTopicKnowledge(cleanTopic, project.language);
+      } catch {
+        knowledge = undefined;
+      }
+      if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
+
+      setStepStatus({ research: 'done', script: 'running', voice: 'idle', visual: 'idle', render: 'idle' });
+
       // STEP 1: IDEATION, HOOK & VIRAL SCRIPT
-      setActiveLog('Menyusun hook 3 detik pertama, struktur retensi FYP, judul high-CTR, dan CTA...');
+      setActiveLog('Menyusun naskah faktual + hook 3 detik, judul high-CTR, dan CTA...');
       let workingProject: ScriptProject = { ...project };
 
       if (config.geminiApiKey.trim()) {
@@ -203,6 +217,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             targetDurationSec: project.targetDurationSec,
             tone: project.tone,
             language: project.language,
+            knowledge,
           });
           workingProject = {
             ...workingProject,
@@ -211,16 +226,19 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             hookHeadline: generated.hookHeadline,
             thumbnailText: generated.thumbnailText,
             ctaText: generated.ctaText,
+            knowledgeSummary: generated.knowledgeSummary,
+            references: generated.references,
             scenes: generated.scenes,
           };
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Gemini gagal';
-          onNotify('warning', `${msg} — beralih otomatis ke generator struktur FYP lokal gratis.`);
+          onNotify('warning', `${msg} — memakai generator riset lokal gratis.`);
           const fallback = buildViralTemplateFallback({
             topic: cleanTopic,
             aspectRatio: project.aspectRatio,
             targetDurationSec: project.targetDurationSec,
             language: project.language,
+            knowledge,
           });
           workingProject = {
             ...workingProject,
@@ -229,6 +247,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             hookHeadline: fallback.hookHeadline,
             thumbnailText: fallback.thumbnailText,
             ctaText: fallback.ctaText,
+            knowledgeSummary: fallback.knowledgeSummary,
+            references: fallback.references,
             scenes: fallback.scenes,
           };
         }
@@ -238,6 +258,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           aspectRatio: project.aspectRatio,
           targetDurationSec: project.targetDurationSec,
           language: project.language,
+          knowledge,
         });
         workingProject = {
           ...workingProject,
@@ -246,13 +267,15 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           hookHeadline: fallback.hookHeadline,
           thumbnailText: fallback.thumbnailText,
           ctaText: fallback.ctaText,
+          knowledgeSummary: fallback.knowledgeSummary,
+          references: fallback.references,
           scenes: fallback.scenes,
         };
       }
 
       if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
       onUpdateProject(() => workingProject);
-      setStepStatus({ script: 'done', voice: 'running', visual: 'idle', render: 'idle' });
+      setStepStatus({ research: 'done', script: 'done', voice: 'running', visual: 'idle', render: 'idle' });
 
       // STEP 2: AI VOICEOVER (FREE GEMINI TTS IF KEY SUPPORTS + GRACEFUL FALLBACK)
       setActiveLog('Menyiapkan audio narasi & sinkronisasi durasi segmen...');
@@ -286,7 +309,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
       workingProject = { ...workingProject, scenes: voicedScenes };
       onUpdateProject(() => workingProject);
-      setStepStatus({ script: 'done', voice: 'done', visual: 'running', render: 'idle' });
+      setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'running', render: 'idle' });
 
       // STEP 3: VISUAL PROMPTS, AI SCENE IMAGES & HIGH-CTR THUMBNAIL
       setActiveLog('Membuat prompt visual & menghasilkan gambar setiap adegan...');
@@ -383,6 +406,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             aspectRatio: workingProject.aspectRatio,
             language: workingProject.language,
             scenes: workingProject.scenes,
+            references: workingProject.references,
           });
         }
       } else {
@@ -392,11 +416,12 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           aspectRatio: workingProject.aspectRatio,
           language: workingProject.language,
           scenes: workingProject.scenes,
+          references: workingProject.references,
         });
       }
       onUpdateSeo(seoPkg);
 
-      setStepStatus({ script: 'done', voice: 'done', visual: 'done', render: 'running' });
+      setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'done', render: 'running' });
 
       // STEP 4: RENDER VIDEO ON CANVAS + MEDIARECORDER
       if (!canvasRef.current) throw new Error('Canvas render tidak siap.');
@@ -429,7 +454,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       });
 
       onSetRenderResult(rendered);
-      setStepStatus({ script: 'done', voice: 'done', visual: 'done', render: 'done' });
+      setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'done', render: 'done' });
       onNotify(
         'success',
         'Semua tahap selesai! Video & Thumbnail siap disimpan ke perangkat atau langsung di-push ke YouTube.'
@@ -445,6 +470,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   };
 
   const pipelineSteps: Array<{ key: PipelineStepKey; title: string; subtitle: string }> = [
+    { key: 'research', title: '00. Riset Referensi & Fakta Web', subtitle: 'Google Grounding + Wikipedia + Knowledge Graph' },
     { key: 'script', title: '01. Ide, Hook 3s & Naskah FYP', subtitle: 'Judul high-CTR & alur retensi' },
     { key: 'voice', title: '02. Suara Narasi Gratis', subtitle: 'AI TTS & sinkronisasi waktu' },
     { key: 'visual', title: '03. Visual Adegan & Thumbnail', subtitle: 'Storyboard + Thumbnail kontras tinggi' },

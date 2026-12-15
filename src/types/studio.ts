@@ -42,6 +42,13 @@ export interface SceneSegment {
   audioSource?: 'uploaded' | 'recorded' | 'external-tts' | 'gemini-tts';
 }
 
+export interface KnowledgeReference {
+  title: string;
+  url: string;
+  source: string;
+  snippet?: string;
+}
+
 export interface ScriptProject {
   topic: string;
   aspectRatio: AspectRatio;
@@ -56,6 +63,8 @@ export interface ScriptProject {
   musicMood: MusicMood;
   visualStyle: VisualStyle;
   thumbnailDataUrl?: string;
+  knowledgeSummary?: string;
+  references?: KnowledgeReference[];
   scenes: SceneSegment[];
 }
 

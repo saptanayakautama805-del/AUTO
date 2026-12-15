@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, FileText, Loader2, Plus, Trash2, Wand2 } from 'lucide-react';
 import { buildViralTemplateFallback, generateScriptWithGemini } from '../services/geminiClient';
+import { researchTopicKnowledge } from '../services/knowledgeClient';
 import { AspectRatio, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
 
 interface Stage1ScriptProps {
@@ -50,7 +51,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
     if (!config.geminiApiKey.trim()) {
       onNotify(
         'warning',
-        'Gemini API Key belum diisi. Buka "Settings (Free Mode)" untuk mengisi key gratis atau gunakan tombol Buat Template Manual.'
+        'Gemini API Key belum diisi. Buka "Settings" untuk mengisi key gratis atau gunakan tombol Buat Template Riset Lokal.'
       );
       onOpenSettings();
       return;
@@ -58,6 +59,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
 
     setIsGenerating(true);
     try {
+      const knowledge = await researchTopicKnowledge(project.topic, project.language).catch(() => undefined);
       const result = await generateScriptWithGemini({
         apiKey: config.geminiApiKey,
         model: config.geminiModel,
@@ -66,6 +68,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
         targetDurationSec: project.targetDurationSec,
         tone: project.tone,
         language: project.language,
+        knowledge,
       });
 
       onUpdateProject((prev) => ({
@@ -75,9 +78,11 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
         hookHeadline: result.hookHeadline,
         thumbnailText: result.thumbnailText,
         ctaText: result.ctaText,
+        knowledgeSummary: result.knowledgeSummary,
+        references: result.references,
         scenes: result.scenes,
       }));
-      onNotify('success', `Naskah FYP berhasil dibuat (${result.scenes.length} segmen adegan).`);
+      onNotify('success', `Naskah faktual FYP berhasil dibuat (${result.scenes.length} segmen adegan).`);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Gagal membuat naskah.';
       onNotify('error', message);
@@ -86,24 +91,40 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
     }
   };
 
-  const handleCreateManualTemplate = () => {
-    const fallback = buildViralTemplateFallback({
-      topic: project.topic,
-      aspectRatio: project.aspectRatio,
-      targetDurationSec: project.targetDurationSec,
-      language: project.language,
-    });
+  const handleCreateManualTemplate = async () => {
+    setIsGenerating(true);
+    try {
+      const knowledge = project.topic.trim()
+        ? await researchTopicKnowledge(project.topic, project.language).catch(() => undefined)
+        : undefined;
+      const fallback = buildViralTemplateFallback({
+        topic: project.topic,
+        aspectRatio: project.aspectRatio,
+        targetDurationSec: project.targetDurationSec,
+        language: project.language,
+        knowledge,
+      });
 
-    onUpdateProject((prev) => ({
-      ...prev,
-      titleOptions: fallback.titleOptions,
-      selectedTitle: fallback.titleOptions[0] || prev.topic,
-      hookHeadline: fallback.hookHeadline,
-      thumbnailText: fallback.thumbnailText,
-      ctaText: fallback.ctaText,
-      scenes: fallback.scenes,
-    }));
-    onNotify('info', 'Template FYP (Hook + Value + CTA Subscribe) dibuat tanpa memakai kuota Gemini API.');
+      onUpdateProject((prev) => ({
+        ...prev,
+        titleOptions: fallback.titleOptions,
+        selectedTitle: fallback.titleOptions[0] || prev.topic,
+        hookHeadline: fallback.hookHeadline,
+        thumbnailText: fallback.thumbnailText,
+        ctaText: fallback.ctaText,
+        knowledgeSummary: fallback.knowledgeSummary,
+        references: fallback.references,
+        scenes: fallback.scenes,
+      }));
+      onNotify(
+        'info',
+        knowledge?.references.length
+          ? `Naskah faktual dibuat dari ${knowledge.references.length} referensi web tanpa kuota Gemini API.`
+          : 'Template FYP (Hook + Value + CTA Subscribe) dibuat tanpa memakai kuota Gemini API.'
+      );
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const updateScene = (id: string, patch: Partial<SceneSegment>) => {

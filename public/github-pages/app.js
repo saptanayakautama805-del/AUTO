@@ -7,9 +7,9 @@
     'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
 
   const STARTER_TOPICS = [
+    'Bagaimana komputer kuantum bekerja dan kenapa bisa memecahkan enkripsi modern',
+    'Cara kerja teknologi CRISPR Cas9 dalam menyunting DNA manusia',
     '3 kesalahan kecil yang diam-diam bikin fokus kerja hancur di pagi hari',
-    'Cara mengatur gaji UMR agar tetap bisa menabung tanpa menyiksa diri',
-    'Fakta mengejutkan kenapa algoritma YouTube lebih menyukai video pendek bernarasi padat',
   ];
 
   const DEFAULT_CONFIG = {
@@ -153,24 +153,93 @@
     return a !== -1 && b > a ? t.slice(a, b + 1) : t;
   }
 
-  async function callGemini(prompt) {
+  async function fetchJsonSafe(url) {
+    try {
+      const ctrl = new AbortController();
+      setTimeout(function () { ctrl.abort(); }, 5500);
+      const r = await fetch(url, { signal: ctrl.signal });
+      return r.ok ? await r.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function researchKnowledge(topic, language) {
+    const clean = String(topic || '')
+      .replace(/^(cara kerja|cara|bagaimana|kenapa|mengapa|apa itu|sejarah|fakta|rahasia|penjelasan|tips|analisis|panduan)\s+/i, '')
+      .replace(/\s+(dan\s+kenapa.*|yang\s+bikin.*|bekerja.*|berfungsi.*|secara\s+lengkap.*|untuk\s+pemula.*)$/i, '')
+      .replace(/[?!.]+$/g, '')
+      .trim() || topic;
+
+    async function wiki(lang) {
+      const s = await fetchJsonSafe(
+        'https://' + lang + '.wikipedia.org/w/api.php?action=query&list=search&srlimit=2&srsearch=' + encodeURIComponent(clean) + '&format=json&origin=*'
+      );
+      const hits = (s && s.query && s.query.search) || [];
+      if (!hits.length) return { facts: [], refs: [] };
+      const titles = hits.map(function (h) { return h.title; }).filter(Boolean).join('|');
+      const ex = await fetchJsonSafe(
+        'https://' + lang + '.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=true&explaintext=true&exsentences=8&titles=' + encodeURIComponent(titles) + '&format=json&origin=*'
+      );
+      const pages = Object.values((ex && ex.query && ex.query.pages) || {});
+      const facts = [];
+      const refs = [];
+      pages.forEach(function (p) {
+        if (!p || !p.extract) return;
+        String(p.extract).replace(/\[[0-9]+\]/g, '').split(/(?<=[.!?])\s+/).forEach(function (sent) {
+          const t = sent.trim();
+          if (t.length >= 28 && t.length <= 280 && facts.indexOf(t) === -1) facts.push(t);
+        });
+        if (p.title) {
+          refs.push({
+            title: p.title,
+            source: lang === 'id' ? 'Wikipedia ID' : 'Wikipedia EN',
+            url: 'https://' + lang + '.wikipedia.org/wiki/' + encodeURIComponent(String(p.title).replace(/\s+/g, '_')),
+          });
+        }
+      });
+      return { facts: facts.slice(0, 6), refs: refs };
+    }
+
+    const [idW, enW, ddg] = await Promise.all([
+      wiki('id'),
+      wiki('en'),
+      fetchJsonSafe('https://api.duckduckgo.com/?q=' + encodeURIComponent(clean) + '&format=json&no_html=1&skip_disambig=1'),
+    ]);
+    const ddgFacts = [];
+    if (ddg && ddg.AbstractText) {
+      String(ddg.AbstractText).split(/(?<=[.!?])\s+/).forEach(function (s) {
+        if (s.trim().length >= 28) ddgFacts.push(s.trim());
+      });
+    }
+    const facts = [].concat(language === 'English' ? enW.facts : idW.facts, ddgFacts, language === 'English' ? idW.facts : enW.facts).slice(0, 6);
+    const refs = [].concat(idW.refs, enW.refs, ddg && ddg.AbstractURL ? [{ title: ddg.Heading || clean, source: 'DuckDuckGo', url: ddg.AbstractURL }] : []).slice(0, 5);
+    return { facts: facts, refs: refs };
+  }
+
+  async function callGemini(prompt, useSearch) {
     const key = state.config.geminiApiKey.trim();
     if (!key) throw new Error('Gemini API Key belum diisi.');
     const model = (state.config.geminiModel || 'gemini-3.8-flash').trim();
-    const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(model) +
-        ':generateContent?key=' +
-        encodeURIComponent(key),
-      {
+    const ep = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
+
+    function exec(withSearch) {
+      const payload = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: withSearch ? { temperature: 0.7 } : { temperature: 0.7, responseMimeType: 'application/json' },
+      };
+      if (withSearch) payload.tools = [{ google_search: {} }];
+      return fetch(ep, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.75, responseMimeType: 'application/json' },
-        }),
-      }
-    );
+        body: JSON.stringify(payload),
+      });
+    }
+
+    let res = await exec(!!useSearch);
+    if (useSearch && (res.status === 400 || res.status === 404)) {
+      res = await exec(false);
+    }
     if (!res.ok) {
       let detail = 'HTTP ' + res.status;
       try {
@@ -193,56 +262,57 @@
     );
   }
 
-  function buildViralFallback(topic, ratio, durSec) {
+  function buildViralFallback(topic, ratio, durSec, knowledge) {
     const clean = topic.trim() || 'Rahasia Produktivitas';
     const per = Math.max(4, Math.round((durSec || 45) / 5));
+    const facts = (knowledge && knowledge.facts) || [];
     return {
       titleOptions: [
-        'Jangan Salah Langkah! Rahasia ' + clean,
-        'Kenapa Banyak Orang Gagal di ' + clean + '?',
-        '3 Pola Simpel Menguasai ' + clean,
+        'Penjelasan Lengkap & Fakta Penting ' + clean,
+        'Mengapa ' + clean + ' Penting Dipahami?',
+        'Membedah ' + clean + ' Secara Jelas',
       ],
-      hookHeadline: 'STOP! INI KESALAHAN TERBESARNYA',
-      thumbnailText: 'RAHASIA LAYAK FYP',
+      hookHeadline: 'FAKTA PENTING YANG JARANG DIBAHAS',
+      thumbnailText: clean.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS',
       ctaText: 'Subscribe & nyalakan loncengnya',
       scenes: [
         {
           id: 'sc-' + Date.now() + '-1',
           role: 'hook',
           title: 'Hook 3 Detik Pertama',
-          narration: 'Hampir semua orang keliru saat memulai ' + clean + ', dan kesalahan kecil ini membuat hasilnya nol besar. Simak sampai akhir.',
-          durationSec: Math.min(7, per),
-          visualPrompt: 'Dramatic cinematic focal shot symbolizing a surprising discovery about ' + clean,
+          narration: facts[0] ? 'Tahukah Anda fakta penting soal ' + clean + '? ' + facts[0] : 'Banyak orang mendengar tentang ' + clean + ', tapi belum paham inti cara kerjanya.',
+          durationSec: Math.min(8, per),
+          visualPrompt: 'Dramatic cinematic focal shot symbolizing ' + clean,
         },
         {
           id: 'sc-' + Date.now() + '-2',
           role: 'body',
-          title: 'Masalah Utama & Mitos',
-          narration: 'Banyak yang mengira ' + clean + ' butuh waktu berjam-jam, padahal kuncinya ada pada fokus di langkah awal.',
+          title: 'Definisi & Konteks',
+          narration: facts[1] || ('Secara mendasar, ' + clean + ' bekerja berdasarkan prinsip utama yang saling terhubung.'),
           durationSec: per,
-          visualPrompt: 'Editorial documentary visual contrasting clutter with sharp minimalist focus',
+          visualPrompt: 'Editorial documentary visual illustrating ' + clean,
         },
         {
           id: 'sc-' + Date.now() + '-3',
           role: 'body',
-          title: 'Strategi Inti',
-          narration: 'Mulailah dari satu langkah sederhana yang bisa dikerjakan lima menit pertama setiap hari.',
+          title: 'Mekanisme & Fakta Kunci',
+          narration: facts[2] || ('Poin terpenting dalam ' + clean + ' menentukan dampak jangka panjangnya.'),
           durationSec: per,
-          visualPrompt: 'Clean modern studio visual showing clear step-by-step momentum',
+          visualPrompt: 'Clean modern studio visual showing clear step-by-step precision for ' + clean,
         },
         {
           id: 'sc-' + Date.now() + '-4',
           role: 'body',
-          title: 'Hasil Nyata',
-          narration: 'Saat ritme ini terjaga, hasilnya menumpuk jauh lebih cepat dibanding cara lama.',
+          title: 'Dampak Nyata',
+          narration: facts[3] || ('Memahami ' + clean + ' membantu melihat gambaran besarnya secara akurat.'),
           durationSec: per,
-          visualPrompt: 'Inspiring wide cinematic scene of calm mastery and precision',
+          visualPrompt: 'Inspiring wide cinematic scene showing real-world impact of ' + clean,
         },
         {
           id: 'sc-' + Date.now() + '-5',
           role: 'cta',
           title: 'Ajakan Subscribe (CTA)',
-          narration: 'Setuju dengan poin ini? Tulis di komentar, simpan videonya, dan klik Subscribe untuk tips berikutnya.',
+          narration: 'Simpan video ini sebagai referensi, tulis topik sulit berikutnya di komentar, dan klik Subscribe.',
           durationSec: Math.min(8, per),
           visualPrompt: 'Minimalist dark studio closing background with warm crimson rim light',
         },
@@ -699,18 +769,27 @@
     $('btn-run-autopilot').classList.add('hidden');
     $('btn-cancel-autopilot').classList.remove('hidden');
     $('auto-log').classList.remove('hidden');
-    setStepBadge('script', 'running');
+    setStepBadge('research', 'running');
+    setStepBadge('script', 'idle');
     setStepBadge('voice', 'idle');
     setStepBadge('visual', 'idle');
     setStepBadge('render', 'idle');
 
     try {
-      $('auto-log').textContent = '01. Menyusun hook 3 detik, alur retensi FYP & CTA Subscribe...';
+      $('auto-log').textContent = '00. Meriset fakta & referensi web...';
+      const knowledge = await researchKnowledge(topic, state.project.language);
+      setStepBadge('research', 'done');
+      setStepBadge('script', 'running');
+
+      $('auto-log').textContent = '01. Menyusun naskah faktual, hook 3 detik & CTA Subscribe...';
       let scriptRes;
       if (state.config.geminiApiKey.trim()) {
         try {
+          const factNote = knowledge.facts.length
+            ? '\nReferensi Fakta:\n' + knowledge.facts.map(function (f, i) { return (i + 1) + '. ' + f; }).join('\n')
+            : '';
           const raw = await callGemini(
-            'Buat paket naskah video YouTube layak FYP (Hook 3 detik pertama, isi padat, CTA Subscribe) dalam JSON valid untuk topik: "' +
+            'Buat paket naskah video YouTube faktual & layak FYP (Hook 3 detik pertama, isi padat, CTA Subscribe) dalam JSON valid untuk topik: "' +
               topic +
               '", rasio ' +
               state.project.aspectRatio +
@@ -718,15 +797,17 @@
               state.project.targetDurationSec +
               ' detik, bahasa ' +
               state.project.language +
-              '. Format: {"titleOptions":["...","...","..."],"hookHeadline":"MAX 5 KATA","thumbnailText":"MAX 4 KATA","ctaText":"Subscribe untuk tips berikutnya","scenes":[{"role":"hook","title":"...","narration":"...","durationSec":6,"visualPrompt":"English prompt..."}]}'
+              factNote +
+              '\nFormat JSON: {"titleOptions":["...","...","..."],"hookHeadline":"MAX 5 KATA","thumbnailText":"MAX 4 KATA","ctaText":"Subscribe untuk tips berikutnya","scenes":[{"role":"hook","title":"...","narration":"...","durationSec":6,"visualPrompt":"English prompt..."}]}',
+            true
           );
           scriptRes = JSON.parse(extractJson(raw));
         } catch (err) {
-          showNotice('warning', (err && err.message ? err.message : 'Gemini gagal') + ' — memakai template FYP lokal gratis.');
-          scriptRes = buildViralFallback(topic, state.project.aspectRatio, state.project.targetDurationSec);
+          showNotice('warning', (err && err.message ? err.message : 'Gemini gagal') + ' — memakai riset web lokal gratis.');
+          scriptRes = buildViralFallback(topic, state.project.aspectRatio, state.project.targetDurationSec, knowledge);
         }
       } else {
-        scriptRes = buildViralFallback(topic, state.project.aspectRatio, state.project.targetDurationSec);
+        scriptRes = buildViralFallback(topic, state.project.aspectRatio, state.project.targetDurationSec, knowledge);
       }
 
       state.project.titleOptions = scriptRes.titleOptions || [topic];
@@ -799,9 +880,12 @@
           return line;
         })
         .join('\n');
+      const refsBlock = knowledge && knowledge.refs && knowledge.refs.length
+        ? '\n\nReferensi:\n' + knowledge.refs.map(function (r) { return '- ' + r.title + ' (' + r.source + '): ' + r.url; }).join('\n')
+        : '';
       state.seo = {
         title: state.project.selectedTitle,
-        description: (state.project.scenes[0] ? state.project.scenes[0].narration : topic) + '\n\nChapters:\n' + stamps,
+        description: (state.project.scenes[0] ? state.project.scenes[0].narration : topic) + '\n\nChapters:\n' + stamps + refsBlock,
         timestampsText: stamps,
         tags: [topic, 'tips youtube', state.project.aspectRatio === '9:16' ? 'youtube shorts' : 'video edukasi', 'fyp'],
         hashtags: state.project.aspectRatio === '9:16' ? ['#Shorts', '#FYP', '#YouTubeShorts'] : ['#FYP', '#Edukasi'],

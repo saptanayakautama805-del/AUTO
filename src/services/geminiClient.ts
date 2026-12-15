@@ -1,4 +1,5 @@
-import { AspectRatio, SceneSegment, SeoPackage, VisualStyle } from '../types/studio';
+import { AspectRatio, KnowledgeReference, SceneSegment, SeoPackage, VisualStyle } from '../types/studio';
+import { KnowledgeBrief } from './knowledgeClient';
 
 export const FREE_TIER_GEMINI_MODELS = [
   { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash (Free Tier Prioritas)' },
@@ -30,16 +31,22 @@ function extractJsonPayload(rawText: string): string {
   return trimmed;
 }
 
-async function callGeminiGenerateContent(
+interface GeminiCallOutput {
+  text: string;
+  groundingReferences: KnowledgeReference[];
+}
+
+async function callGeminiWithOptionalSearch(
   apiKey: string,
   model: string,
   prompt: string,
-  jsonMode = true
-): Promise<string> {
+  jsonMode = true,
+  useSearchGrounding = false
+): Promise<GeminiCallOutput> {
   const cleanKey = apiKey.trim();
   if (!cleanKey) {
     throw new Error(
-      'Gemini API Key belum diisi. Buka menu "Settings (Free Mode)" untuk memasukkan API key gratis dari Google AI Studio, atau gunakan mode template otomatis gratis.'
+      'Gemini API Key belum diisi. Buka menu "Settings" untuk memasukkan API key gratis dari Google AI Studio, atau gunakan mode riset otomatis gratis.'
     );
   }
 
@@ -48,31 +55,39 @@ async function callGeminiGenerateContent(
     chosenModel
   )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
 
-  const body: Record<string, unknown> = {
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: prompt }],
+  const execute = async (withSearch: boolean): Promise<Response> => {
+    const body: Record<string, unknown> = {
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: prompt }],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.7,
+        ...(jsonMode && !withSearch ? { responseMimeType: 'application/json' } : {}),
       },
-    ],
-    generationConfig: {
-      temperature: 0.75,
-      ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
-    },
-  };
+      ...(withSearch ? { tools: [{ google_search: {} }] } : {}),
+    };
 
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
+    return fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
     });
+  };
+
+  let response: Response;
+  try {
+    response = await execute(useSearchGrounding);
+    if (useSearchGrounding && (response.status === 400 || response.status === 404)) {
+      response = await execute(false);
+    }
   } catch {
     throw new Error(
-      'Gagal terhubung ke Gemini API. Periksa koneksi internet Anda, atau lanjutkan dengan mode template lokal gratis.'
+      'Gagal terhubung ke Gemini API. Periksa koneksi internet Anda, atau lanjutkan dengan mode riset lokal gratis.'
     );
   }
 
@@ -89,21 +104,21 @@ async function callGeminiGenerateContent(
 
     if (response.status === 429) {
       throw new GeminiQuotaError(
-        `Kuota atau rate-limit Free Tier Gemini API tercapai (HTTP 429). Tunggu 30–60 detik, ganti ke model free-tier lain di Settings, atau lanjutkan dengan template FYP lokal. Detail: ${apiErrorMsg}`,
+        `Kuota atau rate-limit Free Tier Gemini API tercapai (HTTP 429). Tunggu 30–60 detik, ganti ke model free-tier lain di Settings, atau lanjutkan dengan riset lokal gratis. Detail: ${apiErrorMsg}`,
         429
       );
     }
 
     if (response.status === 400 || response.status === 401 || response.status === 403) {
       throw new GeminiQuotaError(
-        `Gemini API Key tidak valid atau akses ditolak (HTTP ${response.status}). Periksa kembali key Anda di Settings (Free Mode). Detail: ${apiErrorMsg}`,
+        `Gemini API Key tidak valid atau akses ditolak (HTTP ${response.status}). Periksa kembali key Anda di Settings. Detail: ${apiErrorMsg}`,
         response.status
       );
     }
 
     if (response.status === 404) {
       throw new GeminiQuotaError(
-        `Model "${chosenModel}" tidak ditemukan pada endpoint API Anda (HTTP 404). Coba pilih model lain di menu Settings (Free Mode), misalnya gemini-3.6-flash atau gemini-2.5-flash.`,
+        `Model "${chosenModel}" tidak ditemukan pada endpoint API Anda (HTTP 404). Coba pilih model lain di Settings, misalnya gemini-3.6-flash atau gemini-2.5-flash.`,
         404
       );
     }
@@ -112,7 +127,8 @@ async function callGeminiGenerateContent(
   }
 
   const data = await response.json();
-  const text = data?.candidates?.[0]?.content?.parts
+  const candidate = data?.candidates?.[0];
+  const text = candidate?.content?.parts
     ?.map((part: { text?: string }) => part.text ?? '')
     .join('')
     .trim();
@@ -123,7 +139,33 @@ async function callGeminiGenerateContent(
     );
   }
 
-  return text;
+  const chunks = candidate?.groundingMetadata?.groundingChunks;
+  const groundingReferences: KnowledgeReference[] = Array.isArray(chunks)
+    ? chunks
+        .map((c: { web?: { uri?: string; title?: string } }) =>
+          c?.web?.uri
+            ? {
+                title: String(c.web.title || c.web.uri),
+                url: String(c.web.uri),
+                source: 'Google Search Grounding',
+              }
+            : null
+        )
+        .filter((x: KnowledgeReference | null): x is KnowledgeReference => Boolean(x))
+        .slice(0, 5)
+    : [];
+
+  return { text, groundingReferences };
+}
+
+async function callGeminiGenerateContent(
+  apiKey: string,
+  model: string,
+  prompt: string,
+  jsonMode = true
+): Promise<string> {
+  const out = await callGeminiWithOptionalSearch(apiKey, model, prompt, jsonMode, false);
+  return out.text;
 }
 
 export interface GeneratedScriptResult {
@@ -131,6 +173,8 @@ export interface GeneratedScriptResult {
   hookHeadline: string;
   thumbnailText: string;
   ctaText: string;
+  knowledgeSummary?: string;
+  references?: KnowledgeReference[];
   scenes: SceneSegment[];
 }
 
@@ -139,6 +183,7 @@ export function buildViralTemplateFallback(params: {
   aspectRatio: AspectRatio;
   targetDurationSec: number;
   language: string;
+  knowledge?: KnowledgeBrief;
 }): GeneratedScriptResult {
   const topicLabel = params.topic.trim() || 'Rahasia Produktivitas Harian';
   const isEnglish = params.language === 'English';
@@ -147,58 +192,75 @@ export function buildViralTemplateFallback(params: {
     ? Math.max(4, Math.round(params.targetDurationSec / 5))
     : Math.max(8, Math.round(params.targetDurationSec / 5));
 
+  const facts = params.knowledge?.keyFacts ?? [];
+  const f1 = facts[0] || '';
+  const f2 = facts[1] || '';
+  const f3 = facts[2] || '';
+  const f4 = facts[3] || '';
+  const refs = params.knowledge?.references ?? [];
+
   if (isEnglish) {
     return {
       titleOptions: [
-        `Stop Doing This Wrong: ${topicLabel}`,
-        `The Hidden Truth About ${topicLabel} (Watch Before It's Late)`,
-        `3 Simple Shifts That Master ${topicLabel}`,
+        `The Real Truth About ${topicLabel}`,
+        `How ${topicLabel} Actually Works (Explained Clearly)`,
+        `What Most People Miss About ${topicLabel}`,
       ],
-      hookHeadline: 'WAIT — DON’T SCROLL!',
-      thumbnailText: 'THE HIDDEN TRUTH',
-      ctaText: 'Subscribe for daily breakdowns',
+      hookHeadline: 'HERE IS THE REAL TRUTH',
+      thumbnailText: topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'DEEP DIVE',
+      ctaText: 'Subscribe for smart breakdowns',
+      knowledgeSummary: params.knowledge?.summary,
+      references: refs,
       scenes: [
         {
           id: `scene-${Date.now()}-1`,
           role: 'hook',
           title: '3-Second Hook',
-          narration: `Most people get ${topicLabel} completely backwards, and it silently costs them hours every week. Here is what actually works.`,
-          durationSec: Math.min(7, sceneDur),
-          visualHint: 'Dramatic close-up contrast shot representing the common mistake',
-          visualPrompt: `Dramatic cinematic close-up illustrating the challenge of ${topicLabel}, moody studio rim lighting, sharp focus`,
+          narration: f1
+            ? `Wait—did you know this about ${topicLabel}? ${f1}`
+            : `Most people misunderstand ${topicLabel}, and that single gap changes everything. Here is how it really works.`,
+          durationSec: Math.min(8, sceneDur),
+          visualHint: 'Dramatic focal shot introducing the core question',
+          visualPrompt: `Dramatic cinematic focal shot illustrating ${topicLabel}, moody studio lighting, sharp detail`,
         },
         {
           id: `scene-${Date.now()}-2`,
           role: 'body',
-          title: 'Why Most Fail',
-          narration: `The biggest trap is trying to fix everything at once without focusing on the core lever behind ${topicLabel}.`,
+          title: 'Core Concept & Context',
+          narration: f2
+            ? f2
+            : `At its core, ${topicLabel} operates on clear underlying principles rather than guesswork.`,
           durationSec: sceneDur,
-          visualHint: 'Overwhelmed workspace contrasting with clean clarity',
-          visualPrompt: `High-contrast editorial visual showing chaos shifting to clean clarity, warm highlights against deep slate shadows`,
+          visualHint: 'Visualizing the foundational concept clearly',
+          visualPrompt: `High-contrast editorial visual explaining the concept of ${topicLabel}, deep obsidian tones and warm rim light`,
         },
         {
           id: `scene-${Date.now()}-3`,
           role: 'body',
-          title: 'The Core Shift',
-          narration: `Instead, simplify your first step down to two minutes a day. Consistency beats intensity every single time.`,
+          title: 'Key Mechanism',
+          narration: f3
+            ? f3
+            : `The decisive mechanism behind ${topicLabel} connects theory directly to real-world outcomes.`,
           durationSec: sceneDur,
-          visualHint: 'Clean step-by-step progress in motion',
-          visualPrompt: `Minimalist architectural composition showing momentum and clarity, golden hour light rays, cinematic framing`,
+          visualHint: 'Step-by-step analytical breakdown visual',
+          visualPrompt: `Clean modern studio visual showing analytical precision and structure for ${topicLabel}, cinematic depth of field`,
         },
         {
           id: `scene-${Date.now()}-4`,
           role: 'body',
-          title: 'Real Payoff',
-          narration: `Once that habit locks in, your results compound automatically—even on your busiest days.`,
+          title: 'Real-World Impact',
+          narration: f4
+            ? f4
+            : `Understanding this nuance in ${topicLabel} gives you a massive clarity advantage.`,
           durationSec: sceneDur,
-          visualHint: 'Confident achievement atmosphere',
-          visualPrompt: `Uplifting realistic documentary frame of focused execution and calm success, shallow depth of field`,
+          visualHint: 'Real-world application atmosphere',
+          visualPrompt: `Uplifting realistic documentary frame representing real-world impact of ${topicLabel}, shallow depth of field`,
         },
         {
           id: `scene-${Date.now()}-5`,
           role: 'cta',
           title: 'Subscribe CTA',
-          narration: `Save this video for later, drop your thoughts in the comments, and subscribe so you never miss the next breakdown.`,
+          narration: `Save this breakdown for reference, share your take in the comments, and subscribe for more deep dives.`,
           durationSec: Math.min(8, sceneDur),
           visualHint: 'Clean closing frame with call to action space',
           visualPrompt: `Sleek dark studio abstract backdrop with warm crimson rim light, clean negative space for end screen`,
@@ -209,55 +271,65 @@ export function buildViralTemplateFallback(params: {
 
   return {
     titleOptions: [
-      `Jangan Salah Langkah! Rahasia ${topicLabel} yang Jarang Dibahas`,
-      `Kenapa Banyak Orang Gagal di ${topicLabel}? Ini Kuncinya`,
-      `3 Pola Simpel Menguasai ${topicLabel} Lebih Cepat`,
+      `Penjelasan Lengkap & Fakta Penting ${topicLabel}`,
+      `Mengapa ${topicLabel} Penting Dipahami? Ini Fakta Utamanya`,
+      `Membedah ${topicLabel} Secara Jelas & Mudah Dipahami`,
     ],
-    hookHeadline: 'STOP! INI KESALAHAN TERBESARNYA',
-    thumbnailText: 'RAHASIA YANG JARANG DIBAHAS',
+    hookHeadline: 'FAKTA PENTING YANG JARANG DIBAHAS',
+    thumbnailText: topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS',
     ctaText: 'Subscribe & nyalakan loncengnya',
+    knowledgeSummary: params.knowledge?.summary,
+    references: refs,
     scenes: [
       {
         id: `scene-${Date.now()}-1`,
         role: 'hook',
         title: 'Hook 3 Detik Pertama',
-        narration: `Hampir semua orang keliru saat memulai ${topicLabel}, dan kesalahan kecil ini sering membuat hasilnya nol besar. Simak sampai akhir.`,
-        durationSec: Math.min(7, sceneDur),
+        narration: f1
+          ? `Tahukah Anda fakta penting soal ${topicLabel}? ${f1}`
+          : `Banyak orang sering mendengar tentang ${topicLabel}, tetapi jarang memahami inti cara kerjanya. Simak ringkasannya berikut ini.`,
+        durationSec: Math.min(8, sceneDur),
         visualHint: 'Visual pembuka kontras tinggi yang memicu rasa penasaran',
-        visualPrompt: `Dramatic cinematic focal shot symbolizing a surprising discovery about ${topicLabel}, moody studio lighting, sharp detail`,
+        visualPrompt: `Dramatic cinematic focal shot symbolizing ${topicLabel}, moody studio lighting, sharp detail`,
       },
       {
         id: `scene-${Date.now()}-2`,
         role: 'body',
-        title: 'Masalah Utama & Mitos',
-        narration: `Banyak yang mengira ${topicLabel} butuh modal besar atau waktu berjam-jam. Padahal, hambatan terbesarnya ada pada strategi awal yang terlalu rumit.`,
+        title: 'Definisi & Konteks Utama',
+        narration: f2
+          ? f2
+          : `Secara mendasar, ${topicLabel} berkaitan erat dengan bagaimana sistem, bukti, dan prinsip utamanya saling terhubung.`,
         durationSec: sceneDur,
-        visualHint: 'Ilustrasi kerumitan berubah menjadi fokus yang jernih',
-        visualPrompt: `Editorial documentary visual contrasting clutter with sharp minimalist focus, deep obsidian tones and subtle warm rim light`,
+        visualHint: 'Ilustrasi konsep dasar yang jernih dan terstruktur',
+        visualPrompt: `Editorial documentary visual illustrating the core context of ${topicLabel}, deep obsidian tones and subtle warm rim light`,
       },
       {
         id: `scene-${Date.now()}-3`,
         role: 'body',
-        title: 'Strategi Inti yang Terbukti',
-        narration: `Mulailah dari satu kebiasaan inti yang bisa langsung dieksekusi dalam lima menit pertama. Pola sederhana inilah yang mendorong hasil konsisten.`,
+        title: 'Mekanisme & Fakta Kunci',
+        narration: f3
+          ? f3
+          : `Poin penentu di balik ${topicLabel} terletak pada pola dan mekanisme utamanya yang membuat dampaknya begitu signifikan.`,
         durationSec: sceneDur,
-        visualHint: 'Visual langkah terstruktur dan progres nyata',
-        visualPrompt: `Clean modern studio visual showing clear step-by-step progress and precision, cinematic depth of field`,
+        visualHint: 'Visual langkah terstruktur dan analisis mendalam',
+        visualPrompt: `Clean modern studio visual showing clear mechanism and precision for ${topicLabel}, cinematic depth of field`,
       },
       {
         id: `scene-${Date.now()}-4`,
         role: 'body',
-        title: 'Dampak & Bukti Nyata',
-        narration: `Saat ritme ini terjaga selama beberapa minggu, efek berantainya terasa jelas dan membuat Anda unggul jauh di depan.`,
+        title: 'Dampak & Penerapan Nyata',
+        narration: f4
+          ? f4
+          : `Memahami ${topicLabel} membantu kita melihat gambaran besarnya secara akurat dan menerapkannya dalam konteks nyata.`,
         durationSec: sceneDur,
-        visualHint: 'Suasana keberhasilan dan ketenangan hasil kerja',
-        visualPrompt: `Inspiring wide cinematic scene of calm mastery and momentum, crisp natural lighting, rich dark color grading`,
+        visualHint: 'Suasana penerapan nyata yang berdampak luas',
+        visualPrompt: `Inspiring wide cinematic scene showing real-world impact of ${topicLabel}, crisp natural lighting, rich dark color grading`,
       },
       {
         id: `scene-${Date.now()}-5`,
         role: 'cta',
         title: 'Ajakan Subscribe (CTA)',
-        narration: `Setuju atau punya pengalaman lain soal ${topicLabel}? Tulis di komentar, simpan video ini, dan klik Subscribe untuk pembahasan berikutnya.`,
+        narration: `Simpan video ini sebagai referensi, tulis topik sulit berikutnya di kolom komentar, dan klik Subscribe untuk pembahasan cerdas lainnya.`,
         durationSec: Math.min(8, sceneDur),
         visualHint: 'Penutup bersih dengan ruang untuk CTA Subscribe',
         visualPrompt: `Minimalist dark studio closing background with subtle vermilion accent light, clean composition`,
@@ -274,26 +346,35 @@ export async function generateScriptWithGemini(params: {
   targetDurationSec: number;
   tone: string;
   language: string;
+  knowledge?: KnowledgeBrief;
 }): Promise<GeneratedScriptResult> {
   const isShorts = params.aspectRatio === '9:16' || params.targetDurationSec <= 60;
   const recommendedScenes = Math.max(4, Math.min(9, Math.round(params.targetDurationSec / (isShorts ? 9 : 14))));
 
-  const prompt = `Anda adalah YouTube Growth Strategist, penulis naskah viral (FYP), dan sutradara visual.
-Buatlah paket naskah video yang dirancang khusus untuk retensi tinggi, klik tinggi (CTR), dan layak masuk FYP / Rekomendasi YouTube:
+  const knowledgeContext = params.knowledge?.keyFacts?.length
+    ? `\nREFERENSI FAKTA TERVERIFIKASI (Gunakan untuk memastikan akurasi ilmiah/faktual):\n${params.knowledge.keyFacts
+        .map((f, idx) => `${idx + 1}. ${f}`)
+        .join('\n')}`
+    : '';
+
+  const prompt = `Anda adalah YouTube Growth Strategist, periset ensiklopedis setara Google, dan sutradara visual.
+Gunakan pengetahuan faktual mendalam (termasuk Google Search grounding bila tersedia) untuk membuat paket naskah video yang AKURAT secara ilmiah/faktual sekaligus dirancang agar retensi tinggi, klik tinggi (CTR), dan layak masuk FYP / Rekomendasi YouTube—sekalipun topiknya sangat sulit, teknis, atau kompleks:
 - Topik: "${params.topic}"
 - Format & Rasio: ${params.aspectRatio} (${isShorts ? 'YouTube Shorts / ritme cepat' : 'YouTube Reguler / storytelling mendalam'})
 - Estimasi Total Durasi: ${params.targetDurationSec} detik (pecah menjadi ${recommendedScenes} segmen)
 - Gaya Bahasa / Tone: ${params.tone}
 - Bahasa Naskah: ${params.language}
+${knowledgeContext}
 
-ATURAN STRATEGI FYP & SUBSCRIBER:
-1. Scene 1 WAJIB berupa "Hook 3 Detik Pertama" (role: "hook") yang memicu rasa penasaran kuat, fakta mengejutkan, atau pertanyaan menohok agar penonton tidak skip.
-2. Segmen tengah (role: "body") memiliki ritme padat, kalimat langsung, dan loop retensi ("tunggu sampai poin terakhir").
-3. Scene terakhir WAJIB berupa penutup + ajakan komentar & Subscribe yang natural (role: "cta").
-4. Buat 3 opsi judul high-CTR (memicu klik tanpa clickbait palsu).
-5. Buat "hookHeadline" (maksimal 5 kata KAPITAL untuk teks pembuka layar 3 detik pertama).
-6. Buat "thumbnailText" (maksimal 4 kata KAPITAL super kontras untuk teks Thumbnail YouTube).
-7. Buat "ctaText" (ajakan singkat 4-7 kata untuk banner Subscribe di akhir video).
+ATURAN KUALITAS & STRATEGI FYP:
+1. Terjemahkan konsep sulit/teknis menjadi penjelasan yang jernih, faktual, dan mudah dicerna penonton awam tanpa kehilangan akurasi.
+2. Scene 1 WAJIB berupa "Hook 3 Detik Pertama" (role: "hook") yang memicu rasa penasaran kuat atau fakta mengejutkan agar penonton tidak skip.
+3. Segmen tengah (role: "body") memaparkan mekanisme inti, data/fakta kunci, dan dampak nyata secara padat.
+4. Scene terakhir WAJIB berupa penutup + ajakan komentar & Subscribe yang natural (role: "cta").
+5. Buat 3 opsi judul high-CTR (memicu klik tanpa clickbait palsu).
+6. Buat "hookHeadline" (maksimal 5 kata KAPITAL untuk teks pembuka layar 3 detik pertama).
+7. Buat "thumbnailText" (maksimal 4 kata KAPITAL super kontras untuk teks Thumbnail YouTube).
+8. Buat "ctaText" (ajakan singkat 4-7 kata untuk banner Subscribe di akhir video).
 
 Kembalikan HANYA JSON valid:
 {
@@ -312,8 +393,14 @@ Kembalikan HANYA JSON valid:
   ]
 }`;
 
-  const rawText = await callGeminiGenerateContent(params.apiKey, params.model, prompt, true);
-  const parsed = JSON.parse(extractJsonPayload(rawText)) as {
+  const output = await callGeminiWithOptionalSearch(
+    params.apiKey,
+    params.model,
+    prompt,
+    true,
+    true
+  );
+  const parsed = JSON.parse(extractJsonPayload(output.text)) as {
     titleOptions?: string[];
     hookHeadline?: string;
     thumbnailText?: string;
@@ -330,7 +417,7 @@ Kembalikan HANYA JSON valid:
   const titleOptions =
     Array.isArray(parsed.titleOptions) && parsed.titleOptions.length > 0
       ? parsed.titleOptions.slice(0, 3).map((t) => String(t).trim())
-      : [params.topic, `${params.topic} - Fakta Penting`, `Strategi ${params.topic}`];
+      : [params.topic, `${params.topic} - Fakta Penting`, `Memahami ${params.topic}`];
 
   const scenesRaw = Array.isArray(parsed.scenes) ? parsed.scenes : [];
   if (scenesRaw.length === 0) {
@@ -349,11 +436,18 @@ Kembalikan HANYA JSON valid:
     visualPrompt: '',
   }));
 
+  const mergedReferences = [
+    ...output.groundingReferences,
+    ...(params.knowledge?.references ?? []),
+  ].slice(0, 6);
+
   return {
     titleOptions,
     hookHeadline: String(parsed.hookHeadline || 'WAJIB TAHU INI!').trim().slice(0, 48),
     thumbnailText: String(parsed.thumbnailText || 'RAHASIA TERBONGKAR').trim().slice(0, 36),
     ctaText: String(parsed.ctaText || 'Subscribe & nyalakan loncengnya').trim().slice(0, 60),
+    knowledgeSummary: params.knowledge?.summary,
+    references: mergedReferences,
     scenes,
   };
 }
@@ -533,11 +627,18 @@ export function buildLocalSeoFallback(params: {
   aspectRatio: AspectRatio;
   language: string;
   scenes: SceneSegment[];
+  references?: KnowledgeReference[];
 }): SeoPackage {
   const timestampsText = buildAutoTimestamps(params.scenes);
   const title = (params.selectedTitle || params.topic || 'Video Studio FYP').trim().slice(0, 95);
   const isShorts = params.aspectRatio === '9:16';
   const hookLine = params.scenes[0]?.narration || `Pembahasan lengkap tentang ${params.topic}`;
+  const refsBlock =
+    params.references && params.references.length > 0
+      ? `\n\nReferensi Sumber:\n${params.references
+          .map((r) => `- ${r.title} (${r.source}): ${r.url}`)
+          .join('\n')}`
+      : '';
 
   const hashtags = isShorts
     ? ['#Shorts', '#YouTubeShorts', '#FYP', '#Edukasi']
@@ -545,7 +646,7 @@ export function buildLocalSeoFallback(params: {
 
   return {
     title,
-    description: `${hookLine}\n\nJika video ini bermanfaat, klik Like, Subscribe, dan bagikan pendapat Anda di kolom komentar.\n\nChapters:\n${timestampsText}`,
+    description: `${hookLine}\n\nJika video ini bermanfaat, klik Like, Subscribe, dan bagikan pendapat Anda di kolom komentar.\n\nChapters:\n${timestampsText}${refsBlock}`,
     timestampsText,
     tags: [
       params.topic || 'tips youtube',

@@ -61,7 +61,15 @@ function loadInitialConfig(): StudioConfig {
   try {
     const raw = localStorage.getItem(STORAGE_CONFIG_KEY);
     if (!raw) return DEFAULT_CONFIG;
-    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<StudioConfig> | null;
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_CONFIG;
+    return {
+      geminiApiKey: String(parsed.geminiApiKey || ''),
+      geminiModel: String(parsed.geminiModel || DEFAULT_CONFIG.geminiModel),
+      googleClientId: String(parsed.googleClientId || ''),
+      ttsProvider: parsed.ttsProvider || 'webspeech',
+      externalTtsApiKey: String(parsed.externalTtsApiKey || ''),
+    };
   } catch {
     return DEFAULT_CONFIG;
   }
@@ -71,15 +79,75 @@ function loadInitialProject(): ScriptProject {
   try {
     const raw = localStorage.getItem(STORAGE_PROJECT_KEY);
     if (!raw) return DEFAULT_PROJECT;
-    const parsed = JSON.parse(raw) as Partial<ScriptProject>;
+    const parsed = JSON.parse(raw) as Partial<ScriptProject> | null;
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_PROJECT;
     return {
       ...DEFAULT_PROJECT,
-      ...parsed,
-      scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
-      titleOptions: Array.isArray(parsed.titleOptions) ? parsed.titleOptions : [],
+      topic: String(parsed.topic || ''),
+      aspectRatio: parsed.aspectRatio === '16:9' ? '16:9' : '9:16',
+      targetDurationSec: Number(parsed.targetDurationSec) || 45,
+      tone: String(parsed.tone || DEFAULT_PROJECT.tone),
+      language:
+        parsed.language === 'English' || parsed.language === 'Bilingual (ID + EN)'
+          ? parsed.language
+          : 'Bahasa Indonesia',
+      selectedTitle: String(parsed.selectedTitle || ''),
+      hookHeadline: String(parsed.hookHeadline || DEFAULT_PROJECT.hookHeadline),
+      thumbnailText: String(parsed.thumbnailText || DEFAULT_PROJECT.thumbnailText),
+      ctaText: String(parsed.ctaText || DEFAULT_PROJECT.ctaText),
+      visualStyle: parsed.visualStyle || 'Cinematic',
+      musicMood: parsed.musicMood || 'ambient',
+      scenes: Array.isArray(parsed.scenes) ? parsed.scenes.filter(Boolean) : [],
+      titleOptions: Array.isArray(parsed.titleOptions) ? parsed.titleOptions.map(String) : [],
+      references: Array.isArray(parsed.references) ? parsed.references.filter(Boolean) : [],
     };
   } catch {
     return DEFAULT_PROJECT;
+  }
+}
+
+class StudioErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Terjadi kesalahan tampilan.' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#0B0E14] p-6 text-center text-[#E6E9EF]">
+          <div className="max-w-md rounded-xl border border-white/10 bg-[#121722] p-6 space-y-4">
+            <h1 className="text-lg font-bold text-white">Free AI Video Studio</h1>
+            <p className="text-sm text-[#9AA4B2]">
+              Terjadi gangguan lokal saat memuat data tersimpan ({this.state.message}).
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  localStorage.removeItem(STORAGE_PROJECT_KEY);
+                  localStorage.removeItem(STORAGE_CONFIG_KEY);
+                } catch {
+                  // Ignore
+                }
+                window.location.reload();
+              }}
+              className="rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#F2555A]"
+            >
+              Reset Data Lokal &amp; Muat Ulang
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
   }
 }
 
@@ -187,7 +255,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0B0E14] text-[#E6E9EF]">
+    <StudioErrorBoundary>
+      <div className="min-h-screen flex flex-col bg-[#0B0E14] text-[#E6E9EF]">
       {/* Top Bar: 3-Zone Contract */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-4 py-3.5 sm:px-6">
@@ -492,6 +561,7 @@ export default function App() {
       />
 
       <GitHubExportModal isOpen={exportOpen} onClose={() => setExportOpen(false)} />
-    </div>
+      </div>
+    </StudioErrorBoundary>
   );
 }

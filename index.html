@@ -32,33 +32,73 @@
     </style>
   </head>
   <body class="bg-[#0B0E14] text-[#E6E9EF] antialiased selection:bg-[#E5484D]/30 selection:text-white">
-    <div id="root"></div>
+    <div id="root">
+      <div id="initial-boot-fallback" style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:system-ui,-apple-system,sans-serif;background:#0B0E14;color:#E6E9EF;">
+        <div style="max-width:420px;border:1px solid rgba(255,255,255,0.1);background:#121722;border-radius:14px;padding:24px;">
+          <div style="font-size:16px;font-weight:700;color:#ffffff;">Free AI Video Studio</div>
+          <div id="boot-status-text" style="margin-top:8px;font-size:13px;color:#9AA4B2;">Menyiapkan studio video gratis...</div>
+          <div id="boot-recovery-actions" style="display:none;margin-top:16px;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" onclick="try{localStorage.removeItem('faivs_project_v1');localStorage.removeItem('faivs_config_v1');}catch(e){}location.reload();" style="cursor:pointer;background:#E5484D;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:12px;font-weight:600;">Reset &amp; Muat Ulang</button>
+            <a href="./github-pages/" style="display:inline-block;background:#181E2C;color:#E6E9EF;border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:9px 14px;font-size:12px;font-weight:600;text-decoration:none;">Buka Mode Statis</a>
+          </div>
+        </div>
+      </div>
+    </div>
     <script id="vite-entry-script" type="module" src="/src/main.tsx"></script>
     <script>
       (function () {
         var entry = document.getElementById('vite-entry-script');
         var isRawUnbuilt = entry && entry.getAttribute('src') === '/src/main.tsx';
         var isViteDev = !!document.querySelector('script[src*="@vite/client"]');
-        if (!isRawUnbuilt || isViteDev) return;
 
         var redirected = false;
-        function fallbackToStaticApp() {
+        function tryStaticPaths() {
           if (redirected) return;
-          var root = document.getElementById('root');
-          if (root && root.childElementCount > 0) return;
-          fetch('./public/github-pages/index.html', { method: 'HEAD' })
-            .then(function (res) {
-              if (res.ok && !redirected) {
-                redirected = true;
-                window.location.replace('./public/github-pages/');
-              }
+          var fallbackEl = document.getElementById('initial-boot-fallback');
+          if (!fallbackEl) return;
+
+          var candidates = ['./public/github-pages/index.html', './github-pages/index.html'];
+          Promise.all(
+            candidates.map(function (url) {
+              return fetch(url, { method: 'HEAD' })
+                .then(function (res) {
+                  return res.ok ? url.replace(/index\.html$/, '') : null;
+                })
+                .catch(function () {
+                  return null;
+                });
             })
-            .catch(function () {});
+          ).then(function (hits) {
+            var target = hits.find(Boolean);
+            if (target && !redirected) {
+              redirected = true;
+              window.location.replace(target);
+              return;
+            }
+            var statusEl = document.getElementById('boot-status-text');
+            var actionsEl = document.getElementById('boot-recovery-actions');
+            if (statusEl) statusEl.textContent = 'Aplikasi memerlukan muat ulang atau pembersihan cache lokal.';
+            if (actionsEl) actionsEl.style.display = 'flex';
+          });
         }
 
-        entry.addEventListener('error', fallbackToStaticApp);
+        if (isRawUnbuilt && !isViteDev && entry) {
+          entry.addEventListener('error', tryStaticPaths);
+        }
+
         window.addEventListener('load', function () {
-          setTimeout(fallbackToStaticApp, 250);
+          setTimeout(function () {
+            var fallbackEl = document.getElementById('initial-boot-fallback');
+            if (!fallbackEl) return;
+            if (isRawUnbuilt && !isViteDev) {
+              tryStaticPaths();
+            } else {
+              var statusEl = document.getElementById('boot-status-text');
+              var actionsEl = document.getElementById('boot-recovery-actions');
+              if (statusEl) statusEl.textContent = 'Gagal memuat aplikasi di browser ini. Coba Reset & Muat Ulang.';
+              if (actionsEl) actionsEl.style.display = 'flex';
+            }
+          }, 3000);
         });
       })();
     </script>
