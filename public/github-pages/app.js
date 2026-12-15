@@ -1,8 +1,10 @@
 (function () {
   'use strict';
 
+  const STORAGE_SESSION_KEY = 'faivs_user_session_v1';
   const STORAGE_CONFIG_KEY = 'faivs_config_v1';
   const STORAGE_PROJECT_KEY = 'faivs_project_v1';
+  const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   const YOUTUBE_SCOPES =
     'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
 
@@ -35,11 +37,39 @@
     scenes: [],
   };
 
+  function getConfigKey(email) {
+    return email ? STORAGE_CONFIG_KEY + '::' + String(email).toLowerCase() : STORAGE_CONFIG_KEY;
+  }
+
+  function getProjectKey(email) {
+    return email ? STORAGE_PROJECT_KEY + '::' + String(email).toLowerCase() : STORAGE_PROJECT_KEY;
+  }
+
+  function loadSession() {
+    try {
+      const raw = localStorage.getItem(STORAGE_SESSION_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      if (!p || typeof p.email !== 'string' || !EMAIL_REGEX.test(p.email.trim().toLowerCase())) return null;
+      return {
+        email: p.email.trim().toLowerCase(),
+        name: String(p.name || p.email.split('@')[0] || 'Kreator'),
+        provider: p.provider === 'google' ? 'google' : 'email',
+        loggedInAt: String(p.loggedInAt || new Date().toISOString()),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const initialSession = loadSession();
+
   const state = {
+    session: initialSession,
     view: 'autopilot',
     editorTab: 1,
-    config: loadConfig(),
-    project: loadProject(),
+    config: loadConfig(initialSession && initialSession.email),
+    project: loadProject(initialSession && initialSession.email),
     seo: { title: '', description: '', timestampsText: '', tags: [], hashtags: [] },
     voices: [],
     voiceURI: '',
@@ -51,9 +81,9 @@
     youtubeChannel: null,
   };
 
-  function loadConfig() {
+  function loadConfig(email) {
     try {
-      const raw = localStorage.getItem(STORAGE_CONFIG_KEY);
+      const raw = localStorage.getItem(getConfigKey(email)) || (email ? localStorage.getItem(STORAGE_CONFIG_KEY) : null);
       return raw ? { ...DEFAULT_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_CONFIG };
     } catch {
       return { ...DEFAULT_CONFIG };
@@ -61,12 +91,12 @@
   }
 
   function saveConfig() {
-    localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(state.config));
+    localStorage.setItem(getConfigKey(state.session && state.session.email), JSON.stringify(state.config));
   }
 
-  function loadProject() {
+  function loadProject(email) {
     try {
-      const raw = localStorage.getItem(STORAGE_PROJECT_KEY);
+      const raw = localStorage.getItem(getProjectKey(email)) || (email ? localStorage.getItem(STORAGE_PROJECT_KEY) : null);
       if (!raw) return { ...DEFAULT_PROJECT };
       const p = JSON.parse(raw);
       return { ...DEFAULT_PROJECT, ...p, scenes: Array.isArray(p.scenes) ? p.scenes : [] };
@@ -76,6 +106,7 @@
   }
 
   function saveProject() {
+    if (!state.session || !state.session.email) return;
     try {
       const compact = {
         ...state.project,
@@ -92,7 +123,7 @@
           };
         }),
       };
-      localStorage.setItem(STORAGE_PROJECT_KEY, JSON.stringify(compact));
+      localStorage.setItem(getProjectKey(state.session.email), JSON.stringify(compact));
     } catch {}
   }
 
@@ -1129,7 +1160,209 @@
     $('settings-modal').classList.add('flex');
   }
 
+  function renderRecentEmails() {
+    const wrap = $('login-recent-wrap');
+    const list = $('login-recent-list');
+    if (!wrap || !list) return;
+    const found = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf(STORAGE_CONFIG_KEY + '::') === 0) {
+          const em = k.slice((STORAGE_CONFIG_KEY + '::').length).trim().toLowerCase();
+          if (EMAIL_REGEX.test(em) && found.indexOf(em) === -1) found.push(em);
+        }
+      }
+    } catch {}
+    if (!found.length) {
+      wrap.classList.add('hidden');
+      list.innerHTML = '';
+      return;
+    }
+    wrap.classList.remove('hidden');
+    list.innerHTML = found.slice(0, 3).map(function (em) {
+      return '<button type="button" data-quick-email="' + escapeHtml(em) + '" class="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white">' + escapeHtml(em) + '</button>';
+    }).join('');
+    list.querySelectorAll('[data-quick-email]').forEach(function (btn) {
+      btn.onclick = function () {
+        const em = btn.getAttribute('data-quick-email');
+        if (!em) return;
+        completeLogin({
+          email: em,
+          name: em.split('@')[0] || 'Kreator',
+          provider: 'email',
+          loggedInAt: new Date().toISOString(),
+        });
+      };
+    });
+  }
+
+  function focusOrSubmitLogin() {
+    const email = $('login-email').value.trim().toLowerCase();
+    if (EMAIL_REGEX.test(email)) {
+      setLoginError('');
+      const name = $('login-name').value.trim() || email.split('@')[0] || 'Kreator';
+      completeLogin({
+        email: email,
+        name: name,
+        provider: 'email',
+        loggedInAt: new Date().toISOString(),
+      });
+      return;
+    }
+    const card = $('login-form-card');
+    if (card) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      card.classList.add('border-[#E5484D]', 'ring-2', 'ring-[#E5484D]/35');
+      setTimeout(function () {
+        card.classList.remove('border-[#E5484D]', 'ring-2', 'ring-[#E5484D]/35');
+      }, 1400);
+    }
+    setTimeout(function () {
+      if ($('login-email')) $('login-email').focus();
+    }, 180);
+  }
+
+  function renderAuthGate() {
+    const loggedIn = !!(state.session && state.session.email);
+    if (loggedIn) {
+      $('login-gate').classList.add('hidden');
+      $('studio-header').classList.remove('hidden');
+      $('studio-main').classList.remove('hidden');
+      $('header-user-email').textContent = state.session.email;
+    } else {
+      $('login-gate').classList.remove('hidden');
+      $('studio-header').classList.add('hidden');
+      $('studio-main').classList.add('hidden');
+      $('header-user-email').textContent = '';
+      renderRecentEmails();
+    }
+  }
+
+  function completeLogin(session) {
+    try {
+      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(session));
+    } catch {}
+    const nextCfg = loadConfig(session.email);
+    if (!nextCfg.googleClientId && state.config.googleClientId) nextCfg.googleClientId = state.config.googleClientId;
+    if (!nextCfg.geminiApiKey && state.config.geminiApiKey) nextCfg.geminiApiKey = state.config.geminiApiKey;
+    state.session = session;
+    state.config = nextCfg;
+    state.project = loadProject(session.email);
+    state.renderResult = null;
+    renderAuthGate();
+    syncAutopilotInputs();
+    updateHeaderYouTubeStatus();
+    setView('autopilot');
+    showNotice('success', 'Selamat datang, ' + session.email + '. Ruang kerja lokal Anda siap digunakan.');
+  }
+
+  function logoutSession() {
+    try {
+      localStorage.removeItem(STORAGE_SESSION_KEY);
+    } catch {}
+    state.session = null;
+    state.youtubeToken = null;
+    state.youtubeChannel = null;
+    state.config = loadConfig(null);
+    state.renderResult = null;
+    renderAuthGate();
+  }
+
+  function setLoginError(msg) {
+    const el = $('login-error');
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    } else {
+      el.textContent = '';
+      el.classList.add('hidden');
+    }
+  }
+
   function init() {
+    const bgImg = $('login-backdrop-img');
+    const bgFallback = $('login-backdrop-fallback');
+    if (bgImg && bgFallback) {
+      bgImg.onerror = function () {
+        bgImg.classList.add('hidden');
+        bgFallback.classList.remove('hidden');
+        bgFallback.classList.add('flex');
+      };
+    }
+    if ($('login-email')) {
+      $('login-email').oninput = function () {
+        const fBtn = $('btn-login-floating');
+        if (fBtn) {
+          fBtn.textContent = EMAIL_REGEX.test($('login-email').value.trim().toLowerCase())
+            ? 'Masuk Sekarang'
+            : 'Log In Studio';
+        }
+      };
+    }
+    $('login-form').onsubmit = function (e) {
+      e.preventDefault();
+      const email = $('login-email').value.trim().toLowerCase();
+      if (!EMAIL_REGEX.test(email)) {
+        setLoginError('Masukkan alamat email yang valid (contoh: nama@gmail.com).');
+        return;
+      }
+      setLoginError('');
+      const name = $('login-name').value.trim() || email.split('@')[0] || 'Kreator';
+      completeLogin({
+        email: email,
+        name: name,
+        provider: 'email',
+        loggedInAt: new Date().toISOString(),
+      });
+    };
+    $('btn-login-open-settings').onclick = openSettings;
+    if ($('btn-login-nav-settings')) $('btn-login-nav-settings').onclick = openSettings;
+    if ($('btn-login-header')) $('btn-login-header').onclick = focusOrSubmitLogin;
+    if ($('btn-login-hero-start')) $('btn-login-hero-start').onclick = focusOrSubmitLogin;
+    if ($('btn-login-floating')) $('btn-login-floating').onclick = focusOrSubmitLogin;
+    $('btn-login-google').onclick = function () {
+      const cid = state.config.googleClientId.trim();
+      if (!cid) {
+        openSettings();
+        setLoginError('Isi Google OAuth Client ID di Settings untuk tombol Google, atau cukup masukkan email Anda di atas.');
+        return;
+      }
+      if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+        setLoginError('Skrip Google Identity Services belum siap. Gunakan form email di atas.');
+        return;
+      }
+      setLoginError('');
+      const client = window.google.accounts.oauth2.initTokenClient({
+        client_id: cid,
+        scope: 'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile',
+        callback: async function (resp) {
+          if (resp.error || !resp.access_token) {
+            setLoginError('Login Google dibatalkan atau gagal.');
+            return;
+          }
+          try {
+            const r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+              headers: { Authorization: 'Bearer ' + resp.access_token },
+            });
+            const p = await r.json();
+            if (!p || !p.email) throw new Error('Email Google tidak terbaca.');
+            completeLogin({
+              email: String(p.email).toLowerCase(),
+              name: p.name || String(p.email).split('@')[0],
+              provider: 'google',
+              loggedInAt: new Date().toISOString(),
+            });
+          } catch (err) {
+            setLoginError(err && err.message ? err.message : 'Gagal membaca profil Google.');
+          }
+        },
+      });
+      client.requestAccessToken({ prompt: 'select_account' });
+    };
+    $('btn-logout-email').onclick = logoutSession;
+
     document.querySelectorAll('[data-view-nav]').forEach(function (btn) {
       btn.onclick = function () { setView(btn.getAttribute('data-view-nav')); };
     });
@@ -1272,6 +1505,7 @@
     };
     $('btn-push-youtube').onclick = pushToYouTube;
 
+    renderAuthGate();
     updateHeaderYouTubeStatus();
     setView('autopilot');
   }

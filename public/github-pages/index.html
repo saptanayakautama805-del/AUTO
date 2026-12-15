@@ -33,8 +33,214 @@
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
   <body class="min-h-screen bg-[#0B0E14] text-[#E6E9EF] antialiased">
+    <!-- Email Login Gate (Opsi B: 100% Free Client-Side) -->
+    <section id="login-gate" class="relative min-h-screen flex flex-col bg-[#0B0E14] text-[#E6E9EF] overflow-x-clip">
+      <div
+        aria-hidden="true"
+        class="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(229,72,77,0.12),transparent_52%),radial-gradient(ellipse_at_bottom_left,rgba(56,189,248,0.06),transparent_50%)]"
+      ></div>
+
+      <header class="relative z-20 border-b border-white/10 bg-[#0B0E14]/90 backdrop-blur">
+        <div class="mx-auto flex max-w-[1360px] items-center justify-between gap-8 px-4 py-3.5 sm:px-8">
+          <a href="#login-portal-hero" class="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+            Free AI Video Studio
+          </a>
+
+          <nav class="hidden md:flex items-center gap-7 text-sm font-medium text-[#9AA4B2]" aria-label="Navigasi Portal">
+            <a href="#login-alur" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Alur Produksi</a>
+            <a href="#login-gratis" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Mode Gratis</a>
+            <button type="button" id="btn-login-nav-settings" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Pengaturan Key</button>
+          </nav>
+
+          <div class="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              id="btn-login-header"
+              class="rounded-lg border border-white/15 bg-[#121722] px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-[#E5484D] hover:bg-[#181E2C] whitespace-nowrap shrink-0"
+            >
+              Masuk Studio
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main id="login-portal-hero" class="relative z-10 mx-auto w-full max-w-[1360px] flex-1 px-4 py-10 sm:px-8 lg:py-14">
+        <div class="grid gap-10 lg:grid-cols-12 lg:items-stretch">
+          <div class="lg:col-span-7 flex flex-col justify-between gap-8">
+            <div class="space-y-5">
+              <div class="flex flex-wrap items-center gap-2 text-xs font-medium text-[#9AA4B2]">
+                <span>Studio Produksi Video Browser</span>
+                <span aria-hidden="true">·</span>
+                <span>100% Client-Side</span>
+                <span aria-hidden="true">·</span>
+                <span>Tanpa Biaya Server</span>
+              </div>
+
+              <h1 class="font-display text-3xl font-bold tracking-tight text-white sm:text-5xl lg:leading-[1.12]" style="text-wrap:balance;">
+                Produksi Video Profesional Dari Ide Hingga Tayang di YouTube
+              </h1>
+
+              <p class="max-w-2xl text-base leading-relaxed text-[#9AA4B2]">
+                Riset fakta web otomatis layaknya mesin pencari, tulis naskah hook 3 detik, rakit narasi suara serta visual storyboard di HTML5 Canvas, lalu unduh atau unggah langsung ke kanal Anda.
+              </p>
+            </div>
+
+            <div class="relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#141A26] via-[#101520] to-[#0B0E14] aspect-[16/9]">
+              <img
+                id="login-backdrop-img"
+                src="./studio-backdrop.jpg"
+                alt="Meja penyuntingan video studio profesional dengan monitor timeline warna gelap"
+                referrerpolicy="no-referrer"
+                class="h-full w-full object-cover"
+              />
+              <div id="login-backdrop-fallback" class="hidden h-full w-full flex-col items-center justify-center p-8 text-center">
+                <p class="font-display text-lg font-semibold text-white">Ruang Kerja Produksi Video AI</p>
+                <p class="mt-1 text-xs text-[#9AA4B2]">Storyboard, Voiceover &amp; Render HTML5 Canvas</p>
+              </div>
+              <div aria-hidden="true" class="absolute inset-0 bg-gradient-to-t from-[#0B0E14] via-[#0B0E14]/35 to-transparent"></div>
+              <div class="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-4 p-5 sm:p-6">
+                <div>
+                  <p class="font-mono text-xs text-[#E5484D]">Alur Otomatis Terintegrasi</p>
+                  <p class="mt-1 font-display text-lg font-semibold text-white">Shorts 9:16 &amp; YouTube 16:9 Siap Unggah</p>
+                </div>
+                <button
+                  type="button"
+                  id="btn-login-hero-start"
+                  class="rounded-lg bg-white/10 px-3.5 py-2 text-xs font-medium text-white backdrop-blur-md border border-white/15 hover:bg-white/20 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Mulai Proyek Pertama
+                </button>
+              </div>
+            </div>
+
+            <div id="login-alur" class="grid grid-cols-2 gap-6 border-t border-white/10 pt-6 sm:grid-cols-4">
+              <div>
+                <p class="font-mono text-xs text-[#E5484D]">01</p>
+                <p class="mt-1 text-sm font-semibold text-white">Riset Fakta Web</p>
+                <p class="mt-0.5 text-xs text-[#9AA4B2]">Wikipedia ID/EN &amp; Knowledge Graph</p>
+              </div>
+              <div>
+                <p class="font-mono text-xs text-[#E5484D]">02</p>
+                <p class="mt-1 text-sm font-semibold text-white">Naskah Hook 3s</p>
+                <p class="mt-0.5 text-xs text-[#9AA4B2]">Struktur retensi &amp; CTA Subscribe</p>
+              </div>
+              <div>
+                <p class="font-mono text-xs text-[#E5484D]">03</p>
+                <p class="mt-1 text-sm font-semibold text-white">Suara &amp; Visual</p>
+                <p class="mt-0.5 text-xs text-[#9AA4B2]">TTS gratis + storyboard dinamis</p>
+              </div>
+              <div>
+                <p class="font-mono text-xs text-[#E5484D]">04</p>
+                <p class="mt-1 text-sm font-semibold text-white">Render &amp; Push</p>
+                <p class="mt-0.5 text-xs text-[#9AA4B2]">Simpan lokal atau unggah YouTube</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 flex flex-col justify-center">
+            <div id="login-form-card" class="rounded-2xl border border-white/15 bg-[#121722]/95 p-6 sm:p-8 shadow-[0_24px_70px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all duration-200 space-y-6">
+              <div class="space-y-1.5">
+                <p class="text-xs font-medium text-[#E5484D]">Akses Ruang Kerja Pribadi</p>
+                <h2 class="font-display text-2xl font-bold tracking-tight text-white">Masuk ke Studio Kreator</h2>
+                <p class="text-sm text-[#9AA4B2]">
+                  Gunakan email Anda untuk memisahkan riwayat proyek, preferensi format, dan kunci API secara lokal.
+                </p>
+              </div>
+
+              <div id="login-recent-wrap" class="hidden space-y-2 border-b border-white/10 pb-4">
+                <p class="text-xs font-medium text-[#9AA4B2]">Akun tersimpan di browser ini:</p>
+                <div id="login-recent-list" class="flex flex-wrap gap-2"></div>
+              </div>
+
+              <form id="login-form" class="space-y-4">
+                <div>
+                  <label for="login-email" class="mb-1.5 block text-xs font-medium text-[#E6E9EF]">Alamat Email</label>
+                  <input
+                    id="login-email"
+                    type="email"
+                    required
+                    placeholder="nama@gmail.com"
+                    autocomplete="email"
+                    class="w-full rounded-xl border border-white/15 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label for="login-name" class="mb-1.5 block text-xs font-medium text-[#9AA4B2]">Nama Kreator atau Channel (Opsional)</label>
+                  <input
+                    id="login-name"
+                    type="text"
+                    placeholder="Contoh: Studio Edukasi ID"
+                    autocomplete="name"
+                    class="w-full rounded-xl border border-white/15 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                </div>
+
+                <div id="login-error" class="hidden rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-xs text-red-200"></div>
+
+                <button
+                  type="submit"
+                  class="w-full rounded-xl bg-[#E5484D] px-6 py-3.5 text-sm font-semibold text-white shadow-[0_12px_32px_rgba(229,72,77,0.38)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F2555A]"
+                >
+                  Masuk dengan Email
+                </button>
+              </form>
+
+              <div class="relative flex items-center">
+                <div class="flex-grow border-t border-white/10"></div>
+                <span class="mx-3 text-xs text-[#6C7687]">atau lanjutkan dengan</span>
+                <div class="flex-grow border-t border-white/10"></div>
+              </div>
+
+              <div class="grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  id="btn-login-google"
+                  class="rounded-xl border border-white/15 bg-[#181E2C] px-4 py-3 text-xs font-semibold text-white hover:bg-white/10 whitespace-nowrap"
+                >
+                  Google OAuth
+                </button>
+                <button
+                  type="button"
+                  id="btn-login-open-settings"
+                  class="rounded-xl border border-white/15 bg-[#0B0E14] px-4 py-3 text-xs font-medium text-[#E6E9EF] hover:border-white/25 hover:text-white whitespace-nowrap"
+                >
+                  Atur API Key
+                </button>
+              </div>
+
+              <div id="login-gratis" class="border-t border-white/10 pt-5 space-y-2 text-xs text-[#9AA4B2]">
+                <div class="font-medium text-white">Gratis Permanen (Opsi B) · Tanpa Kartu Kredit</div>
+                <p class="leading-relaxed">
+                  Seluruh proses berjalan langsung di browser Anda tanpa server berbayar. Tetap bisa meriset topik &amp; merender video tanpa API Key, atau tambahkan Gemini Key pribadi kapan saja.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer class="relative z-10 border-t border-white/10 bg-[#0B0E14] py-5 pb-24 sm:pb-6">
+        <div class="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-4 px-4 text-xs text-[#9AA4B2] sm:px-8">
+          <span>Free AI Video Studio · Workspace Lokal Terisolasi Per Email</span>
+          <span>Zero Hardcoded Secrets</span>
+        </div>
+      </footer>
+
+      <!-- Floating Login CTA (Tombol Log In Melayang) -->
+      <div class="fixed bottom-5 right-5 z-40 sm:bottom-7 sm:right-7">
+        <button
+          type="button"
+          id="btn-login-floating"
+          class="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-[#E5484D] px-5 py-3 text-sm font-semibold text-white shadow-[0_18px_42px_rgba(229,72,77,0.48)] backdrop-blur-md transition-all duration-200 hover:-translate-y-1 hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+        >
+          Log In Studio
+        </button>
+      </div>
+    </section>
+
     <!-- Top Bar: 3-Zone Contract -->
-    <header class="sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/95 backdrop-blur">
+    <header id="studio-header" class="hidden sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/95 backdrop-blur">
       <div class="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-4 py-3.5 sm:px-6">
         <button type="button" id="brand-home" class="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
           Free AI Video Studio
@@ -52,7 +258,11 @@
           </button>
         </nav>
 
-        <div class="flex items-center gap-3 shrink-0">
+        <div class="flex items-center gap-2.5 shrink-0">
+          <div id="header-user-box" class="flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-1.5 text-xs text-[#9AA4B2]">
+            <span id="header-user-email" class="hidden sm:inline max-w-[150px] truncate text-[#E6E9EF]"></span>
+            <button type="button" id="btn-logout-email" class="text-[#9AA4B2] hover:text-white whitespace-nowrap">Keluar</button>
+          </div>
           <div id="header-youtube-status" class="hidden sm:flex items-center gap-2 text-xs text-[#9AA4B2]"></div>
           <button
             type="button"
@@ -71,7 +281,7 @@
       </div>
     </header>
 
-    <main class="mx-auto max-w-[1440px] px-4 py-8 sm:px-6">
+    <main id="studio-main" class="hidden mx-auto max-w-[1440px] px-4 py-8 sm:px-6">
       <div id="notice-banner" class="hidden mb-6 rounded-xl border px-4 py-3 text-sm"></div>
 
       <!-- VIEW 1: AUTOPILOT FYP -->

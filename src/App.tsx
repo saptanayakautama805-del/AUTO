@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { FileCode2, KeyRound, LogOut, X, Youtube } from 'lucide-react';
+import { FileCode2, KeyRound, LogOut, User, X, Youtube } from 'lucide-react';
 import { AutopilotStudio } from './components/AutopilotStudio';
+import { EmailLoginGate, UserSession } from './components/EmailLoginGate';
 import { FinalExportHub } from './components/FinalExportHub';
 import { GitHubExportModal } from './components/GitHubExportModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -22,8 +23,17 @@ import {
   YouTubeChannel,
 } from './types/studio';
 
+const STORAGE_SESSION_KEY = 'faivs_user_session_v1';
 const STORAGE_CONFIG_KEY = 'faivs_config_v1';
 const STORAGE_PROJECT_KEY = 'faivs_project_v1';
+
+function getConfigStorageKey(email?: string): string {
+  return email ? `${STORAGE_CONFIG_KEY}::${email.toLowerCase()}` : STORAGE_CONFIG_KEY;
+}
+
+function getProjectStorageKey(email?: string): string {
+  return email ? `${STORAGE_PROJECT_KEY}::${email.toLowerCase()}` : STORAGE_PROJECT_KEY;
+}
 
 const DEFAULT_CONFIG: StudioConfig = {
   geminiApiKey: '',
@@ -57,9 +67,30 @@ const EDITOR_STAGES: Array<{ id: StudioStage; label: string }> = [
   { id: 5, label: '5. SEO & YouTube' },
 ];
 
-function loadInitialConfig(): StudioConfig {
+function loadInitialSession(): UserSession | null {
   try {
-    const raw = localStorage.getItem(STORAGE_CONFIG_KEY);
+    const raw = localStorage.getItem(STORAGE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserSession> | null;
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.email !== 'string') return null;
+    const cleanEmail = parsed.email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) return null;
+    return {
+      email: cleanEmail,
+      name: String(parsed.name || cleanEmail.split('@')[0] || 'Kreator'),
+      provider: parsed.provider === 'google' ? 'google' : 'email',
+      loggedInAt: String(parsed.loggedInAt || new Date().toISOString()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function loadInitialConfig(email?: string): StudioConfig {
+  try {
+    const raw =
+      localStorage.getItem(getConfigStorageKey(email)) ??
+      (email ? localStorage.getItem(STORAGE_CONFIG_KEY) : null);
     if (!raw) return DEFAULT_CONFIG;
     const parsed = JSON.parse(raw) as Partial<StudioConfig> | null;
     if (!parsed || typeof parsed !== 'object') return DEFAULT_CONFIG;
@@ -75,9 +106,11 @@ function loadInitialConfig(): StudioConfig {
   }
 }
 
-function loadInitialProject(): ScriptProject {
+function loadInitialProject(email?: string): ScriptProject {
   try {
-    const raw = localStorage.getItem(STORAGE_PROJECT_KEY);
+    const raw =
+      localStorage.getItem(getProjectStorageKey(email)) ??
+      (email ? localStorage.getItem(STORAGE_PROJECT_KEY) : null);
     if (!raw) return DEFAULT_PROJECT;
     const parsed = JSON.parse(raw) as Partial<ScriptProject> | null;
     if (!parsed || typeof parsed !== 'object') return DEFAULT_PROJECT;
@@ -132,6 +165,7 @@ class StudioErrorBoundary extends React.Component<
               type="button"
               onClick={() => {
                 try {
+                  localStorage.removeItem(STORAGE_SESSION_KEY);
                   localStorage.removeItem(STORAGE_PROJECT_KEY);
                   localStorage.removeItem(STORAGE_CONFIG_KEY);
                 } catch {
@@ -152,10 +186,11 @@ class StudioErrorBoundary extends React.Component<
 }
 
 export default function App() {
+  const [userSession, setUserSession] = useState<UserSession | null>(loadInitialSession);
   const [viewMode, setViewMode] = useState<StudioViewMode>('autopilot');
   const [stage, setStage] = useState<StudioStage>(1);
-  const [config, setConfig] = useState<StudioConfig>(loadInitialConfig);
-  const [project, setProject] = useState<ScriptProject>(loadInitialProject);
+  const [config, setConfig] = useState<StudioConfig>(() => loadInitialConfig(loadInitialSession()?.email));
+  const [project, setProject] = useState<ScriptProject>(() => loadInitialProject(loadInitialSession()?.email));
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>({
     voiceURI: '',
     rate: 1.0,
@@ -181,13 +216,14 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(config));
+      localStorage.setItem(getConfigStorageKey(userSession?.email), JSON.stringify(config));
     } catch {
       // Ignore storage write error
     }
-  }, [config]);
+  }, [config, userSession?.email]);
 
   useEffect(() => {
+    if (!userSession?.email) return;
     try {
       const compact: ScriptProject = {
         ...project,
@@ -198,20 +234,61 @@ export default function App() {
           audioDataUrl: undefined,
         })),
       };
-      localStorage.setItem(STORAGE_PROJECT_KEY, JSON.stringify(compact));
+      localStorage.setItem(getProjectStorageKey(userSession.email), JSON.stringify(compact));
     } catch {
       // Ignore quota exceeded
     }
-  }, [project]);
+  }, [project, userSession?.email]);
 
   const notify = (type: NoticeBanner['type'], message: string) => {
     setNotice({ type, message });
   };
 
+  const handleLoginSuccess = (session: UserSession) => {
+    try {
+      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(session));
+    } catch {
+      // Ignore
+    }
+    const nextConfig = loadInitialConfig(session.email);
+    if (!nextConfig.googleClientId && config.googleClientId) {
+      nextConfig.googleClientId = config.googleClientId;
+    }
+    if (!nextConfig.geminiApiKey && config.geminiApiKey) {
+      nextConfig.geminiApiKey = config.geminiApiKey;
+    }
+    setUserSession(session);
+    setConfig(nextConfig);
+    setProject(loadInitialProject(session.email));
+    setRenderResult(null);
+    setViewMode('autopilot');
+    setNotice({
+      type: 'success',
+      message: `Selamat datang, ${session.email}. Ruang kerja lokal Anda siap digunakan.`,
+    });
+  };
+
+  const handleLogout = () => {
+    if (youtubeToken) {
+      disconnectYouTubeAccount(youtubeToken);
+      setYoutubeToken(null);
+      setYoutubeChannel(null);
+    }
+    try {
+      localStorage.removeItem(STORAGE_SESSION_KEY);
+    } catch {
+      // Ignore
+    }
+    setUserSession(null);
+    setConfig(loadInitialConfig(undefined));
+    setRenderResult(null);
+    setNotice(null);
+  };
+
   const handleResetKeys = () => {
     setConfig(DEFAULT_CONFIG);
     try {
-      localStorage.removeItem(STORAGE_CONFIG_KEY);
+      localStorage.removeItem(getConfigStorageKey(userSession?.email));
     } catch {
       // Ignore
     }
@@ -253,6 +330,26 @@ export default function App() {
     warning: 'border-amber-500/30 bg-amber-500/10 text-amber-100',
     error: 'border-red-500/30 bg-red-500/10 text-red-100',
   };
+
+  if (!userSession) {
+    return (
+      <StudioErrorBoundary>
+        <EmailLoginGate
+          savedGoogleClientId={config.googleClientId}
+          onLoginSuccess={handleLoginSuccess}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+        <SettingsModal
+          isOpen={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          config={config}
+          onSaveConfig={setConfig}
+          onResetKeys={handleResetKeys}
+          onNotify={notify}
+        />
+      </StudioErrorBoundary>
+    );
+  }
 
   return (
     <StudioErrorBoundary>
@@ -311,8 +408,30 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Primary Action + Connected YouTube Channel */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Zone 3: Active Email + Primary Action + Connected YouTube Channel */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden lg:flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-3 py-1.5 text-xs text-[#9AA4B2]">
+              <User className="h-3.5 w-3.5 text-[#E5484D] shrink-0" />
+              <span className="max-w-[160px] truncate text-[#E6E9EF]">{userSession.email}</span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="ml-1 border-l border-white/10 pl-2 text-[#9AA4B2] hover:text-white whitespace-nowrap"
+              >
+                Keluar
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title={`Keluar (${userSession.email})`}
+              className="lg:hidden inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-2 text-xs text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Keluar</span>
+            </button>
+
             {youtubeChannel ? (
               <div className="flex items-center gap-2 text-xs">
                 <span className="hidden sm:inline max-w-[140px] truncate font-medium text-emerald-400">
