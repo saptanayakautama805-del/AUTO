@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowRight,
   Copy,
+  Film,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -11,6 +12,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { generateVisualPromptsWithGemini } from '../services/geminiClient';
+import { fetchTopicRealImages } from '../services/knowledgeClient';
 import { generateOfflineCanvasCard } from '../services/videoRenderer';
 import { SceneSegment, ScriptProject, StudioConfig, VisualStyle } from '../types/studio';
 
@@ -43,6 +45,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
   onNextStage,
 }) => {
   const [isGeneratingPrompts, setIsGeneratingPrompts] = useState(false);
+  const [isGeneratingAllVisuals, setIsGeneratingAllVisuals] = useState(false);
   const [generatingImageId, setGeneratingImageId] = useState<string | null>(null);
 
   const handleGeneratePrompts = async () => {
@@ -82,6 +85,41 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     }
   };
 
+  const fetchOpenImageDataUrl = async (scene: SceneSegment): Promise<string | null> => {
+    const promptText =
+      scene.visualPrompt.trim() ||
+      `${project.visualStyle} scene of ${scene.title}, ${scene.visualHint || scene.narration.slice(0, 120)}`;
+    const w = project.aspectRatio === '16:9' ? 1280 : 720;
+    const h = project.aspectRatio === '16:9' ? 720 : 1280;
+    const seed = Math.floor(Math.random() * 100000);
+    const encodedPrompt = encodeURIComponent(
+      `${promptText.slice(0, 200)}, ${project.visualStyle}, high quality, no text`
+    );
+    const rawUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
+    const targets = [`/api/image-proxy?url=${encodeURIComponent(rawUrl)}`, rawUrl];
+
+    for (const target of targets) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 16000);
+        const res = await fetch(target, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (!res.ok) continue;
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/') || blob.size < 1200) continue;
+        return await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('Gagal memproses gambar.'));
+          reader.readAsDataURL(blob);
+        });
+      } catch {
+        // Try next
+      }
+    }
+    return null;
+  };
+
   const handleGenerateOpenImage = async (scene: SceneSegment) => {
     const promptText =
       scene.visualPrompt.trim() ||
@@ -89,33 +127,10 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
     setGeneratingImageId(scene.id);
     try {
-      const w = project.aspectRatio === '16:9' ? 1280 : 720;
-      const h = project.aspectRatio === '16:9' ? 720 : 1280;
-      const seed = Math.floor(Math.random() * 100000);
-      const encodedPrompt = encodeURIComponent(
-        `${promptText.slice(0, 220)}, ${project.visualStyle}, high quality, no text`
-      );
-      const url = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true&enhance=true`;
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 26000);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (!res.ok) {
-        throw new Error(`Endpoint gambar gratis mengembalikan HTTP ${res.status}`);
+      const dataUrl = await fetchOpenImageDataUrl(scene);
+      if (!dataUrl) {
+        throw new Error('Endpoint gambar terbuka sedang sibuk/limit.');
       }
-      const blob = await res.blob();
-      if (!blob.type.startsWith('image/')) {
-        throw new Error('Respons endpoint tidak berupa berkas gambar.');
-      }
-
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error('Gagal memproses gambar ke memori browser.'));
-        reader.readAsDataURL(blob);
-      });
 
       onUpdateProject((prev) => ({
         ...prev,
@@ -143,6 +158,47 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     }
   };
 
+  const handleGenerateAllVisuals = async () => {
+    if (project.scenes.length === 0) return;
+    setIsGeneratingAllVisuals(true);
+    try {
+      const wikiImages = await fetchTopicRealImages(project.topic || project.selectedTitle || 'edukasi').catch(
+        () => [] as string[]
+      );
+
+      const nextScenes = [...project.scenes];
+      for (let i = 0; i < nextScenes.length; i += 2) {
+        const batch = [i, i + 1].filter((idx) => idx < nextScenes.length);
+        await Promise.all(
+          batch.map(async (idx) => {
+            const sc = nextScenes[idx];
+            if (sc.videoDataUrl || (sc.imageDataUrl && sc.imageSource !== 'canvas-card')) return;
+            const openUrl = await fetchOpenImageDataUrl(sc);
+            if (openUrl) {
+              nextScenes[idx] = { ...sc, imageDataUrl: openUrl, imageSource: 'pollinations' };
+            } else if (wikiImages.length > 0) {
+              nextScenes[idx] = {
+                ...sc,
+                imageDataUrl: wikiImages[idx % wikiImages.length],
+                imageSource: 'pollinations',
+              };
+            } else {
+              nextScenes[idx] = {
+                ...sc,
+                imageDataUrl: generateOfflineCanvasCard(sc, idx, project.aspectRatio),
+                imageSource: 'canvas-card',
+              };
+            }
+          })
+        );
+      }
+      onUpdateProject((prev) => ({ ...prev, scenes: nextScenes }));
+      onNotify('success', `Seluruh ${nextScenes.length} adegan kini memiliki visual penuh siap render.`);
+    } finally {
+      setIsGeneratingAllVisuals(false);
+    }
+  };
+
   const handleGenerateOfflineCard = (scene: SceneSegment, index: number) => {
     const dataUrl = generateOfflineCanvasCard(scene, index, project.aspectRatio);
     if (!dataUrl) return;
@@ -154,7 +210,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
           : s
       ),
     }));
-    onNotify('info', `Slide grafis offline dibuat untuk "${scene.title}".`);
+    onNotify('info', `Slide grafis berilustrasi dibuat untuk "${scene.title}".`);
   };
 
   const handleUploadImage = async (sceneId: string, e: React.ChangeEvent<HTMLInputElement>) => {
@@ -172,7 +228,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
         ...prev,
         scenes: prev.scenes.map((s) =>
           s.id === sceneId
-            ? { ...s, imageDataUrl: dataUrl, imageSource: 'uploaded' }
+            ? { ...s, imageDataUrl: dataUrl, imageSource: 'uploaded', videoDataUrl: undefined, videoFileName: undefined }
             : s
         ),
       }));
@@ -182,6 +238,22 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handleUploadSceneVideo = (sceneId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const objUrl = URL.createObjectURL(file);
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) =>
+        s.id === sceneId
+          ? { ...s, videoDataUrl: objUrl, videoFileName: file.name }
+          : s
+      ),
+    }));
+    onNotify('success', `Klip video "${file.name}" dipasang ke adegan.`);
+    e.target.value = '';
   };
 
   const handleCopyPrompt = async (prompt: string) => {
@@ -201,12 +273,14 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     onUpdateProject((prev) => ({
       ...prev,
       scenes: prev.scenes.map((s) =>
-        s.id === sceneId ? { ...s, imageDataUrl: undefined, imageSource: undefined } : s
+        s.id === sceneId
+          ? { ...s, imageDataUrl: undefined, imageSource: undefined, videoDataUrl: undefined, videoFileName: undefined }
+          : s
       ),
     }));
   };
 
-  const readyImages = project.scenes.filter((s) => Boolean(s.imageDataUrl)).length;
+  const readyImages = project.scenes.filter((s) => Boolean(s.imageDataUrl || s.videoDataUrl)).length;
 
   return (
     <div className="space-y-8">
@@ -250,28 +324,49 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
             </select>
           </div>
 
-          <button
-            type="button"
-            disabled={isGeneratingPrompts || project.scenes.length === 0}
-            onClick={handleGeneratePrompts}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            {isGeneratingPrompts ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Menyusun Prompt...
-              </>
-            ) : (
-              <>
-                <Wand2 className="h-4 w-4" />
-                Generate Prompt Gambar (Gemini)
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={isGeneratingAllVisuals || project.scenes.length === 0}
+              onClick={handleGenerateAllVisuals}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {isGeneratingAllVisuals ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Menyiapkan Visual...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  Generate Semua Visual Adegan
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={isGeneratingPrompts || project.scenes.length === 0}
+              onClick={handleGeneratePrompts}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#181E2C] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {isGeneratingPrompts ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Menyusun Prompt...
+                </>
+              ) : (
+                <>
+                  <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />
+                  Prompt Gemini
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         <p className="mt-3 text-xs text-[#9AA4B2]">
-          Anda dapat memakai endpoint gambar gratis terbuka, membuat slide judul offline, atau langsung mengunggah gambar pribadi dari perangkat (.jpg/.png/.webp) tanpa batas kuota.
+          Klik "Generate Semua Visual Adegan" untuk mengisi semua adegan secara otomatis, atau unggah gambar/klip video pribadi (.mp4/.webm) di tiap kartu adegan.
         </p>
       </section>
 
@@ -286,11 +381,11 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                 <span>
                   Scene {String(index + 1).padStart(2, '0')} · {scene.title}
                 </span>
-                {scene.imageDataUrl && (
+                {(scene.imageDataUrl || scene.videoDataUrl) && (
                   <button
                     type="button"
                     onClick={() => clearImage(scene.id)}
-                    aria-label={`Hapus gambar Scene ${index + 1}`}
+                    aria-label={`Hapus visual Scene ${index + 1}`}
                     className="rounded p-1 text-red-300 hover:bg-red-500/10"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -304,7 +399,15 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   project.aspectRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[420px] mx-auto'
                 }`}
               >
-                {scene.imageDataUrl ? (
+                {scene.videoDataUrl ? (
+                  <video
+                    src={scene.videoDataUrl}
+                    controls
+                    muted
+                    playsInline
+                    className="h-full w-full object-cover"
+                  />
+                ) : scene.imageDataUrl ? (
                   <img
                     src={scene.imageDataUrl}
                     alt={`Visual untuk ${scene.title}`}
@@ -315,10 +418,10 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
                     <ImageIcon className="h-8 w-8 text-[#6C7687]" />
                     <p className="mt-2 text-xs font-medium text-[#E6E9EF]">
-                      Belum ada gambar adegan
+                      Belum ada visual adegan
                     </p>
                     <p className="mt-1 text-xs text-[#6C7687]">
-                      Unggah gambar manual atau generate otomatis di bawah.
+                      Unggah gambar/klip video atau generate otomatis di bawah.
                     </p>
                   </div>
                 )}
@@ -360,11 +463,22 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
                   <Upload className="h-3.5 w-3.5" />
-                  Upload Gambar Manual
+                  Upload Gambar
                   <input
                     type="file"
                     accept="image/*"
                     onChange={(e) => handleUploadImage(scene.id, e)}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
+                  <Film className="h-3.5 w-3.5 text-[#E5484D]" />
+                  Upload Klip Video
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={(e) => handleUploadSceneVideo(scene.id, e)}
                     className="hidden"
                   />
                 </label>
@@ -375,7 +489,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
                 >
                   <Layers className="h-3.5 w-3.5" />
-                  Kartu Offline
+                  Ilustrasi Cepat
                 </button>
               </div>
             </article>

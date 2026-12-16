@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SceneSegment, ScriptProject } from '../types/studio';
 
 export function hasEmbeddedVoiceTrack(scenes: SceneSegment[]): boolean {
@@ -15,7 +15,7 @@ export interface TimelineSegment {
 export function buildSceneTimeline(scenes: SceneSegment[]): TimelineSegment[] {
   let cursor = 0;
   return scenes.map((s, index) => {
-    const dur = Math.max(2, s.audioDurationSec || s.durationSec || 6);
+    const dur = Math.max(1.6, s.audioDurationSec || s.durationSec || 5);
     const seg: TimelineSegment = {
       index,
       startSec: cursor,
@@ -54,17 +54,21 @@ export function useVideoSpeechSync(params: {
   scenes: SceneSegment[];
   language: ScriptProject['language'];
   videoUrl?: string;
+  isVideoMounted?: boolean;
 }) {
-  const { videoRef, scenes, language, videoUrl } = params;
+  const { videoRef, scenes, language, videoUrl, isVideoMounted = true } = params;
   const hasBakedVoice = useMemo(() => hasEmbeddedVoiceTrack(scenes), [scenes]);
   const timeline = useMemo(() => buildSceneTimeline(scenes), [scenes]);
   const speechSupported =
-    typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined';
 
   // Auto-enable synchronized browser speaker whenever video lacks baked TTS/mic audio
   const [speakerEnabled, setSpeakerEnabled] = useState<boolean>(() => !hasBakedVoice);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const lastSpokenIdxRef = useRef<number>(-1);
+  const keepAliveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setSpeakerEnabled(!hasBakedVoice);
@@ -75,9 +79,21 @@ export function useVideoSpeechSync(params: {
     setIsSpeaking(false);
   }, [hasBakedVoice, videoUrl, speechSupported]);
 
+  const stopSpeech = useCallback(() => {
+    if (keepAliveTimerRef.current !== null) {
+      window.clearInterval(keepAliveTimerRef.current);
+      keepAliveTimerRef.current = null;
+    }
+    if (speechSupported) {
+      window.speechSynthesis.cancel();
+    }
+    lastSpokenIdxRef.current = -1;
+    setIsSpeaking(false);
+  }, [speechSupported]);
+
   useEffect(() => {
     const videoEl = videoRef.current;
-    if (!videoEl) return;
+    if (!videoEl || !isVideoMounted) return;
 
     // Ensure video element audio is never accidentally muted
     videoEl.muted = false;
@@ -85,8 +101,11 @@ export function useVideoSpeechSync(params: {
 
     if (!speechSupported) return;
 
-    // Pre-warm voices list in Chromium
-    window.speechSynthesis.getVoices();
+    const warmVoices = () => {
+      window.speechSynthesis.getVoices();
+    };
+    warmVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', warmVoices);
 
     const speakSceneAt = (sceneIdx: number) => {
       const seg = timeline[sceneIdx];
@@ -100,12 +119,22 @@ export function useVideoSpeechSync(params: {
       utterance.lang = language === 'English' ? 'en-US' : 'id-ID';
       const voice = pickBestSpeechVoice(language);
       if (voice) utterance.voice = voice;
-      utterance.rate = 1.02;
+      utterance.rate = 1.08;
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
       utterance.onstart = () => setIsSpeaking(true);
       utterance.onend = () => setIsSpeaking(false);
       utterance.onerror = () => setIsSpeaking(false);
+
+      if (keepAliveTimerRef.current !== null) {
+        window.clearInterval(keepAliveTimerRef.current);
+      }
+      // Workaround Chrome bug where speechSynthesis silently pauses mid-utterance
+      keepAliveTimerRef.current = window.setInterval(() => {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      }, 2500);
 
       window.speechSynthesis.speak(utterance);
     };
@@ -117,6 +146,7 @@ export function useVideoSpeechSync(params: {
 
     const handlePlay = () => {
       videoEl.muted = false;
+      videoEl.volume = 1;
       if (!speakerEnabled || hasBakedVoice) return;
       lastSpokenIdxRef.current = -1;
       speakSceneAt(findSceneIndexForTime(videoEl.currentTime));
@@ -136,15 +166,12 @@ export function useVideoSpeechSync(params: {
       if (!videoEl.paused) {
         speakSceneAt(findSceneIndexForTime(videoEl.currentTime));
       } else {
-        window.speechSynthesis.cancel();
-        setIsSpeaking(false);
+        stopSpeech();
       }
     };
 
     const handlePauseOrEnd = () => {
-      window.speechSynthesis.cancel();
-      lastSpokenIdxRef.current = -1;
-      setIsSpeaking(false);
+      stopSpeech();
     };
 
     videoEl.addEventListener('play', handlePlay);
@@ -159,22 +186,64 @@ export function useVideoSpeechSync(params: {
       videoEl.removeEventListener('seeked', handleSeeked);
       videoEl.removeEventListener('pause', handlePauseOrEnd);
       videoEl.removeEventListener('ended', handlePauseOrEnd);
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
+      window.speechSynthesis.removeEventListener?.('voiceschanged', warmVoices);
+      stopSpeech();
     };
-  }, [videoRef, timeline, language, speakerEnabled, hasBakedVoice, speechSupported, videoUrl]);
+  }, [
+    videoRef,
+    timeline,
+    language,
+    speakerEnabled,
+    hasBakedVoice,
+    speechSupported,
+    videoUrl,
+    isVideoMounted,
+    stopSpeech,
+  ]);
 
   const toggleSpeaker = () => {
+    const videoEl = videoRef.current;
+    if (hasBakedVoice && videoEl) {
+      videoEl.muted = !videoEl.muted;
+      setSpeakerEnabled(!videoEl.muted);
+      return;
+    }
+
     setSpeakerEnabled((prev) => {
       const next = !prev;
-      if (!next && speechSupported) {
-        window.speechSynthesis.cancel();
-        setIsSpeaking(false);
-      } else if (next && speechSupported && videoRef.current && !videoRef.current.paused && !hasBakedVoice) {
+      if (!next) {
+        stopSpeech();
+      } else if (videoEl && !videoEl.paused && speechSupported) {
         lastSpokenIdxRef.current = -1;
+        const t = videoEl.currentTime;
+        const idx = timeline.findIndex((seg) => t >= seg.startSec && t < seg.endSec);
+        const seg = timeline[idx !== -1 ? idx : 0];
+        if (seg?.narration) {
+          const u = new SpeechSynthesisUtterance(seg.narration);
+          u.lang = language === 'English' ? 'en-US' : 'id-ID';
+          const v = pickBestSpeechVoice(language);
+          if (v) u.voice = v;
+          u.rate = 1.08;
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(u);
+        }
       }
       return next;
     });
+  };
+
+  const playWithSpeaker = async () => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    videoEl.muted = false;
+    videoEl.volume = 1;
+    setSpeakerEnabled(true);
+    try {
+      if (videoEl.ended) videoEl.currentTime = 0;
+      await videoEl.play();
+    } catch {
+      // Ignore autoplay block
+    }
   };
 
   return {
@@ -183,5 +252,6 @@ export function useVideoSpeechSync(params: {
     speakerEnabled,
     isSpeaking,
     toggleSpeaker,
+    playWithSpeaker,
   };
 }

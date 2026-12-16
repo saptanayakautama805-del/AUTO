@@ -12,6 +12,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { tryGeminiFreeTts } from '../services/geminiClient';
+import { generateVoiceoverForScene } from '../services/ttsClient';
 import { SceneSegment, ScriptProject, StudioConfig, VoiceSettings } from '../types/studio';
 
 interface Stage2VoiceoverProps {
@@ -38,6 +39,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const [isPreviewingAll, setIsPreviewingAll] = useState(false);
   const [recordingSceneId, setRecordingSceneId] = useState<string | null>(null);
   const [synthesizingSceneId, setSynthesizingSceneId] = useState<string | null>(null);
+  const [isGeneratingAllVoice, setIsGeneratingAllVoice] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
@@ -326,6 +328,63 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     a.click();
   };
 
+  const handleGenerateFreeVoiceSingle = async (scene: SceneSegment, idx: number) => {
+    if (!scene.narration.trim()) {
+      onNotify('warning', 'Narasi segmen masih kosong.');
+      return;
+    }
+    setSynthesizingSceneId(scene.id);
+    try {
+      const updated = await generateVoiceoverForScene({
+        scene: { ...scene, audioDataUrl: undefined },
+        index: idx,
+        language: project.language,
+        geminiApiKey: config.geminiApiKey,
+      });
+      if (!updated.audioDataUrl) {
+        throw new Error('Server TTS sedang sibuk. Gunakan Rekam Mic atau Upload Audio.');
+      }
+      onUpdateProject((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) => (s.id === scene.id ? updated : s)),
+      }));
+      onNotify('success', `Audio narasi AI gratis dipasang pada "${scene.title}".`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat audio narasi.');
+    } finally {
+      setSynthesizingSceneId(null);
+    }
+  };
+
+  const handleGenerateAllFreeVoices = async () => {
+    if (project.scenes.length === 0) return;
+    setIsGeneratingAllVoice(true);
+    let successCount = 0;
+    try {
+      const updatedScenes: SceneSegment[] = [];
+      for (let i = 0; i < project.scenes.length; i++) {
+        const sc = project.scenes[i];
+        const res = await generateVoiceoverForScene({
+          scene: sc,
+          index: i,
+          language: project.language,
+          geminiApiKey: config.geminiApiKey,
+        });
+        if (res.audioDataUrl) successCount++;
+        updatedScenes.push(res);
+      }
+      onUpdateProject((prev) => ({ ...prev, scenes: updatedScenes }));
+      onNotify(
+        successCount > 0 ? 'success' : 'warning',
+        successCount > 0
+          ? `Audio narator AI berhasil tertanam di ${successCount}/${project.scenes.length} segmen (siap dirender dengan speaker penuh!).`
+          : 'Tidak dapat membuat audio server TTS. Gunakan Rekam Mic atau Preview Web Speech.'
+      );
+    } finally {
+      setIsGeneratingAllVoice(false);
+    }
+  };
+
   const attachedCount = project.scenes.filter((s) => Boolean(s.audioDataUrl)).length;
 
   return (
@@ -482,6 +541,16 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   >
                     <Mic className="h-3.5 w-3.5" />
                     {isRecording ? 'Selesai Rekam' : 'Rekam Mic'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSynth}
+                    onClick={() => handleGenerateFreeVoiceSingle(scene, idx)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/40 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-[#E5484D]/20 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {isSynth ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />}
+                    Buat Suara AI (Gratis)
                   </button>
 
                   {config.ttsProvider !== 'webspeech' && config.externalTtsApiKey.trim() && (

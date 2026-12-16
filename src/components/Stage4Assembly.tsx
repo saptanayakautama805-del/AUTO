@@ -1,12 +1,15 @@
 import React, { useRef, useState } from 'react';
 import { ArrowRight, Download, Film, Loader2, Play, Square, Volume2, VolumeX } from 'lucide-react';
+import { generateVoiceoverForScene } from '../services/ttsClient';
 import { renderVideoInBrowser } from '../services/videoRenderer';
-import { RenderOptions, RenderResult, ScriptProject } from '../types/studio';
+import { RenderOptions, RenderResult, ScriptProject, StudioConfig } from '../types/studio';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 
 interface Stage4AssemblyProps {
   project: ScriptProject;
+  config: StudioConfig;
   renderResult: RenderResult | null;
+  onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onSetRenderResult: (res: RenderResult | null) => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
   onNextStage: () => void;
@@ -14,7 +17,9 @@ interface Stage4AssemblyProps {
 
 export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
   project,
+  config,
   renderResult,
+  onUpdateProject,
   onSetRenderResult,
   onNotify,
   onNextStage,
@@ -34,6 +39,8 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     ctaText: project.ctaText || 'Subscribe & nyalakan loncengnya',
   });
 
+  const [autoFillMissingVoice, setAutoFillMissingVoice] = useState(true);
+  const [renderPhaseText, setRenderPhaseText] = useState('');
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState({
     percent: 0,
@@ -47,11 +54,19 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const { hasBakedVoice, speechSupported, speakerEnabled, isSpeaking, toggleSpeaker } = useVideoSpeechSync({
+  const {
+    hasBakedVoice,
+    speechSupported,
+    speakerEnabled,
+    isSpeaking,
+    toggleSpeaker,
+    playWithSpeaker,
+  } = useVideoSpeechSync({
     videoRef,
     scenes: project.scenes,
     language: project.language,
     videoUrl: renderResult?.url,
+    isVideoMounted: !isRendering && Boolean(renderResult),
   });
 
   const estimatedTotalSec = project.scenes.reduce(
@@ -79,6 +94,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     const controller = new AbortController();
     abortControllerRef.current = controller;
     setIsRendering(true);
+    setRenderPhaseText('Menyiapkan adegan & suara narasi...');
     setProgress({
       percent: 0,
       currentSceneIndex: 0,
@@ -88,8 +104,40 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     });
 
     try {
+      let scenesToRender = [...project.scenes];
+      const missingVoiceIndices = scenesToRender
+        .map((s, idx) => (!s.audioDataUrl && s.narration.trim() ? idx : -1))
+        .filter((idx) => idx !== -1);
+
+      if (autoFillMissingVoice && missingVoiceIndices.length > 0) {
+        for (let i = 0; i < missingVoiceIndices.length; i++) {
+          if (controller.signal.aborted) {
+            throw new Error('Render dibatalkan oleh pengguna.');
+          }
+          const targetIdx = missingVoiceIndices[i];
+          setRenderPhaseText(
+            `Membuat suara narasi AI gratis (${i + 1}/${missingVoiceIndices.length})...`
+          );
+          try {
+            scenesToRender[targetIdx] = await generateVoiceoverForScene({
+              scene: scenesToRender[targetIdx],
+              index: targetIdx,
+              language: project.language,
+              geminiApiKey: config.geminiApiKey,
+            });
+          } catch {
+            // Keep silent fallback if network unavailable
+          }
+        }
+        onUpdateProject((prev) => ({
+          ...prev,
+          scenes: scenesToRender,
+        }));
+      }
+
+      setRenderPhaseText('Merender video interaktif...');
       const result = await renderVideoInBrowser({
-        scenes: project.scenes,
+        scenes: scenesToRender,
         aspectRatio: project.aspectRatio,
         options: {
           ...options,
@@ -115,6 +163,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
       onNotify('error', err instanceof Error ? err.message : 'Proses render gagal.');
     } finally {
       setIsRendering(false);
+      setRenderPhaseText('');
       abortControllerRef.current = null;
     }
   };
@@ -234,6 +283,17 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
                 className="h-4 w-4 accent-[#E5484D]"
               />
             </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-sm text-[#E6E9EF]">Auto-isi Suara Narasi AI (Gratis) jika Kosong</span>
+              <input
+                type="checkbox"
+                checked={autoFillMissingVoice}
+                disabled={isRendering}
+                onChange={(e) => setAutoFillMissingVoice(e.target.checked)}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
           </div>
 
           <div className="border-t border-white/10 pt-4 text-xs text-[#9AA4B2] leading-relaxed">
@@ -318,23 +378,35 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
               <span className="text-[#9AA4B2]">
                 {hasBakedVoice
-                  ? 'Audio narasi & BGM tertanam langsung di dalam video.'
+                  ? speakerEnabled
+                    ? 'Audio narasi & BGM tertanam langsung di dalam video.'
+                    : 'Video sedang di-mute.'
                   : isSpeaking
                   ? 'Speaker browser sedang membacakan narasi...'
                   : speakerEnabled
                   ? 'Speaker narasi sinkron aktif otomatis saat video diputar.'
-                  : 'Speaker narasi browser dibisukan (hanya BGM).'}
+                  : 'Speaker narasi dibisukan.'}
               </span>
-              {!hasBakedVoice && speechSupported && (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={toggleSpeaker}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                  onClick={playWithSpeaker}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#E5484D] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap"
                 >
-                  {speakerEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> : <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />}
-                  {speakerEnabled ? 'Speaker Narasi Aktif' : 'Aktifkan Speaker'}
+                  <Play className="h-3.5 w-3.5" />
+                  Putar + Speaker
                 </button>
-              )}
+                {(hasBakedVoice || speechSupported) && (
+                  <button
+                    type="button"
+                    onClick={toggleSpeaker}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                  >
+                    {speakerEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> : <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />}
+                    {speakerEnabled ? 'Speaker Aktif' : 'Aktifkan Speaker'}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -344,7 +416,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               <div className="flex items-center justify-between text-xs font-mono-tabular">
                 <span className="inline-flex items-center gap-2 text-white">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
-                  Merender Scene {progress.currentSceneIndex + 1}/{progress.totalScenes}
+                  {renderPhaseText || `Merender Scene ${progress.currentSceneIndex + 1}/${progress.totalScenes}`}
                 </span>
                 <span className="text-[#9AA4B2]">
                   {progress.elapsedSec.toFixed(1)}s / {progress.totalSec.toFixed(1)}s ({progress.percent}%)

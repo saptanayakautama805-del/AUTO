@@ -15,10 +15,12 @@ import { Stage2Voiceover } from './components/Stage2Voiceover';
 import { Stage3Visuals } from './components/Stage3Visuals';
 import { Stage4Assembly } from './components/Stage4Assembly';
 import { Stage5YouTube } from './components/Stage5YouTube';
+import { VideoClipperView } from './components/VideoClipperView';
 import { connectYouTubeAccount, disconnectYouTubeAccount } from './services/youtubeClient';
 import { normalizeFreeGeminiModel } from './services/geminiClient';
 import {
   NoticeBanner,
+  RenderedClipResult,
   RenderResult,
   SavedAccountProfile,
   SavedProjectRecord,
@@ -146,6 +148,7 @@ function compactProjectForStorage(p: ScriptProject): ScriptProject {
           ...s,
           imageDataUrl: undefined,
           audioDataUrl: undefined,
+          videoDataUrl: undefined,
         }))
       : [],
   };
@@ -594,6 +597,40 @@ export default function App() {
     notify('info', 'Koneksi akun YouTube diputus.');
   };
 
+  const handleSendClipToExport = (clip: RenderedClipResult) => {
+    setRenderResult(clip.render);
+    setProject((prev) => ({
+      ...prev,
+      topic: clip.title,
+      selectedTitle: clip.title,
+      hookHeadline: clip.hookOverlay,
+      thumbnailText: clip.hookOverlay.split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
+      aspectRatio: '9:16',
+      scenes: [
+        {
+          id: `clip-${clip.clipId}`,
+          title: clip.title,
+          narration: `Klip #${clip.rank} (Skor Viral ${clip.viralScore}/100): ${clip.hookOverlay}`,
+          visualPrompt: clip.hookOverlay,
+          visualHint: clip.hookOverlay,
+          durationSec: Math.round(clip.render.durationSec),
+          audioDataUrl: 'clip-baked-audio',
+          audioDurationSec: clip.render.durationSec,
+        },
+      ],
+    }));
+    setSeo({
+      title: clip.title.slice(0, 95),
+      description: `${clip.hookOverlay}\n\nPotongan momen viral #${clip.rank} (Skor FYP ${clip.viralScore}/100).\nSubscribe untuk potongan klip menarik berikutnya!`,
+      timestampsText: '00:00 Momen Viral',
+      tags: ['shorts', 'fyp', 'viral clip', 'highlights', 'trending'],
+      hashtags: ['#Shorts', '#FYP', '#Viral', '#Highlights'],
+      thumbnailPrompt: `High-contrast YouTube thumbnail for "${clip.title}"`,
+    });
+    setViewMode('export');
+    notify('success', `Klip "${clip.title}" siap disimpan atau di-push ke YouTube!`);
+  };
+
   const noticeStyles: Record<NoticeBanner['type'], string> = {
     info: 'border-sky-500/30 bg-sky-500/10 text-sky-100',
     success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100',
@@ -674,6 +711,19 @@ export default function App() {
             >
               Editor Tahap
               {viewMode === 'editor' && (
+                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('clipper')}
+              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'clipper' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              Auto-Clipper (5 Klip)
+              {viewMode === 'clipper' && (
                 <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
               )}
             </button>
@@ -785,6 +835,15 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => setViewMode('clipper')}
+            className={`whitespace-nowrap shrink-0 py-1 ${
+              viewMode === 'clipper' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            }`}
+          >
+            Auto-Clipper
+          </button>
+          <button
+            type="button"
             onClick={() => setViewMode('export')}
             className={`whitespace-nowrap shrink-0 py-1 ${
               viewMode === 'export' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
@@ -846,6 +905,14 @@ export default function App() {
             onContinueSeries={handleContinueSeries}
             onDeleteRecord={handleDeleteHistoryRecord}
             onStartNewProject={handleStartNewProject}
+          />
+        )}
+
+        {viewMode === 'clipper' && (
+          <VideoClipperView
+            config={config}
+            onNotify={notify}
+            onSendClipToExport={handleSendClipToExport}
           />
         )}
 
@@ -937,7 +1004,9 @@ export default function App() {
             {stage === 4 && (
               <Stage4Assembly
                 project={project}
+                config={config}
                 renderResult={renderResult}
+                onUpdateProject={setProject}
                 onSetRenderResult={setRenderResult}
                 onNotify={notify}
                 onNextStage={() => setViewMode('export')}

@@ -19,18 +19,32 @@ function splitSentences(text: string): string[] {
   return cleanText(text)
     .split(/(?<=[.!?])\s+(?=[A-Z0-9"“])/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 28 && s.length <= 280);
+    .filter((s) => s.length >= 24 && s.length <= 260);
 }
 
 function normalizeQuery(topic: string): string {
   return topic
     .replace(
-      /^(cara kerja|cara|bagaimana|kenapa|mengapa|apa itu|sejarah|fakta|rahasia|penjelasan|tips|analisis|panduan)\s+/i,
+      /^(cara kerja|cara|bagaimana|kenapa|mengapa|apa itu|sejarah|fakta|rahasia|penjelasan|tips|analisis|panduan|[0-9]+\s+)\s*/i,
       ''
     )
     .replace(/\s+(dan\s+kenapa.*|yang\s+bikin.*|bekerja.*|berfungsi.*|secara\s+lengkap.*|untuk\s+pemula.*)$/i, '')
     .replace(/[?!.]+$/g, '')
     .trim();
+}
+
+function extractVisualKeywords(topic: string): string[] {
+  const stopWords = new Set([
+    'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'dengan', 'cara', 'kerja', 'bagaimana',
+    'kenapa', 'mengapa', 'apa', 'itu', 'bisa', 'dalam', 'bikin', 'kecil', 'diam',
+    'the', 'and', 'for', 'with', 'how', 'why', 'what', 'about', 'that', 'this',
+  ]);
+  const tokens = topic
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !stopWords.has(w));
+  return Array.from(new Set(tokens)).slice(0, 4);
 }
 
 async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<unknown> {
@@ -201,9 +215,39 @@ export async function researchTopicKnowledge(topic: string, language: string): P
   };
 }
 
+async function fetchImageAsDataUrl(imgUrl: string): Promise<string> {
+  const tryFetch = async (target: string): Promise<string> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    try {
+      const res = await fetch(target, { signal: ctrl.signal });
+      if (!res.ok) return '';
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/') || blob.size < 1200) return '';
+      return await new Promise<string>((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => resolve('');
+        r.readAsDataURL(blob);
+      });
+    } catch {
+      return '';
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  // Prefer local proxy first to avoid CORS/referrer issues, fallback to direct
+  const viaProxy = await tryFetch(`/api/image-proxy?url=${encodeURIComponent(imgUrl)}`);
+  if (viaProxy) return viaProxy;
+  return await tryFetch(imgUrl);
+}
+
 export async function fetchTopicRealImages(topic: string): Promise<string[]> {
   const clean = normalizeQuery(topic) || topic.trim();
   if (!clean) return [];
+
+  const kw = extractVisualKeywords(clean).slice(0, 2).join(' ') || clean;
 
   const endpoints = [
     `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
@@ -212,47 +256,37 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
     `https://id.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
       clean
     )}&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
+    `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+      kw
+    )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=1080&format=json&origin=*`,
   ];
 
   const urls: string[] = [];
   for (const ep of endpoints) {
     const data = (await fetchJsonWithTimeout(ep, 4500)) as {
-      query?: { pages?: Record<string, { thumbnail?: { source?: string } }> };
+      query?: {
+        pages?: Record<
+          string,
+          {
+            thumbnail?: { source?: string };
+            imageinfo?: Array<{ thumburl?: string; url?: string; mime?: string }>;
+          }
+        >;
+      };
     } | null;
     const pages = Object.values(data?.query?.pages ?? {});
     for (const p of pages) {
-      const src = p?.thumbnail?.source;
+      const src =
+        p?.thumbnail?.source ||
+        p?.imageinfo?.[0]?.thumburl ||
+        p?.imageinfo?.[0]?.url;
       if (src && /\.(jpe?g|png|webp)(\?|$)/i.test(src) && !urls.includes(src)) {
         urls.push(src);
       }
     }
-    if (urls.length >= 5) break;
+    if (urls.length >= 6) break;
   }
 
-  const dataUrls: string[] = [];
-  await Promise.all(
-    urls.slice(0, 5).map(async (imgUrl) => {
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 5500);
-        const res = await fetch(imgUrl, { signal: ctrl.signal });
-        clearTimeout(timer);
-        if (!res.ok) return;
-        const blob = await res.blob();
-        if (!blob.type.startsWith('image/')) return;
-        const dUrl = await new Promise<string>((resolve) => {
-          const r = new FileReader();
-          r.onload = () => resolve(String(r.result));
-          r.onerror = () => resolve('');
-          r.readAsDataURL(blob);
-        });
-        if (dUrl) dataUrls.push(dUrl);
-      } catch {
-        // Ignore single image failure
-      }
-    })
-  );
-
-  return dataUrls;
+  const results = await Promise.all(urls.slice(0, 6).map((u) => fetchImageAsDataUrl(u)));
+  return results.filter(Boolean);
 }
-

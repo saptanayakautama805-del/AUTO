@@ -27,6 +27,95 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function loadSceneVideo(src: string): Promise<HTMLVideoElement> {
+  return new Promise((resolve, reject) => {
+    const vid = document.createElement('video');
+    vid.crossOrigin = 'anonymous';
+    vid.muted = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+    const timer = setTimeout(() => reject(new Error('Timeout memuat klip video adegan.')), 10000);
+    vid.onloadeddata = () => {
+      clearTimeout(timer);
+      resolve(vid);
+    };
+    vid.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error('Gagal memuat klip video adegan.'));
+    };
+    vid.src = src;
+  });
+}
+
+function trimAudioBufferSilence(
+  audioCtx: AudioContext,
+  buffer: AudioBuffer,
+  threshold = 0.014,
+  padSec = 0.05
+): AudioBuffer {
+  const { sampleRate, length, numberOfChannels } = buffer;
+  let firstActive = length;
+  let lastActive = 0;
+
+  for (let ch = 0; ch < numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < length; i++) {
+      if (Math.abs(data[i]) > threshold) {
+        if (i < firstActive) firstActive = i;
+        break;
+      }
+    }
+    for (let i = length - 1; i >= 0; i--) {
+      if (Math.abs(data[i]) > threshold) {
+        if (i > lastActive) lastActive = i;
+        break;
+      }
+    }
+  }
+
+  if (firstActive >= lastActive) {
+    return buffer;
+  }
+
+  const padSamples = Math.round(padSec * sampleRate);
+  const startSample = Math.max(0, firstActive - padSamples);
+  const endSample = Math.min(length, lastActive + padSamples);
+  const trimmedLen = Math.max(Math.round(sampleRate * 0.4), endSample - startSample);
+
+  if (trimmedLen >= length * 0.96) {
+    return buffer;
+  }
+
+  const out = audioCtx.createBuffer(numberOfChannels, trimmedLen, sampleRate);
+  for (let ch = 0; ch < numberOfChannels; ch++) {
+    const src = buffer.getChannelData(ch);
+    const dst = out.getChannelData(ch);
+    dst.set(src.subarray(startSample, startSample + trimmedLen));
+  }
+  return out;
+}
+
+function computeAudioEnvelope(buffer: AudioBuffer | null, binsPerSec = 24): number[] {
+  if (!buffer) return [];
+  const totalBins = Math.max(8, Math.ceil(buffer.duration * binsPerSec));
+  const data = buffer.getChannelData(0);
+  const step = Math.max(1, Math.floor(data.length / totalBins));
+  const env: number[] = [];
+
+  for (let b = 0; b < totalBins; b++) {
+    const start = b * step;
+    const end = Math.min(data.length, start + step);
+    let sumSq = 0;
+    for (let i = start; i < end; i++) {
+      sumSq += data[i] * data[i];
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+    env.push(Math.min(1, rms * 3.8));
+  }
+  return env;
+}
+
 function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const words = text.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
@@ -68,16 +157,18 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawCoverImage(
+function drawCoverDrawable(
   ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  source: HTMLImageElement | HTMLVideoElement,
+  srcW: number,
+  srcH: number,
   width: number,
   height: number,
   progress: number,
   sceneIndex: number,
   enableKenBurns: boolean
 ) {
-  const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const imgRatio = Math.max(1, srcW) / Math.max(1, srcH);
   const canvasRatio = width / height;
 
   let baseW = width;
@@ -90,22 +181,24 @@ function drawCoverImage(
     baseH = width / imgRatio;
   }
 
-  let scale = 1.0;
+  let scale = 1.04;
   let offsetX = 0;
   let offsetY = 0;
 
   if (enableKenBurns) {
+    // Snappy initial zoom-punch on first 0.25s + smooth dynamic motion
+    const entryPunch = progress < 0.08 ? (1 - progress / 0.08) * 0.05 : 0;
     const mode = sceneIndex % 4;
     if (mode === 0) {
-      scale = 1.0 + progress * 0.09;
+      scale = 1.02 + progress * 0.1 + entryPunch;
     } else if (mode === 1) {
-      scale = 1.09 - progress * 0.09;
+      scale = 1.12 - progress * 0.09 + entryPunch;
     } else if (mode === 2) {
-      scale = 1.06;
-      offsetX = (progress - 0.5) * width * 0.045;
+      scale = 1.08 + entryPunch;
+      offsetX = (progress - 0.5) * width * 0.055;
     } else {
-      scale = 1.06;
-      offsetY = (0.5 - progress) * height * 0.045;
+      scale = 1.08 + entryPunch;
+      offsetY = (0.5 - progress) * height * 0.055;
     }
   }
 
@@ -114,10 +207,115 @@ function drawCoverImage(
   const x = (width - drawW) / 2 + offsetX;
   const y = (height - drawH) / 2 + offsetY;
 
-  ctx.drawImage(img, x, y, drawW, drawH);
+  ctx.drawImage(source, x, y, drawW, drawH);
 }
 
-function drawFallbackSceneCard(
+function drawTopicIllustrationMotif(
+  ctx: CanvasRenderingContext2D,
+  scene: SceneSegment,
+  cx: number,
+  cy: number,
+  radius: number,
+  motion: number,
+  accentA: string,
+  accentB: string
+) {
+  const text = `${scene.title} ${scene.visualHint} ${scene.narration}`.toLowerCase();
+  ctx.save();
+
+  // Outer glowing spotlight halo
+  const halo = ctx.createRadialGradient(cx, cy, radius * 0.1, cx, cy, radius * 1.45);
+  halo.addColorStop(0, `${accentA}66`);
+  halo.addColorStop(0.55, `${accentB}2B`);
+  halo.addColorStop(1, 'transparent');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius * 1.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (/(otak|fokus|mind|ai|kuantum|quantum|neural|sains|dna|crispr|tech|data|sistem)/.test(text)) {
+    // Connected neural / quantum constellation motif
+    const nodes: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + motion * 1.2;
+      const dist = radius * (i % 2 === 0 ? 0.85 : 0.52);
+      nodes.push({ x: cx + Math.cos(ang) * dist, y: cy + Math.sin(ang) * dist });
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+      const b = nodes[(i + 1) % nodes.length];
+      const c = nodes[(i + 3) % nodes.length];
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineTo(c.x, c.y);
+      ctx.stroke();
+    }
+    nodes.forEach((n, idx) => {
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, idx % 2 === 0 ? 9 : 6, 0, Math.PI * 2);
+      ctx.fillStyle = idx % 2 === 0 ? accentA : accentB;
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    });
+  } else if (/(waktu|pagi|jam|cepat|detik|langkah|kerja|produktif|kebiasaan|habit)/.test(text)) {
+    // Dynamic kinetic clock / progress dial motif
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = accentB;
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (0.25 + motion * 0.75));
+    ctx.stroke();
+
+    // Clock hands
+    const handAng = -Math.PI / 2 + motion * Math.PI * 2;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(handAng) * radius * 0.54, cy + Math.sin(handAng) * radius * 0.54);
+    ctx.stroke();
+  } else if (/(grafik|naik|uang|bisnis|sukses|growth|chart|viral|fyp|trending|youtube)/.test(text)) {
+    // Animated upward growth bars + trend arrow
+    const barCount = 5;
+    const totalW = radius * 1.5;
+    const barW = totalW / (barCount * 1.6);
+    const startX = cx - totalW / 2;
+    const baseY = cy + radius * 0.65;
+    for (let i = 0; i < barCount; i++) {
+      const targetH = radius * (0.35 + i * 0.24) * (0.7 + Math.min(0.3, motion * 0.5));
+      const bx = startX + i * barW * 1.6;
+      const by = baseY - targetH;
+      ctx.fillStyle = i === barCount - 1 ? accentA : i % 2 === 0 ? accentB : 'rgba(255,255,255,0.75)';
+      drawRoundedRect(ctx, bx, by, barW, targetH, 6);
+      ctx.fill();
+    }
+  } else {
+    // Cinematic layered spotlight rings
+    for (let rIdx = 0; rIdx < 3; rIdx++) {
+      const r = radius * (0.52 + rIdx * 0.26 + Math.sin(motion * Math.PI * 2 + rIdx) * 0.04);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, motion * 2.1 + rIdx, motion * 2.1 + rIdx + Math.PI * 1.4);
+      ctx.strokeStyle = rIdx === 0 ? accentA : rIdx === 1 ? accentB : 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 5 - rIdx;
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawRichVisualScene(
   ctx: CanvasRenderingContext2D,
   scene: SceneSegment,
   sceneIndex: number,
@@ -127,93 +325,128 @@ function drawFallbackSceneCard(
   enableKenBurns: boolean
 ) {
   const palettes = [
-    ['#10192D', '#243B6B', '#E5484D', '#F59E0B'],
-    ['#18132B', '#31235E', '#38BDF8', '#A855F7'],
-    ['#0E2228', '#164552', '#10B981', '#FBBF24'],
-    ['#241118', '#4A1D2B', '#F97316', '#E5484D'],
+    ['#1B2E59', '#3B1D5E', '#F43F5E', '#FBBF24'],
+    ['#0F3D5E', '#1E295B', '#38BDF8', '#A78BFA'],
+    ['#103C3A', '#1B4B6B', '#10B981', '#FDE047'],
+    ['#3D1629', '#1D294D', '#FB7185', '#38BDF8'],
   ];
   const [c1, c2, accentA, accentB] = palettes[sceneIndex % palettes.length];
   const motion = enableKenBurns ? progress : 0.35;
 
-  // Rich atmospheric gradient sky/backdrop
-  const grad = ctx.createLinearGradient(0, 0, width * 0.85, height);
+  // Vivid multi-stop cinematic backdrop (not flat black)
+  const grad = ctx.createLinearGradient(0, 0, width * 0.9, height);
   grad.addColorStop(0, c1);
-  grad.addColorStop(0.55, c2);
-  grad.addColorStop(1, '#090D16');
+  grad.addColorStop(0.5, c2);
+  grad.addColorStop(1, '#0F172A');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
-  // Moving dual aurora glows
-  const glow1X = width * (0.25 + motion * 0.45);
-  const glow1Y = height * (0.28 + Math.sin(motion * Math.PI) * 0.08);
-  const g1 = ctx.createRadialGradient(glow1X, glow1Y, width * 0.03, glow1X, glow1Y, width * 0.58);
-  g1.addColorStop(0, `${accentA}55`);
-  g1.addColorStop(1, 'transparent');
-  ctx.fillStyle = g1;
-  ctx.fillRect(0, 0, width, height);
-
-  const glow2X = width * (0.78 - motion * 0.35);
-  const glow2Y = height * 0.62;
-  const g2 = ctx.createRadialGradient(glow2X, glow2Y, width * 0.02, glow2X, glow2Y, width * 0.5);
-  g2.addColorStop(0, `${accentB}42`);
-  g2.addColorStop(1, 'transparent');
-  ctx.fillStyle = g2;
-  ctx.fillRect(0, 0, width, height);
-
-  // Perspective dynamic horizon / motion waves
+  // Diagonal volumetric light beams
   ctx.save();
-  for (let wIdx = 0; wIdx < 4; wIdx++) {
+  for (let b = 0; b < 3; b++) {
+    const bx = width * (0.15 + b * 0.32 + Math.sin(motion * Math.PI + b) * 0.06);
+    const beamGrad = ctx.createLinearGradient(bx, 0, bx + width * 0.18, height * 0.85);
+    beamGrad.addColorStop(0, `${b % 2 === 0 ? accentA : accentB}30`);
+    beamGrad.addColorStop(1, 'transparent');
+    ctx.fillStyle = beamGrad;
     ctx.beginPath();
-    const baseY = height * (0.48 + wIdx * 0.075);
-    const amp = Math.min(width, height) * (0.035 + wIdx * 0.008);
-    const phase = motion * Math.PI * 2 + wIdx * 1.1 + sceneIndex;
-    ctx.moveTo(0, height);
-    for (let x = 0; x <= width; x += Math.max(16, Math.round(width / 32))) {
-      const y = baseY + Math.sin((x / width) * Math.PI * 2.5 + phase) * amp;
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(width, height);
+    ctx.moveTo(bx - width * 0.08, 0);
+    ctx.lineTo(bx + width * 0.08, 0);
+    ctx.lineTo(bx + width * 0.32, height);
+    ctx.lineTo(bx - width * 0.02, height);
     ctx.closePath();
-    ctx.fillStyle = wIdx % 2 === 0 ? `${accentA}18` : `${accentB}14`;
     ctx.fill();
-    ctx.strokeStyle = wIdx === 0 ? `${accentA}66` : 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = wIdx === 0 ? 2 : 1;
-    ctx.stroke();
   }
+  ctx.restore();
 
-  // Animated focal emblem rings in upper visual zone
-  const cx = width * 0.5;
-  const cy = height * 0.36;
-  const baseR = Math.min(width, height) * 0.16;
-  for (let rIdx = 0; rIdx < 3; rIdx++) {
-    const r = baseR * (0.72 + rIdx * 0.42 + Math.sin(motion * Math.PI * 2 + rIdx) * 0.06);
+  // Perspective animated studio horizon grid
+  ctx.save();
+  const horizonY = height * 0.62;
+  ctx.strokeStyle = 'rgba(255,255,255,0.11)';
+  ctx.lineWidth = 1.5;
+  for (let i = -6; i <= 6; i++) {
     ctx.beginPath();
-    ctx.arc(cx, cy, r, motion * 1.4 + rIdx, motion * 1.4 + rIdx + Math.PI * 1.45);
-    ctx.strokeStyle = rIdx === 0 ? accentA : rIdx === 1 ? accentB : 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 3 - rIdx * 0.6;
+    ctx.moveTo(width * 0.5 + i * (width * 0.045), horizonY);
+    ctx.lineTo(width * 0.5 + i * (width * 0.24), height);
     ctx.stroke();
   }
+  for (let h = 0; h < 6; h++) {
+    const t = ((h / 6 + motion * 0.45) % 1);
+    const y = horizonY + t * t * (height - horizonY);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+  }
+  ctx.restore();
 
-  // Drifting ambient light particles
-  for (let p = 0; p < 18; p++) {
-    const px = ((p * 173 + sceneIndex * 89 + motion * 190) % width);
-    const py = ((p * 241 + sceneIndex * 53 - motion * 140 + height * 2) % (height * 0.85));
-    const pr = 2 + (p % 4) * 1.4;
+  // Topic-aware animated central illustration
+  const cx = width * 0.5;
+  const cy = height * 0.35;
+  const motifR = Math.min(width, height) * 0.22;
+  drawTopicIllustrationMotif(ctx, scene, cx, cy, motifR, motion, accentA, accentB);
+
+  // Drifting foreground bokeh particles
+  ctx.save();
+  for (let p = 0; p < 22; p++) {
+    const px = ((p * 173 + sceneIndex * 89 + motion * 210) % width);
+    const py = ((p * 241 + sceneIndex * 53 - motion * 160 + height * 2) % (height * 0.88));
+    const pr = 2.5 + (p % 4) * 1.8;
     ctx.beginPath();
     ctx.arc(px, py, pr, 0, Math.PI * 2);
-    ctx.fillStyle = p % 2 === 0 ? 'rgba(255,255,255,0.38)' : `${accentB}77`;
+    ctx.fillStyle = p % 2 === 0 ? 'rgba(255,255,255,0.45)' : `${accentB}88`;
     ctx.fill();
   }
+  ctx.restore();
 
-  // Scene topic visual headline subtly anchored above center
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  const titleSize = Math.round(Math.min(width, height) * 0.045);
+  // Crisp editorial visual focal card in upper-middle zone
+  ctx.save();
+  const cardW = Math.min(width * 0.86, 860);
+  const titleSize = Math.round(Math.min(width, height) * 0.044);
   ctx.font = `700 ${titleSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
-  const titleLines = wrapTextLines(ctx, scene.title || `Adegan ${sceneIndex + 1}`, width * 0.78).slice(0, 2);
+  ctx.textBaseline = 'middle';
+
+  const titleLines = wrapTextLines(ctx, scene.title || `Adegan ${sceneIndex + 1}`, cardW * 0.88).slice(0, 2);
+  const hintSize = Math.max(14, Math.round(titleSize * 0.52));
+  const boxH = titleLines.length * titleSize * 1.25 + (scene.visualHint ? hintSize * 2.2 : 24) + 28;
+  const boxX = (width - cardW) / 2;
+  const boxY = height * 0.48 - boxH / 2;
+
+  ctx.fillStyle = 'rgba(11, 14, 20, 0.58)';
+  drawRoundedRect(ctx, boxX, boxY, cardW, boxH, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
   titleLines.forEach((line, idx) => {
-    ctx.fillText(line, width / 2, cy - ((titleLines.length - 1) * titleSize * 0.55) + idx * (titleSize * 1.2));
+    ctx.fillText(line, width / 2, boxY + 26 + titleSize * 0.6 + idx * (titleSize * 1.2));
   });
+
+  if (scene.visualHint) {
+    ctx.font = `500 ${hintSize}px "DM Sans", sans-serif`;
+    ctx.fillStyle = accentB;
+    const hintLine = wrapTextLines(ctx, scene.visualHint, cardW * 0.88)[0] || '';
+    ctx.fillText(hintLine, width / 2, boxY + boxH - hintSize * 1.1);
+  }
+  ctx.restore();
+}
+
+function drawTopRetentionBar(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  overallProgress: number
+) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillRect(0, 0, width, 6);
+  const barGrad = ctx.createLinearGradient(0, 0, width, 0);
+  barGrad.addColorStop(0, '#E5484D');
+  barGrad.addColorStop(1, '#FBBF24');
+  ctx.fillStyle = barGrad;
+  ctx.fillRect(0, 0, Math.max(4, width * Math.min(1, overallProgress)), 6);
   ctx.restore();
 }
 
@@ -223,27 +456,42 @@ function drawSceneCornerTag(
   totalScenes: number,
   sceneTitle: string,
   width: number,
-  height: number
+  height: number,
+  energyLevel: number
 ) {
   ctx.save();
-  const fontSize = Math.max(12, Math.round(Math.min(width, height) * 0.022));
+  const fontSize = Math.max(12, Math.round(Math.min(width, height) * 0.021));
   ctx.font = `600 ${fontSize}px "JetBrains Mono", monospace`;
-  const tagText = `${String(sceneIndex + 1).padStart(2, '0')}/${String(totalScenes).padStart(2, '0')} · ${String(sceneTitle || 'ADEGAN').slice(0, 24).toUpperCase()}`;
+  const tagText = `${String(sceneIndex + 1).padStart(2, '0')}/${String(totalScenes).padStart(2, '0')} · ${String(sceneTitle || 'ADEGAN').slice(0, 22).toUpperCase()}`;
   const tw = ctx.measureText(tagText).width;
   const padX = Math.round(fontSize * 0.85);
-  const boxW = Math.min(width * 0.7, tw + padX * 2);
-  const boxH = Math.round(fontSize * 1.9);
+  const eqWidth = 34;
+  const boxW = Math.min(width * 0.78, tw + padX * 2 + eqWidth);
+  const boxH = Math.round(fontSize * 1.95);
   const x = Math.round(width * 0.045);
   const y = Math.round(height * 0.032);
 
-  ctx.fillStyle = 'rgba(11, 14, 20, 0.72)';
-  drawRoundedRect(ctx, x, y, boxW, boxH, 6);
+  ctx.fillStyle = 'rgba(11, 14, 20, 0.76)';
+  drawRoundedRect(ctx, x, y, boxW, boxH, 8);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+  // Interactive audio-reactive equalizer bars
+  const barBaseX = x + padX * 0.7;
+  const barCenterY = y + boxH / 2;
+  for (let b = 0; b < 4; b++) {
+    const h = Math.max(4, Math.min(boxH * 0.62, (0.3 + energyLevel * 0.7) * (8 + ((b * 5 + Math.round(energyLevel * 12)) % 10))));
+    ctx.fillStyle = b % 2 === 0 ? '#E5484D' : '#FBBF24';
+    drawRoundedRect(ctx, barBaseX + b * 6, barCenterY - h / 2, 3.5, h, 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#FFFFFF';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(tagText, x + padX, y + boxH / 2);
+  ctx.fillText(tagText, barBaseX + 30, y + boxH / 2);
   ctx.restore();
 }
 
@@ -254,11 +502,15 @@ function drawHookBanner(
   height: number,
   elapsedSec: number
 ) {
-  if (!hookHeadline.trim() || elapsedSec > 3.5) return;
+  if (!hookHeadline.trim() || elapsedSec > 3.2) return;
 
-  const alpha = elapsedSec < 0.25 ? elapsedSec / 0.25 : elapsedSec > 3.0 ? Math.max(0, (3.5 - elapsedSec) / 0.5) : 1;
+  const popScale = elapsedSec < 0.18 ? 0.85 + (elapsedSec / 0.18) * 0.15 : 1;
+  const alpha = elapsedSec < 0.15 ? elapsedSec / 0.15 : elapsedSec > 2.7 ? Math.max(0, (3.2 - elapsedSec) / 0.5) : 1;
   ctx.save();
   ctx.globalAlpha = alpha;
+  ctx.translate(width / 2, Math.round(height * 0.13));
+  ctx.scale(popScale, popScale);
+  ctx.translate(-width / 2, -Math.round(height * 0.13));
 
   const fontSize = Math.max(20, Math.round(Math.min(width, height) * 0.042));
   ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
@@ -276,7 +528,7 @@ function drawHookBanner(
   const boxW = Math.min(width * 0.92, widest + padX * 2);
   const boxH = lines.length * lh + padY * 2;
   const boxX = (width - boxW) / 2;
-  const boxY = Math.round(height * 0.08);
+  const boxY = Math.round(height * 0.095);
 
   ctx.fillStyle = '#E5484D';
   drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 10);
@@ -300,7 +552,7 @@ function drawSubscribeCta(
   ctx.save();
 
   const fontSize = Math.max(16, Math.round(Math.min(width, height) * 0.03));
-  ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
@@ -309,13 +561,13 @@ function drawSubscribeCta(
   const boxW = Math.min(width * 0.9, textW + fontSize * 2.2);
   const boxH = fontSize * 2.2;
   const boxX = (width - boxW) / 2;
-  const boxY = Math.round(height * 0.12);
+  const boxY = Math.round(height * 0.11);
 
-  ctx.fillStyle = 'rgba(11, 14, 20, 0.88)';
+  ctx.fillStyle = 'rgba(11, 14, 20, 0.9)';
   drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 10);
   ctx.fill();
   ctx.strokeStyle = '#E5484D';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.5;
   ctx.stroke();
 
   ctx.fillStyle = '#FFFFFF';
@@ -333,57 +585,116 @@ function drawSubtitles(
 ) {
   if (!options.showSubtitles || !text.trim()) return;
 
-  // Progressive kinetic chunking for Shorts/FYP readability (shows active 8-12 word window)
+  // Punchy short bursts so viewers' eyes stay locked on kinetic captions
   const allWords = text.trim().split(/\s+/).filter(Boolean);
-  const chunkSize = width < height ? 7 : 12;
-  const totalChunks = Math.max(1, Math.ceil(allWords.length / chunkSize));
-  const activeChunkIdx = Math.min(totalChunks - 1, Math.floor(sceneProgress * totalChunks));
-  const chunkWords = allWords.slice(activeChunkIdx * chunkSize, (activeChunkIdx + 1) * chunkSize);
-  const displayText = chunkWords.join(' ');
+  if (allWords.length === 0) return;
+
+  const chunkSize = width < height ? 4 : 7;
+  const chunks: string[][] = [];
+  for (let i = 0; i < allWords.length; i += chunkSize) {
+    chunks.push(allWords.slice(i, i + chunkSize));
+  }
+
+  // Weight progress by character count across chunks so active chunk matches speaking pace
+  const totalChars = allWords.reduce((sum, w) => sum + w.length + 1, 0);
+  const targetChar = sceneProgress * totalChars;
+  let charCursor = 0;
+  let activeChunkIdx = 0;
+  let chunkLocalProgress = 0;
+
+  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+    const chunkChars = chunks[cIdx].reduce((sum, w) => sum + w.length + 1, 0);
+    if (targetChar <= charCursor + chunkChars || cIdx === chunks.length - 1) {
+      activeChunkIdx = cIdx;
+      chunkLocalProgress = Math.max(0, Math.min(0.999, (targetChar - charCursor) / Math.max(1, chunkChars)));
+      break;
+    }
+    charCursor += chunkChars;
+  }
+
+  const chunkWords = chunks[activeChunkIdx];
+  const activeWordIdx = Math.min(
+    chunkWords.length - 1,
+    Math.floor(chunkLocalProgress * chunkWords.length)
+  );
 
   const sizeMultiplier =
-    options.subtitleFontSize === 'sm' ? 0.03 : options.subtitleFontSize === 'lg' ? 0.044 : 0.036;
+    options.subtitleFontSize === 'sm' ? 0.032 : options.subtitleFontSize === 'lg' ? 0.048 : 0.04;
   const fontSize = Math.max(
-    20,
+    22,
     Math.round(Math.min(width, height) * sizeMultiplier * (width > height ? 1.05 : 1.08))
   );
 
   ctx.save();
-  ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
-  ctx.textAlign = 'center';
+  ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textBaseline = 'middle';
 
-  const maxTextWidth = width * 0.84;
-  const lines = wrapTextLines(ctx, displayText, maxTextWidth).slice(0, 3);
-  const lineHeight = fontSize * 1.32;
-  const paddingX = Math.round(fontSize * 0.85);
-  const paddingY = Math.round(fontSize * 0.5);
+  const maxTextWidth = width * 0.86;
+  const lines: Array<Array<{ word: string; isActive: boolean }>> = [];
+  let currentLine: Array<{ word: string; isActive: boolean }> = [];
+  let currentLineWidth = 0;
+  const spaceW = ctx.measureText(' ').width;
+
+  chunkWords.forEach((word, wIdx) => {
+    const wWidth = ctx.measureText(word).width;
+    if (currentLine.length > 0 && currentLineWidth + spaceW + wWidth > maxTextWidth) {
+      lines.push(currentLine);
+      currentLine = [{ word, isActive: wIdx === activeWordIdx }];
+      currentLineWidth = wWidth;
+    } else {
+      currentLine.push({ word, isActive: wIdx === activeWordIdx });
+      currentLineWidth += (currentLine.length > 1 ? spaceW : 0) + wWidth;
+    }
+  });
+  if (currentLine.length > 0) lines.push(currentLine);
+
+  const displayLines = lines.slice(0, 2);
+  const lineHeight = fontSize * 1.35;
+  const paddingX = Math.round(fontSize * 0.8);
+  const paddingY = Math.round(fontSize * 0.45);
 
   let widest = 0;
-  for (const line of lines) {
-    widest = Math.max(widest, ctx.measureText(line).width);
-  }
+  displayLines.forEach((line) => {
+    const str = line.map((item) => item.word).join(' ');
+    widest = Math.max(widest, ctx.measureText(str).width);
+  });
 
   const boxW = Math.min(width * 0.92, widest + paddingX * 2);
-  const boxH = lines.length * lineHeight + paddingY * 2;
+  const boxH = displayLines.length * lineHeight + paddingY * 2;
   const boxX = (width - boxW) / 2;
   const boxY =
     options.subtitlePosition === 'center'
-      ? Math.round(height * 0.62 - boxH / 2)
-      : height - boxH - Math.round(height * 0.065);
+      ? Math.round(height * 0.68 - boxH / 2)
+      : height - boxH - Math.round(height * 0.06);
 
-  ctx.fillStyle = 'rgba(11, 14, 20, 0.82)';
+  ctx.fillStyle = 'rgba(11, 14, 20, 0.85)';
   drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 12);
   ctx.fill();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.fillStyle = '#F8FAFC';
-  lines.forEach((line, idx) => {
-    const ty = boxY + paddingY + lineHeight * (idx + 0.5);
-    ctx.fillText(line, width / 2, ty);
+  displayLines.forEach((line, lIdx) => {
+    const fullLineText = line.map((w) => w.word).join(' ');
+    const lineW = ctx.measureText(fullLineText).width;
+    let cursorX = width / 2 - lineW / 2;
+    const ty = boxY + paddingY + lineHeight * (lIdx + 0.5);
+
+    line.forEach((item, iIdx) => {
+      const wW = ctx.measureText(item.word).width;
+      ctx.textAlign = 'left';
+      if (item.isActive) {
+        // Highlighted active karaoke word
+        ctx.fillStyle = '#E5484D';
+        drawRoundedRect(ctx, cursorX - 5, ty - fontSize * 0.62, wW + 10, fontSize * 1.24, 6);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+      } else {
+        ctx.fillStyle = '#F1F5F9';
+      }
+      ctx.fillText(item.word, cursorX, ty);
+      cursorX += wW + (iIdx < line.length - 1 ? spaceW : 0);
+    });
   });
 
   ctx.restore();
@@ -402,12 +713,12 @@ function scheduleBackgroundMusicBed(
 
   const effectiveMood: Exclude<MusicMood, 'none'> = mood === 'none' ? 'ambient' : mood;
   const masterGain = audioCtx.createGain();
-  const baseLevel = hasVoiceAudio ? 0.1 : 0.28;
+  const baseLevel = hasVoiceAudio ? 0.085 : 0.25;
   masterGain.gain.setValueAtTime(0.001, audioCtx.currentTime);
-  masterGain.gain.linearRampToValueAtTime(baseLevel, audioCtx.currentTime + 0.4);
+  masterGain.gain.linearRampToValueAtTime(baseLevel, audioCtx.currentTime + 0.25);
   masterGain.gain.setValueAtTime(
     baseLevel,
-    Math.max(audioCtx.currentTime + 0.4, audioCtx.currentTime + totalDurationSec - 0.6)
+    Math.max(audioCtx.currentTime + 0.25, audioCtx.currentTime + totalDurationSec - 0.4)
   );
   masterGain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + totalDurationSec);
 
@@ -419,7 +730,6 @@ function scheduleBackgroundMusicBed(
   filter.connect(audioDest);
   createdNodes.push(masterGain, filter);
 
-  // Copyright-free procedural chord progression (C minor -> Ab -> Fm -> G)
   const progressions: Record<Exclude<MusicMood, 'none'>, number[][]> = {
     ambient: [
       [130.81, 196.0, 233.08, 311.13],
@@ -442,8 +752,8 @@ function scheduleBackgroundMusicBed(
   };
 
   const chords = progressions[effectiveMood];
-  const stepSec = effectiveMood === 'upbeat' ? 2.0 : 4.0;
-  const origin = audioCtx.currentTime + 0.05;
+  const stepSec = effectiveMood === 'upbeat' ? 1.8 : 3.4;
+  const origin = audioCtx.currentTime + 0.04;
 
   for (let t = 0, chordIdx = 0; t < totalDurationSec; t += stepSec, chordIdx++) {
     const chord = chords[chordIdx % chords.length];
@@ -456,7 +766,7 @@ function scheduleBackgroundMusicBed(
       osc.frequency.value = freq;
 
       noteGain.gain.setValueAtTime(0.001, origin + t);
-      noteGain.gain.linearRampToValueAtTime(0.24, origin + t + 0.15);
+      noteGain.gain.linearRampToValueAtTime(0.24, origin + t + 0.12);
       noteGain.gain.exponentialRampToValueAtTime(0.001, origin + t + dur);
 
       osc.connect(noteGain);
@@ -467,21 +777,21 @@ function scheduleBackgroundMusicBed(
     });
   }
 
-  // Subtle audible transition chime at each scene change so viewers hear pacing clearly
+  // Crisp subtle transition whoosh-chime at scene transitions
   sceneStartsSec.forEach((startSec, idx) => {
     if (idx === 0) return;
     const osc = audioCtx.createOscillator();
     const g = audioCtx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(523.25, origin + startSec);
-    osc.frequency.exponentialRampToValueAtTime(659.25, origin + startSec + 0.14);
+    osc.frequency.setValueAtTime(480, origin + startSec);
+    osc.frequency.exponentialRampToValueAtTime(720, origin + startSec + 0.12);
     g.gain.setValueAtTime(0.001, origin + startSec);
-    g.gain.linearRampToValueAtTime(hasVoiceAudio ? 0.08 : 0.18, origin + startSec + 0.03);
-    g.gain.exponentialRampToValueAtTime(0.001, origin + startSec + 0.25);
+    g.gain.linearRampToValueAtTime(hasVoiceAudio ? 0.07 : 0.16, origin + startSec + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, origin + startSec + 0.18);
     osc.connect(g);
     g.connect(masterGain);
     osc.start(origin + startSec);
-    osc.stop(origin + startSec + 0.28);
+    osc.stop(origin + startSec + 0.2);
     createdNodes.push(osc, g);
   });
 
@@ -500,7 +810,7 @@ export function generateOfflineCanvasCard(
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  drawFallbackSceneCard(ctx, scene, sceneIndex, width, height, 0.35, false);
+  drawRichVisualScene(ctx, scene, sceneIndex, width, height, 0.35, true);
   return canvas.toDataURL('image/jpeg', 0.9);
 }
 
@@ -518,43 +828,39 @@ export async function generateHighCtrThumbnail(params: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // Base background
   if (params.backgroundImageUrl) {
     try {
       const img = await loadImage(params.backgroundImageUrl);
-      drawCoverImage(ctx, img, width, height, 0.25, 0, false);
+      drawCoverDrawable(ctx, img, img.naturalWidth, img.naturalHeight, width, height, 0.25, 0, false);
     } catch {
       const g = ctx.createLinearGradient(0, 0, width, height);
-      g.addColorStop(0, '#0B0E14');
-      g.addColorStop(1, '#1E2638');
+      g.addColorStop(0, '#132145');
+      g.addColorStop(1, '#2D173A');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, width, height);
     }
   } else {
     const g = ctx.createLinearGradient(0, 0, width, height);
-    g.addColorStop(0, '#0B0E14');
-    g.addColorStop(1, '#1D2436');
+    g.addColorStop(0, '#132145');
+    g.addColorStop(1, '#2D173A');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Dark contrast gradient scrim for readability
   const scrim = ctx.createLinearGradient(0, height * 0.2, 0, height);
-  scrim.addColorStop(0, 'rgba(11, 14, 20, 0.25)');
+  scrim.addColorStop(0, 'rgba(11, 14, 20, 0.2)');
   scrim.addColorStop(0.65, 'rgba(11, 14, 20, 0.78)');
   scrim.addColorStop(1, 'rgba(11, 14, 20, 0.94)');
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle crimson border frame
-  ctx.strokeStyle = 'rgba(229, 72, 77, 0.65)';
+  ctx.strokeStyle = 'rgba(229, 72, 77, 0.75)';
   ctx.lineWidth = 8;
   ctx.strokeRect(4, 4, width - 8, height - 8);
 
-  // Main high-CTR text
   const headline = (params.thumbnailText || params.title || 'WAJIB TONTON').toUpperCase();
   const mainSize = Math.round(Math.min(width, height) * 0.105);
-  ctx.font = `700 ${mainSize}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `800 ${mainSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
@@ -563,13 +869,12 @@ export async function generateHighCtrThumbnail(params: {
   const lh = mainSize * 1.12;
   const blockStartY = height - Math.round(height * 0.14) - (lines.length - 1) * lh;
 
-  // Crimson accent rule above headline
   ctx.fillStyle = '#E5484D';
-  ctx.fillRect(marginX, blockStartY - mainSize - 18, Math.round(width * 0.14), 8);
+  ctx.fillRect(marginX, blockStartY - mainSize - 18, Math.round(width * 0.16), 8);
 
   lines.forEach((line, idx) => {
     const y = blockStartY + idx * lh;
-    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillText(line, marginX + 4, y + 4);
     ctx.fillStyle = idx === lines.length - 1 ? '#FBBF24' : '#FFFFFF';
     ctx.fillText(line, marginX, y);
@@ -615,16 +920,19 @@ export async function renderVideoInBrowser(params: {
     throw new Error('Konteks 2D Canvas gagal diinisialisasi.');
   }
 
-  const audioCtx = params.audioContext && params.audioContext.state !== 'closed'
-    ? params.audioContext
-    : new AudioContext();
+  const audioCtx =
+    params.audioContext && params.audioContext.state !== 'closed'
+      ? params.audioContext
+      : new AudioContext();
   const audioDest = audioCtx.createMediaStreamDestination();
 
   interface PreparedScene {
     scene: SceneSegment;
     index: number;
     image: HTMLImageElement | null;
+    video: HTMLVideoElement | null;
     audioBuffer: AudioBuffer | null;
+    envelope: number[];
     durationSec: number;
     startSec: number;
     endSec: number;
@@ -636,8 +944,18 @@ export async function renderVideoInBrowser(params: {
 
   for (let i = 0; i < params.scenes.length; i++) {
     const s = params.scenes[i];
+
+    let vid: HTMLVideoElement | null = null;
+    if (s.videoDataUrl) {
+      try {
+        vid = await loadSceneVideo(s.videoDataUrl);
+      } catch {
+        vid = null;
+      }
+    }
+
     let img: HTMLImageElement | null = null;
-    if (s.imageDataUrl) {
+    if (!vid && s.imageDataUrl && s.imageSource !== 'canvas-card') {
       try {
         img = await loadImage(s.imageDataUrl);
       } catch {
@@ -650,22 +968,31 @@ export async function renderVideoInBrowser(params: {
       try {
         const resp = await fetch(s.audioDataUrl);
         const arr = await resp.arrayBuffer();
-        audioBuffer = await audioCtx.decodeAudioData(arr);
+        const decoded = await audioCtx.decodeAudioData(arr);
+        // Strip leading/trailing silence so there are zero useless gaps between scenes
+        audioBuffer = trimAudioBufferSilence(audioCtx, decoded, 0.014, 0.05);
         hasVoiceAudio = true;
       } catch {
         audioBuffer = null;
       }
     }
 
+    // Tight zero-pause pacing: match trimmed audio exactly or fast narration rate (~2.7 words/sec)
+    const wordCount = (s.narration || '').trim().split(/\s+/).filter(Boolean).length;
+    const wordBasedSec = Math.max(2.2, Math.round((wordCount / 2.65 + 0.45) * 10) / 10);
     const durationSec = audioBuffer
-      ? Math.max(1.5, audioBuffer.duration)
-      : Math.max(2, s.audioDurationSec || s.durationSec || 6);
+      ? Math.max(1.2, audioBuffer.duration)
+      : Math.max(2.0, Math.min(s.audioDurationSec || s.durationSec || wordBasedSec, wordBasedSec + 1.2));
+
+    const envelope = computeAudioEnvelope(audioBuffer, 24);
 
     prepared.push({
       scene: s,
       index: i,
       image: img,
+      video: vid,
       audioBuffer,
+      envelope,
       durationSec,
       startSec: timelineCursor,
       endSec: timelineCursor + durationSec,
@@ -684,7 +1011,7 @@ export async function renderVideoInBrowser(params: {
   const mimeType = pickSupportedMimeType();
   const recorder = new MediaRecorder(combinedStream, {
     mimeType,
-    videoBitsPerSecond: params.options.resolution === '1080p' ? 5_000_000 : 2_800_000,
+    videoBitsPerSecond: params.options.resolution === '1080p' ? 5_000_000 : 3_200_000,
     audioBitsPerSecond: 128_000,
   });
 
@@ -699,14 +1026,14 @@ export async function renderVideoInBrowser(params: {
     await audioCtx.resume();
   }
 
-  const audioStartOrigin = audioCtx.currentTime + 0.08;
+  const audioStartOrigin = audioCtx.currentTime + 0.06;
   const scheduledSources: AudioBufferSourceNode[] = [];
   for (const item of prepared) {
     if (item.audioBuffer) {
       const source = audioCtx.createBufferSource();
       source.buffer = item.audioBuffer;
       const voiceGain = audioCtx.createGain();
-      voiceGain.gain.value = 1.15;
+      voiceGain.gain.value = 1.25;
       source.connect(voiceGain);
       voiceGain.connect(audioDest);
       source.start(audioStartOrigin + item.startSec);
@@ -714,7 +1041,6 @@ export async function renderVideoInBrowser(params: {
     }
   }
 
-  // Schedule procedural free background music bed + subtle transition cues
   scheduleBackgroundMusicBed(
     audioCtx,
     audioDest,
@@ -724,25 +1050,46 @@ export async function renderVideoInBrowser(params: {
     prepared.map((p) => p.startSec)
   );
 
+  // Start any attached scene video clips
+  let activePlayingVideoIdx = -1;
+
   const drawSingleScene = (item: PreparedScene, progress: number) => {
-    if (item.image && item.scene.imageSource !== 'canvas-card') {
-      drawCoverImage(
+    if (item.video && item.video.readyState >= 2) {
+      drawCoverDrawable(
         ctx,
-        item.image,
+        item.video,
+        item.video.videoWidth || width,
+        item.video.videoHeight || height,
         width,
         height,
         progress,
         item.index,
         params.options.enableKenBurns
       );
-      // Light bottom scrim for subtitle readability without darkening the scene imagery
-      const bottomScrim = ctx.createLinearGradient(0, height * 0.68, 0, height);
+      const bottomScrim = ctx.createLinearGradient(0, height * 0.65, 0, height);
       bottomScrim.addColorStop(0, 'rgba(11, 14, 20, 0)');
-      bottomScrim.addColorStop(1, 'rgba(11, 14, 20, 0.55)');
+      bottomScrim.addColorStop(1, 'rgba(11, 14, 20, 0.58)');
       ctx.fillStyle = bottomScrim;
-      ctx.fillRect(0, height * 0.68, width, height * 0.32);
+      ctx.fillRect(0, height * 0.65, width, height * 0.35);
+    } else if (item.image) {
+      drawCoverDrawable(
+        ctx,
+        item.image,
+        item.image.naturalWidth,
+        item.image.naturalHeight,
+        width,
+        height,
+        progress,
+        item.index,
+        params.options.enableKenBurns
+      );
+      const bottomScrim = ctx.createLinearGradient(0, height * 0.64, 0, height);
+      bottomScrim.addColorStop(0, 'rgba(11, 14, 20, 0)');
+      bottomScrim.addColorStop(1, 'rgba(11, 14, 20, 0.62)');
+      ctx.fillStyle = bottomScrim;
+      ctx.fillRect(0, height * 0.64, width, height * 0.36);
     } else {
-      drawFallbackSceneCard(
+      drawRichVisualScene(
         ctx,
         item.scene,
         item.index,
@@ -766,6 +1113,16 @@ export async function renderVideoInBrowser(params: {
           src.stop();
         } catch {
           // Ignore
+        }
+      });
+      prepared.forEach((p) => {
+        if (p.video) {
+          try {
+            p.video.pause();
+            p.video.src = '';
+          } catch {
+            // Ignore
+          }
         }
       });
       try {
@@ -847,10 +1204,21 @@ export async function renderVideoInBrowser(params: {
       const sceneElapsed = Math.max(0, elapsedSec - current.startSec);
       const sceneProgress = Math.min(1, sceneElapsed / Math.max(0.1, current.durationSec));
 
+      if (activeIdx !== activePlayingVideoIdx) {
+        if (activePlayingVideoIdx >= 0 && prepared[activePlayingVideoIdx]?.video) {
+          prepared[activePlayingVideoIdx].video?.pause();
+        }
+        if (current.video) {
+          current.video.currentTime = 0;
+          void current.video.play().catch(() => undefined);
+        }
+        activePlayingVideoIdx = activeIdx;
+      }
+
       ctx.fillStyle = '#0B0E14';
       ctx.fillRect(0, 0, width, height);
 
-      const crossfadeSec = 0.35;
+      const crossfadeSec = 0.18;
       if (params.options.enableCrossfade && activeIdx > 0 && sceneElapsed < crossfadeSec) {
         const prev = prepared[activeIdx - 1];
         const blend = sceneElapsed / crossfadeSec;
@@ -864,8 +1232,18 @@ export async function renderVideoInBrowser(params: {
         drawSingleScene(current, sceneProgress);
       }
 
-      // Subtle corner scene indicator
-      drawSceneCornerTag(ctx, activeIdx, prepared.length, current.scene.title, width, height);
+      // Compute current vocal energy level for interactive equalizer bars
+      const env = current.envelope;
+      const energyLevel =
+        env.length > 0
+          ? env[Math.min(env.length - 1, Math.floor(sceneProgress * env.length))]
+          : 0.35 + Math.abs(Math.sin(elapsedSec * 7.5)) * 0.45;
+
+      // Top retention progress bar across entire video
+      drawTopRetentionBar(ctx, width, elapsedSec / Math.max(0.1, totalDurationSec));
+
+      // Interactive scene indicator + live voice equalizer
+      drawSceneCornerTag(ctx, activeIdx, prepared.length, current.scene.title, width, height, energyLevel);
 
       // 3-second viral hook banner at start of video
       if (params.options.showHookBanner) {
@@ -878,7 +1256,7 @@ export async function renderVideoInBrowser(params: {
         drawSubscribeCta(ctx, params.options.ctaText, width, height);
       }
 
-      // Progressive FYP captions
+      // Kinetic karaoke word-by-word captions
       drawSubtitles(ctx, current.scene.narration, width, height, params.options, sceneProgress);
 
       params.onProgress?.({

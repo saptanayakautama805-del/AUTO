@@ -2,7 +2,7 @@ export type AspectRatio = '16:9' | '9:16';
 
 export type StudioStage = 1 | 2 | 3 | 4 | 5;
 
-export type StudioViewMode = 'autopilot' | 'history' | 'editor' | 'export';
+export type StudioViewMode = 'autopilot' | 'clipper' | 'history' | 'editor' | 'export';
 
 export type MusicMood = 'ambient' | 'lofi' | 'upbeat' | 'none';
 
@@ -36,10 +36,12 @@ export interface SceneSegment {
   role?: 'hook' | 'body' | 'cta';
   imageDataUrl?: string;
   imageSource?: 'uploaded' | 'pollinations' | 'canvas-card';
+  videoDataUrl?: string;
+  videoFileName?: string;
   audioDataUrl?: string;
   audioFileName?: string;
   audioDurationSec?: number;
-  audioSource?: 'uploaded' | 'recorded' | 'external-tts' | 'gemini-tts';
+  audioSource?: 'uploaded' | 'recorded' | 'external-tts' | 'gemini-tts' | 'free-tts';
 }
 
 export interface KnowledgeReference {
@@ -147,4 +149,46 @@ export interface YouTubeUploadResult {
 export interface NoticeBanner {
   type: 'info' | 'success' | 'warning' | 'error';
   message: string;
+}
+
+export interface FypAuditCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  scoreImpact: number;
+  advice: string;
+}
+
+export interface FypAuditResult {
+  overallScore: number;
+  hookScore: number;
+  pacingScore: number;
+  ctrScore: number;
+  mediaScore: number;
+  verdict: 'Siap FYP / Trending' | 'Potensi Tinggi (Perlu Poles)' | 'Perlu Optimasi FYP';
+  checks: FypAuditCheck[];
+}
+
+export interface ViralClipCandidate {
+  id: string;
+  rank: number;
+  title: string;
+  hookOverlay: string;
+  reason: string;
+  viralScore: number;
+  startSec: number;
+  endSec: number;
+  energyPeakScore: number;
+  motionScore: number;
+}
+
+export interface RenderedClipResult {
+  clipId: string;
+  rank: number;
+  title: string;
+  hookOverlay: string;
+  viralScore: number;
+  startSec: number;
+  endSec: number;
+  render: RenderResult;
 }

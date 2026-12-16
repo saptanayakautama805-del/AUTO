@@ -1,19 +1,24 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
+  Flame,
   Image as ImageIcon,
   Loader2,
+  Play,
   RefreshCw,
+  Sparkles,
   UploadCloud,
   Volume2,
   VolumeX,
   Youtube,
 } from 'lucide-react';
+import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import { generateHighCtrThumbnail } from '../services/videoRenderer';
 import { uploadVideoToYouTube } from '../services/youtubeClient';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
@@ -64,12 +69,32 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  const { hasBakedVoice, speechSupported, speakerEnabled, isSpeaking, toggleSpeaker } = useVideoSpeechSync({
+  const {
+    hasBakedVoice,
+    speechSupported,
+    speakerEnabled,
+    isSpeaking,
+    toggleSpeaker,
+    playWithSpeaker,
+  } = useVideoSpeechSync({
     videoRef,
     scenes: project.scenes,
     language: project.language,
     videoUrl: renderResult?.url,
+    isVideoMounted: Boolean(renderResult),
   });
+
+  const fypAudit = useMemo(() => analyzeFypReadiness(project, seo), [project, seo]);
+
+  const handleOptimizeFyp = () => {
+    const optimized = optimizeProjectLocallyForFyp(project, seo);
+    onUpdateProject(() => optimized.project);
+    onUpdateSeo(optimized.seo);
+    onNotify(
+      'success',
+      'Paket FYP (Hook, Pacing Nol Jeda, Judul High-CTR, Hashtag) dioptimalkan! Jika ingin menerapkan pacing baru ke file video, klik Edit Detail Segmen atau render ulang.'
+    );
+  };
 
   const handleDownloadVideo = () => {
     if (!renderResult) {
@@ -163,14 +188,6 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1500);
   };
-
-  const fypChecklist = [
-    { label: 'Hook 3 detik pembuka aktif di layar', ok: Boolean(project.hookHeadline.trim()) },
-    { label: 'Subtitle dinamis per frasa (retensi mobile)', ok: true },
-    { label: 'Thumbnail kontras tinggi siap unduh', ok: Boolean(project.thumbnailDataUrl) },
-    { label: 'CTA Subscribe terpasang di akhir video', ok: Boolean(project.ctaText.trim()) },
-    { label: 'SEO Judul, Chapters & Hashtags YouTube', ok: Boolean(seo.title.trim()) },
-  ];
 
   return (
     <div className="space-y-8">
@@ -302,27 +319,39 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
                 <span className="text-[#9AA4B2]">
                   {hasBakedVoice
-                    ? 'Audio suara narator & BGM tertanam langsung di video.'
+                    ? speakerEnabled
+                      ? 'Audio suara narator & BGM tertanam langsung di video.'
+                      : 'Audio video sedang dibisukan (mute).'
                     : isSpeaking
                     ? 'Speaker browser sedang membacakan narasi...'
                     : speakerEnabled
                     ? 'Speaker narasi otomatis berbunyi saat video diputar.'
-                    : 'Speaker narasi dibisukan (hanya musik latar).'}
+                    : 'Speaker narasi dibisukan.'}
                 </span>
-                {!hasBakedVoice && speechSupported && (
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={toggleSpeaker}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                    onClick={playWithSpeaker}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#E5484D] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap"
                   >
-                    {speakerEnabled ? (
-                      <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
-                    ) : (
-                      <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />
-                    )}
-                    {speakerEnabled ? 'Speaker Aktif' : 'Nyalakan Speaker'}
+                    <Play className="h-3.5 w-3.5" />
+                    Putar + Speaker
                   </button>
-                )}
+                  {(hasBakedVoice || speechSupported) && (
+                    <button
+                      type="button"
+                      onClick={toggleSpeaker}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                    >
+                      {speakerEnabled ? (
+                        <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />
+                      )}
+                      {speakerEnabled ? 'Speaker Aktif' : 'Nyalakan Speaker'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -381,16 +410,67 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
             </div>
           </div>
 
-          {/* FYP Checklist */}
-          <div className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-white">Kesiapan Algoritma &amp; Subscriber</h3>
+          {/* FYP & Viral Scorecard */}
+          <div className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Flame className="h-4 w-4 text-[#E5484D]" />
+                <h3 className="text-sm font-semibold text-white">Skor Potensi FYP / Trending</h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`font-mono-tabular text-sm font-bold ${
+                    fypAudit.overallScore >= 84
+                      ? 'text-emerald-400'
+                      : fypAudit.overallScore >= 65
+                      ? 'text-amber-300'
+                      : 'text-[#E5484D]'
+                  }`}
+                >
+                  {fypAudit.overallScore}/100
+                </span>
+                <button
+                  type="button"
+                  onClick={handleOptimizeFyp}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#E5484D]/40 bg-[#E5484D]/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#E5484D]/25 whitespace-nowrap"
+                >
+                  <Sparkles className="h-3 w-3 text-[#E5484D]" />
+                  Optimasi FYP
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 flex items-center justify-between">
+                <span className="text-[#9AA4B2]">Hook 3s</span>
+                <span className="font-mono-tabular font-semibold text-white">{fypAudit.hookScore}%</span>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 flex items-center justify-between">
+                <span className="text-[#9AA4B2]">Nol Jeda</span>
+                <span className="font-mono-tabular font-semibold text-white">{fypAudit.pacingScore}%</span>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 flex items-center justify-between">
+                <span className="text-[#9AA4B2]">CTR Judul</span>
+                <span className="font-mono-tabular font-semibold text-white">{fypAudit.ctrScore}%</span>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 flex items-center justify-between">
+                <span className="text-[#9AA4B2]">Visual &amp; Suara</span>
+                <span className="font-mono-tabular font-semibold text-white">{fypAudit.mediaScore}%</span>
+              </div>
+            </div>
+
             <div className="divide-y divide-white/10">
-              {fypChecklist.map((item) => (
-                <div key={item.label} className="flex items-center justify-between gap-3 py-2 text-xs">
-                  <span className="text-[#E6E9EF]">{item.label}</span>
-                  <CheckCircle2
-                    className={`h-4 w-4 shrink-0 ${item.ok ? 'text-emerald-400' : 'text-[#6C7687]'}`}
-                  />
+              {fypAudit.checks.map((item) => (
+                <div key={item.id} className="py-2.5 text-xs space-y-0.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-medium text-[#E6E9EF]">{item.label}</span>
+                    {item.passed ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                    ) : (
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#9AA4B2]">{item.advice}</p>
                 </div>
               ))}
             </div>
