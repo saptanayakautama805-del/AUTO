@@ -285,7 +285,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
                 <select
                   id="transition-style"
                   disabled={isRendering}
-                  value={options.transitionStyle || 'auto'}
+                  value={options.transitionStyle || 'fade'}
                   onChange={(e) => {
                     const nextStyle = e.target.value as SceneTransitionStyle;
                     setOptions({
@@ -318,7 +318,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
                     id="transition-duration"
                     type="range"
                     min={0.25}
-                    max={0.8}
+                    max={1.2}
                     step={0.05}
                     disabled={isRendering}
                     value={options.transitionDurationSec ?? 0.45}

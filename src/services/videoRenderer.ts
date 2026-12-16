@@ -193,19 +193,20 @@ function drawCoverDrawable(
   let offsetY = 0;
 
   if (enableKenBurns) {
-    // Snappy initial zoom-punch on first 0.25s + smooth dynamic motion
-    const entryPunch = progress < 0.08 ? (1 - progress / 0.08) * 0.05 : 0;
+    const p = Math.max(0, Math.min(1.25, progress));
     const mode = sceneIndex % 4;
     if (mode === 0) {
-      scale = 1.02 + progress * 0.1 + entryPunch;
+      scale = 1.02 + p * 0.085;
     } else if (mode === 1) {
-      scale = 1.12 - progress * 0.09 + entryPunch;
+      scale = Math.max(1.01, 1.11 - p * 0.08);
     } else if (mode === 2) {
-      scale = 1.08 + entryPunch;
-      offsetX = (progress - 0.5) * width * 0.055;
+      scale = 1.08;
+      const maxOx = Math.max(0, (baseW * scale - width) / 2);
+      offsetX = Math.max(-maxOx, Math.min(maxOx, (p - 0.5) * width * 0.055));
     } else {
-      scale = 1.08 + entryPunch;
-      offsetY = (0.5 - progress) * height * 0.055;
+      scale = 1.08;
+      const maxOy = Math.max(0, (baseH * scale - height) / 2);
+      offsetY = Math.max(-maxOy, Math.min(maxOy, (0.5 - p) * height * 0.055));
     }
   }
 
@@ -588,9 +589,10 @@ function drawSubtitles(
   width: number,
   height: number,
   options: RenderOptions,
-  sceneProgress: number
+  sceneProgress: number,
+  opacity = 1
 ) {
-  if (!options.showSubtitles || !text.trim()) return;
+  if (!options.showSubtitles || !text.trim() || opacity <= 0.01) return;
 
   // Punchy short bursts so viewers' eyes stay locked on kinetic captions
   const allWords = text.trim().split(/\s+/).filter(Boolean);
@@ -633,6 +635,7 @@ function drawSubtitles(
   );
 
   ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
   ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textBaseline = 'middle';
 
@@ -926,6 +929,28 @@ export async function renderVideoInBrowser(params: {
   if (!ctx) {
     throw new Error('Konteks 2D Canvas gagal diinisialisasi.');
   }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  // Reusable offscreen scene buffers so crossfades and slides composite cleanly without dip-to-black or shadowBlur lag
+  const prevBuffer = document.createElement('canvas');
+  prevBuffer.width = width;
+  prevBuffer.height = height;
+  const prevCtx = prevBuffer.getContext('2d');
+
+  const currBuffer = document.createElement('canvas');
+  currBuffer.width = width;
+  currBuffer.height = height;
+  const currCtx = currBuffer.getContext('2d');
+
+  if (prevCtx) {
+    prevCtx.imageSmoothingEnabled = true;
+    prevCtx.imageSmoothingQuality = 'high';
+  }
+  if (currCtx) {
+    currCtx.imageSmoothingEnabled = true;
+    currCtx.imageSmoothingQuality = 'high';
+  }
 
   const audioCtx =
     params.audioContext && params.audioContext.state !== 'closed'
@@ -1057,13 +1082,21 @@ export async function renderVideoInBrowser(params: {
     prepared.map((p) => p.startSec)
   );
 
-  // Start any attached scene video clips
+  // Track active & outgoing scene videos so outgoing video keeps playing smoothly through transitions
   let activePlayingVideoIdx = -1;
+  let outgoingVideoIdx = -1;
 
-  const drawSingleScene = (item: PreparedScene, progress: number) => {
+  const drawSingleScene = (
+    targetCtx: CanvasRenderingContext2D,
+    item: PreparedScene,
+    progress: number
+  ) => {
+    targetCtx.fillStyle = '#0B0E14';
+    targetCtx.fillRect(0, 0, width, height);
+
     if (item.video && item.video.readyState >= 2) {
       drawCoverDrawable(
-        ctx,
+        targetCtx,
         item.video,
         item.video.videoWidth || width,
         item.video.videoHeight || height,
@@ -1073,14 +1106,14 @@ export async function renderVideoInBrowser(params: {
         item.index,
         params.options.enableKenBurns
       );
-      const bottomScrim = ctx.createLinearGradient(0, height * 0.65, 0, height);
+      const bottomScrim = targetCtx.createLinearGradient(0, height * 0.65, 0, height);
       bottomScrim.addColorStop(0, 'rgba(11, 14, 20, 0)');
       bottomScrim.addColorStop(1, 'rgba(11, 14, 20, 0.58)');
-      ctx.fillStyle = bottomScrim;
-      ctx.fillRect(0, height * 0.65, width, height * 0.35);
+      targetCtx.fillStyle = bottomScrim;
+      targetCtx.fillRect(0, height * 0.65, width, height * 0.35);
     } else if (item.image) {
       drawCoverDrawable(
-        ctx,
+        targetCtx,
         item.image,
         item.image.naturalWidth,
         item.image.naturalHeight,
@@ -1090,14 +1123,14 @@ export async function renderVideoInBrowser(params: {
         item.index,
         params.options.enableKenBurns
       );
-      const bottomScrim = ctx.createLinearGradient(0, height * 0.64, 0, height);
+      const bottomScrim = targetCtx.createLinearGradient(0, height * 0.64, 0, height);
       bottomScrim.addColorStop(0, 'rgba(11, 14, 20, 0)');
       bottomScrim.addColorStop(1, 'rgba(11, 14, 20, 0.62)');
-      ctx.fillStyle = bottomScrim;
-      ctx.fillRect(0, height * 0.64, width, height * 0.36);
+      targetCtx.fillStyle = bottomScrim;
+      targetCtx.fillRect(0, height * 0.64, width, height * 0.36);
     } else {
       drawRichVisualScene(
-        ctx,
+        targetCtx,
         item.scene,
         item.index,
         width,
@@ -1211,36 +1244,67 @@ export async function renderVideoInBrowser(params: {
       const sceneElapsed = Math.max(0, elapsedSec - current.startSec);
       const sceneProgress = Math.min(1, sceneElapsed / Math.max(0.1, current.durationSec));
 
+      const baseStyle: SceneTransitionStyle = !params.options.enableCrossfade
+        ? 'none'
+        : params.options.transitionStyle || 'fade';
+      const configuredStyle: SceneTransitionStyle =
+        current.scene.transitionIn || baseStyle;
+      const prevScene = activeIdx > 0 ? prepared[activeIdx - 1] : null;
+      const transitionSec = prevScene
+        ? Math.min(
+            Math.max(0.2, params.options.transitionDurationSec ?? 0.5),
+            Math.max(0.2, Math.min(current.durationSec, prevScene.durationSec) * 0.45)
+          )
+        : 0;
+      const isTransitioning =
+        Boolean(prevScene) && configuredStyle !== 'none' && sceneElapsed < transitionSec;
+
       if (activeIdx !== activePlayingVideoIdx) {
-        if (activePlayingVideoIdx >= 0 && prepared[activePlayingVideoIdx]?.video) {
-          prepared[activePlayingVideoIdx].video?.pause();
+        if (
+          outgoingVideoIdx >= 0 &&
+          outgoingVideoIdx !== activeIdx &&
+          prepared[outgoingVideoIdx]?.video
+        ) {
+          prepared[outgoingVideoIdx].video?.pause();
+        }
+        outgoingVideoIdx = activePlayingVideoIdx;
+        if (!isTransitioning && outgoingVideoIdx >= 0 && prepared[outgoingVideoIdx]?.video) {
+          prepared[outgoingVideoIdx].video?.pause();
+          outgoingVideoIdx = -1;
         }
         if (current.video) {
           current.video.currentTime = 0;
           void current.video.play().catch(() => undefined);
         }
         activePlayingVideoIdx = activeIdx;
+      } else if (!isTransitioning && outgoingVideoIdx >= 0) {
+        if (prepared[outgoingVideoIdx]?.video) {
+          prepared[outgoingVideoIdx].video?.pause();
+        }
+        outgoingVideoIdx = -1;
       }
 
       ctx.fillStyle = '#0B0E14';
       ctx.fillRect(0, 0, width, height);
 
-      const baseStyle: SceneTransitionStyle = !params.options.enableCrossfade
-        ? 'none'
-        : params.options.transitionStyle || 'fade';
-      const configuredStyle: SceneTransitionStyle =
-        current.scene.transitionIn || baseStyle;
-      const transitionSec = Math.min(
-        Math.max(0.18, params.options.transitionDurationSec ?? 0.45),
-        Math.max(0.2, current.durationSec * 0.45)
-      );
+      let subtitleOpacity = 1;
 
-      if (configuredStyle !== 'none' && activeIdx > 0 && sceneElapsed < transitionSec) {
-        const prev = prepared[activeIdx - 1];
-        const rawT = Math.min(1, Math.max(0, sceneElapsed / transitionSec));
-        // Smooth cubic ease-in-out for cinematic motion
-        const eased =
-          rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+      if (isTransitioning && prevScene && prevCtx && currCtx) {
+        const rawT = Math.min(1, Math.max(0, sceneElapsed / Math.max(0.01, transitionSec)));
+        // Cosine S-curve for perceptually smooth cross-dissolves
+        const fadeEase = 0.5 - 0.5 * Math.cos(Math.PI * rawT);
+        // Smooth quartic ease-in-out for crisp, gentle slide glides
+        const slideEase =
+          rawT < 0.5
+            ? 8 * rawT * rawT * rawT * rawT
+            : 1 - Math.pow(-2 * rawT + 2, 4) / 2;
+
+        subtitleOpacity = Math.min(1, rawT * 1.65);
+
+        // Continue outgoing scene motion smoothly so it doesn't freeze on transition entry
+        const prevContinueProgress = 1 + sceneElapsed / Math.max(2, prevScene.durationSec);
+        drawSingleScene(prevCtx, prevScene, prevContinueProgress);
+        drawSingleScene(currCtx, current, sceneProgress);
 
         const autoPool: Exclude<SceneTransitionStyle, 'auto' | 'none'>[] = [
           'fade',
@@ -1255,98 +1319,96 @@ export async function renderVideoInBrowser(params: {
             : configuredStyle;
 
         if (activeTransition === 'slide-left') {
-          // Outgoing parallax drift left + darken
-          ctx.save();
-          ctx.translate(-width * 0.35 * eased, 0);
-          drawSingleScene(prev, 1);
-          ctx.fillStyle = `rgba(11, 14, 20, ${0.48 * eased})`;
-          ctx.fillRect(0, 0, width, height);
-          ctx.restore();
+          // Outgoing parallax shift left + gentle depth veil (never exposing background gaps)
+          const outX = -width * 0.28 * slideEase;
+          ctx.drawImage(prevBuffer, outX, 0);
+          if (slideEase > 0.01) {
+            ctx.fillStyle = `rgba(11, 14, 20, ${(0.36 * slideEase).toFixed(3)})`;
+            ctx.fillRect(0, 0, width, height);
+          }
 
-          // Incoming slide in from right with subtle edge shadow
-          const inX = width * (1 - eased);
-          ctx.save();
-          ctx.translate(inX, 0);
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-          ctx.shadowBlur = 28;
-          ctx.shadowOffsetX = -10;
-          drawSingleScene(current, sceneProgress);
-          ctx.restore();
+          // Incoming slide from right with fast hardware-accelerated edge shadow (no shadowBlur lag)
+          const inX = width * (1 - slideEase);
+          const shadowW = Math.round(Math.min(36, width * 0.035));
+          const edgeShadow = ctx.createLinearGradient(inX - shadowW, 0, inX, 0);
+          edgeShadow.addColorStop(0, 'rgba(0, 0, 0, 0)');
+          edgeShadow.addColorStop(1, 'rgba(0, 0, 0, 0.48)');
+          ctx.fillStyle = edgeShadow;
+          ctx.fillRect(inX - shadowW, 0, shadowW, height);
+
+          ctx.drawImage(currBuffer, inX, 0);
         } else if (activeTransition === 'slide-up') {
-          // Outgoing subtle push back + dim
-          ctx.save();
-          const outScale = 1 - 0.04 * eased;
-          ctx.translate(width / 2, height / 2);
-          ctx.scale(outScale, outScale);
-          ctx.translate(-width / 2, -height / 2);
-          drawSingleScene(prev, 1);
-          ctx.fillStyle = `rgba(11, 14, 20, ${0.5 * eased})`;
-          ctx.fillRect(0, 0, width, height);
-          ctx.restore();
+          // Outgoing subtle depth pushback
+          const outScale = 1 - 0.035 * slideEase;
+          const outW = width * outScale;
+          const outH = height * outScale;
+          const outX = (width - outW) / 2;
+          const outY = (height - outH) / 2 - height * 0.06 * slideEase;
+          ctx.drawImage(prevBuffer, outX, outY, outW, outH);
+          if (slideEase > 0.01) {
+            ctx.fillStyle = `rgba(11, 14, 20, ${(0.4 * slideEase).toFixed(3)})`;
+            ctx.fillRect(0, 0, width, height);
+          }
 
-          // Incoming slide up from bottom
-          const inY = height * (1 - eased);
-          ctx.save();
-          ctx.translate(0, inY);
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-          ctx.shadowBlur = 26;
-          ctx.shadowOffsetY = -8;
-          drawSingleScene(current, sceneProgress);
-          ctx.restore();
+          // Incoming slide up with fast vertical edge shadow
+          const inY = height * (1 - slideEase);
+          const shadowH = Math.round(Math.min(36, height * 0.035));
+          const edgeShadow = ctx.createLinearGradient(0, inY - shadowH, 0, inY);
+          edgeShadow.addColorStop(0, 'rgba(0, 0, 0, 0)');
+          edgeShadow.addColorStop(1, 'rgba(0, 0, 0, 0.48)');
+          ctx.fillStyle = edgeShadow;
+          ctx.fillRect(0, inY - shadowH, width, shadowH);
+
+          ctx.drawImage(currBuffer, 0, inY);
         } else if (activeTransition === 'wipe') {
-          drawSingleScene(prev, 1);
+          ctx.drawImage(prevBuffer, 0, 0);
 
-          const wipeX = width * eased;
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(0, 0, wipeX, height);
-          ctx.clip();
-          drawSingleScene(current, sceneProgress);
-          ctx.restore();
+          const wipeW = Math.max(0, Math.min(width, width * slideEase));
+          if (wipeW >= 1) {
+            ctx.drawImage(currBuffer, 0, 0, wipeW, height, 0, 0, wipeW, height);
+          }
 
-          // Glowing transition edge bar
-          const glow = ctx.createLinearGradient(wipeX - 18, 0, wipeX + 18, 0);
+          // Feathered crimson-white edge glow along wipe boundary
+          const glow = ctx.createLinearGradient(wipeW - 22, 0, wipeW + 22, 0);
           glow.addColorStop(0, 'rgba(229, 72, 77, 0)');
-          glow.addColorStop(0.5, 'rgba(229, 72, 77, 0.85)');
+          glow.addColorStop(0.5, 'rgba(229, 72, 77, 0.8)');
           glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
           ctx.fillStyle = glow;
-          ctx.fillRect(wipeX - 18, 0, 36, height);
+          ctx.fillRect(wipeW - 22, 0, 44, height);
         } else if (activeTransition === 'zoom-blur') {
-          ctx.save();
-          const outScale = 1 + 0.08 * eased;
-          ctx.globalAlpha = 1 - eased;
-          ctx.translate(width / 2, height / 2);
-          ctx.scale(outScale, outScale);
-          ctx.translate(-width / 2, -height / 2);
-          drawSingleScene(prev, 1);
-          ctx.restore();
+          // Optical zoom-dissolve: full opaque outgoing base + fading-in incoming settle (zero dip-to-black)
+          const outScale = 1 + 0.065 * fadeEase;
+          const outW = width * outScale;
+          const outH = height * outScale;
+          ctx.drawImage(prevBuffer, (width - outW) / 2, (height - outH) / 2, outW, outH);
+          ctx.fillStyle = `rgba(11, 14, 20, ${(0.28 * fadeEase).toFixed(3)})`;
+          ctx.fillRect(0, 0, width, height);
 
           ctx.save();
-          const inScale = 1.12 - 0.12 * eased;
-          ctx.globalAlpha = eased;
-          ctx.translate(width / 2, height / 2);
-          ctx.scale(inScale, inScale);
-          ctx.translate(-width / 2, -height / 2);
-          drawSingleScene(current, sceneProgress);
+          const inScale = 1.07 - 0.07 * fadeEase;
+          const inW = width * inScale;
+          const inH = height * inScale;
+          ctx.globalAlpha = fadeEase;
+          ctx.drawImage(currBuffer, (width - inW) / 2, (height - inH) / 2, inW, inH);
           ctx.restore();
         } else {
-          // Smooth 'fade' with subtle scale-in
-          ctx.save();
-          ctx.globalAlpha = 1 - eased;
-          drawSingleScene(prev, 1);
-          ctx.restore();
+          // True opaque cross-dissolve: prevBuffer stays 100% opaque underneath while currBuffer fades 0->1
+          ctx.drawImage(prevBuffer, 0, 0);
 
           ctx.save();
-          const inScale = 0.985 + 0.015 * eased;
-          ctx.globalAlpha = eased;
-          ctx.translate(width / 2, height / 2);
-          ctx.scale(inScale, inScale);
-          ctx.translate(-width / 2, -height / 2);
-          drawSingleScene(current, sceneProgress);
+          ctx.globalAlpha = fadeEase;
+          if (params.options.enableKenBurns) {
+            const inScale = 1.015 - 0.015 * fadeEase;
+            const inW = width * inScale;
+            const inH = height * inScale;
+            ctx.drawImage(currBuffer, (width - inW) / 2, (height - inH) / 2, inW, inH);
+          } else {
+            ctx.drawImage(currBuffer, 0, 0);
+          }
           ctx.restore();
         }
       } else {
-        drawSingleScene(current, sceneProgress);
+        drawSingleScene(ctx, current, sceneProgress);
       }
 
       // Compute current vocal energy level for interactive equalizer bars
@@ -1373,8 +1435,21 @@ export async function renderVideoInBrowser(params: {
         drawSubscribeCta(ctx, params.options.ctaText, width, height);
       }
 
-      // Kinetic karaoke word-by-word captions
-      drawSubtitles(ctx, current.scene.narration, width, height, params.options, sceneProgress);
+      // Kinetic karaoke word-by-word captions (fades gently in during transition)
+      drawSubtitles(ctx, current.scene.narration, width, height, params.options, sceneProgress, subtitleOpacity);
+
+      // Gentle 0.25s opening fade-in and 0.30s closing fade-out when transitions are active
+      if (configuredStyle !== 'none') {
+        if (elapsedSec < 0.22) {
+          const introFade = 1 - elapsedSec / 0.22;
+          ctx.fillStyle = `rgba(11, 14, 20, ${introFade.toFixed(3)})`;
+          ctx.fillRect(0, 0, width, height);
+        } else if (totalDurationSec - elapsedSec < 0.3) {
+          const outroFade = 1 - Math.max(0, totalDurationSec - elapsedSec) / 0.3;
+          ctx.fillStyle = `rgba(11, 14, 20, ${Math.min(1, outroFade).toFixed(3)})`;
+          ctx.fillRect(0, 0, width, height);
+        }
+      }
 
       params.onProgress?.({
         percent: Math.min(99, Math.round((elapsedSec / totalDurationSec) * 100)),

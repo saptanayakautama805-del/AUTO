@@ -392,7 +392,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                 id="stage3-transition-dur"
                 type="range"
                 min={0.25}
-                max={0.8}
+                max={1.2}
                 step={0.05}
                 disabled={(project.transitionStyle || 'fade') === 'none'}
                 value={project.transitionDurationSec ?? 0.45}
