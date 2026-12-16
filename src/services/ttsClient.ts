@@ -50,6 +50,62 @@ function measureAudioDuration(dataUrl: string): Promise<number> {
   });
 }
 
+let cachedBackendTtsAvailable: boolean | null =
+  typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io') ? false : null;
+
+async function synthesizeElevenLabsDirect(params: {
+  text: string;
+  voiceId: string;
+  apiKey: string;
+}): Promise<{ blob: Blob; source: 'elevenlabs'; ext: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 22000);
+  try {
+    const res = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(params.voiceId)}`,
+      {
+        method: 'POST',
+        headers: {
+          'xi-api-key': params.apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'audio/mpeg',
+        },
+        body: JSON.stringify({
+          text: params.text,
+          model_id: 'eleven_multilingual_v2',
+          voice_settings: {
+            stability: 0.45,
+            similarity_boost: 0.78,
+            style: 0.35,
+            use_speaker_boost: true,
+          },
+        }),
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) {
+      let msg = `ElevenLabs HTTP ${res.status}`;
+      try {
+        const err = (await res.json()) as { detail?: { message?: string } | string };
+        if (typeof err?.detail === 'string') msg = err.detail;
+        else if (err?.detail?.message) msg = err.detail.message;
+      } catch {
+        // Ignore
+      }
+      throw new Error(msg);
+    }
+
+    const blob = await res.blob();
+    if (blob.size < 300) {
+      throw new Error('File audio ElevenLabs kosong.');
+    }
+    return { blob, source: 'elevenlabs', ext: 'mp3' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function synthesizeWithEdgeTts(params: {
   text: string;
   language: ScriptProject['language'];
@@ -59,6 +115,12 @@ export async function synthesizeWithEdgeTts(params: {
 }): Promise<{ blob: Blob; source: 'edge-tts'; ext: string }> {
   const cleanText = params.text.trim();
   if (!cleanText) throw new Error('Teks narasi kosong.');
+
+  if (cachedBackendTtsAvailable === false) {
+    throw new Error(
+      'Edge TTS Neural memerlukan server Node.js. Pada GitHub Pages statis, gunakan ElevenLabs (API Key), Gemini TTS (Settings), Rekam Mic, atau Web Speech.'
+    );
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 16000);
@@ -76,6 +138,13 @@ export async function synthesizeWithEdgeTts(params: {
       signal: controller.signal,
     });
 
+    if (res.status === 404 || res.status === 405) {
+      cachedBackendTtsAvailable = false;
+      throw new Error(
+        'Edge TTS Neural memerlukan server Node.js. Pada GitHub Pages statis, gunakan ElevenLabs (API Key), Gemini TTS (Settings), Rekam Mic, atau Web Speech.'
+      );
+    }
+
     if (!res.ok) {
       let msg = `Edge TTS HTTP ${res.status}`;
       try {
@@ -91,6 +160,7 @@ export async function synthesizeWithEdgeTts(params: {
     if (blob.size < 300) {
       throw new Error('File audio Edge TTS kosong.');
     }
+    cachedBackendTtsAvailable = true;
     return { blob, source: 'edge-tts', ext: 'mp3' };
   } finally {
     clearTimeout(timer);
@@ -105,12 +175,29 @@ export async function synthesizeWithElevenLabs(params: {
   const cleanText = params.text.trim();
   if (!cleanText) throw new Error('Teks narasi kosong.');
 
+  const chosenVoiceId = params.voiceId || ELEVENLABS_VOICES[0].id;
+  const cleanKey = params.apiKey?.trim() || '';
+
+  // Direct client-side call on static hosts (GitHub Pages) when API key is provided
+  if (cachedBackendTtsAvailable === false) {
+    if (!cleanKey) {
+      throw new Error(
+        'Masukkan ElevenLabs API Key terlebih dahulu untuk menghasilkan suara studio pada situs statis GitHub Pages.'
+      );
+    }
+    return await synthesizeElevenLabsDirect({
+      text: cleanText,
+      voiceId: chosenVoiceId,
+      apiKey: cleanKey,
+    });
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 22000);
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (params.apiKey?.trim()) {
-      headers['x-elevenlabs-api-key'] = params.apiKey.trim();
+    if (cleanKey) {
+      headers['x-elevenlabs-api-key'] = cleanKey;
     }
 
     const res = await fetch('/api/tts/elevenlabs', {
@@ -118,10 +205,24 @@ export async function synthesizeWithElevenLabs(params: {
       headers,
       body: JSON.stringify({
         text: cleanText,
-        voiceId: params.voiceId || ELEVENLABS_VOICES[0].id,
+        voiceId: chosenVoiceId,
       }),
       signal: controller.signal,
     });
+
+    if (res.status === 404 || res.status === 405) {
+      cachedBackendTtsAvailable = false;
+      if (cleanKey) {
+        return await synthesizeElevenLabsDirect({
+          text: cleanText,
+          voiceId: chosenVoiceId,
+          apiKey: cleanKey,
+        });
+      }
+      throw new Error(
+        'Masukkan ElevenLabs API Key di bawah untuk memproses suara langsung dari browser pada GitHub Pages.'
+      );
+    }
 
     if (!res.ok) {
       let msg = `ElevenLabs HTTP ${res.status}`;
@@ -138,6 +239,7 @@ export async function synthesizeWithElevenLabs(params: {
     if (blob.size < 300) {
       throw new Error('File audio ElevenLabs kosong.');
     }
+    cachedBackendTtsAvailable = true;
     return { blob, source: 'elevenlabs', ext: 'mp3' };
   } finally {
     clearTimeout(timer);
@@ -167,11 +269,49 @@ export async function synthesizeFreeSpeechBlob(params: {
         apiKey: params.externalTtsApiKey,
       });
     } catch {
-      // Fall through to free Edge TTS so generation still delivers spoken audio
+      // Fall through so Autopilot still finds a working voice engine
     }
   }
 
-  // 2. Try Gemini TTS if explicitly chosen or Gemini API key is set
+  // 1b. Honor explicit VoiceRSS / HuggingFace direct client-side TTS if key is provided
+  if (params.ttsProvider === 'voicerss' && params.externalTtsApiKey?.trim()) {
+    try {
+      const lang = params.language === 'English' ? 'en-us' : 'id-id';
+      const res = await fetch(
+        `https://api.voicerss.org/?key=${encodeURIComponent(
+          params.externalTtsApiKey.trim()
+        )}&hl=${lang}&c=MP3&f=44khz_16bit_stereo&src=${encodeURIComponent(cleanText)}`
+      );
+      if (res.ok && (res.headers.get('content-type') || '').includes('audio')) {
+        const blob = await res.blob();
+        if (blob.size > 300) return { blob, source: 'external-tts', ext: 'mp3' };
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  if (params.ttsProvider === 'huggingface' && params.externalTtsApiKey?.trim()) {
+    try {
+      const hfModel = params.language === 'English' ? 'facebook/mms-tts-eng' : 'facebook/mms-tts-ind';
+      const res = await fetch(`https://router.huggingface.co/hf-inference/models/${hfModel}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.externalTtsApiKey.trim()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ inputs: cleanText }),
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 300) return { blob, source: 'external-tts', ext: 'flac' };
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  // 2. Try Gemini TTS immediately if explicitly chosen
   if (params.ttsProvider === 'gemini-tts' && params.geminiApiKey?.trim()) {
     try {
       const gemBlob = await tryGeminiFreeTts({
@@ -186,53 +326,75 @@ export async function synthesizeFreeSpeechBlob(params: {
     }
   }
 
-  // 3. Natural Neural Edge TTS (free, zero API key needed)
-  try {
-    return await synthesizeWithEdgeTts({
-      text: cleanText,
-      language: params.language,
-      voice: params.edgeVoice,
-      rate: params.rate,
-      pitch: params.pitch,
-    });
-  } catch {
-    // Fall through to unified /api/tts endpoint
-  }
-
-  // 4. Unified 0-quota server-side TTS synthesis (/api/tts)
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 14000);
-    const res = await fetch('/api/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+  // 3. Natural Neural Edge TTS (when Express server is available)
+  if (cachedBackendTtsAvailable !== false && params.ttsProvider !== 'webspeech') {
+    try {
+      return await synthesizeWithEdgeTts({
         text: cleanText,
         language: params.language,
         voice: params.edgeVoice,
         rate: params.rate,
         pitch: params.pitch,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+      });
+    } catch {
+      // Fall through
+    }
+  }
 
-    if (res.ok) {
-      const ct = res.headers.get('content-type') || '';
-      if (ct.includes('audio')) {
-        const blob = await res.blob();
-        if (blob.size > 200) {
-          const prov = res.headers.get('x-tts-provider');
-          return {
-            blob,
-            source: prov === 'edge-tts' ? 'edge-tts' : 'free-tts',
-            ext: 'mp3',
-          };
+  // 4. Unified server-side TTS synthesis (/api/tts)
+  if (cachedBackendTtsAvailable !== false && params.ttsProvider !== 'webspeech') {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 14000);
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: cleanText,
+          language: params.language,
+          voice: params.edgeVoice,
+          rate: params.rate,
+          pitch: params.pitch,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (res.status === 404 || res.status === 405) {
+        cachedBackendTtsAvailable = false;
+      } else if (res.ok) {
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('audio')) {
+          const blob = await res.blob();
+          if (blob.size > 200) {
+            const prov = res.headers.get('x-tts-provider');
+            cachedBackendTtsAvailable = true;
+            return {
+              blob,
+              source: prov === 'edge-tts' ? 'edge-tts' : 'free-tts',
+              ext: 'mp3',
+            };
+          }
         }
       }
+    } catch {
+      // Static hosting fallback
     }
-  } catch {
-    // Static hosting fallback: return null so Web Speech sync handles speaker playback
+  }
+
+  // 5. On static hosts (e.g. GitHub Pages without Node backend), auto-use Gemini Free TTS if Gemini key is set
+  if (params.geminiApiKey?.trim() && params.ttsProvider !== 'webspeech') {
+    try {
+      const gemBlob = await tryGeminiFreeTts({
+        apiKey: params.geminiApiKey,
+        text: cleanText,
+      });
+      if (gemBlob && gemBlob.size > 400) {
+        return { blob: gemBlob, source: 'gemini-tts', ext: 'wav' };
+      }
+    } catch {
+      // Fall through to Web Speech speaker sync
+    }
   }
 
   return null;

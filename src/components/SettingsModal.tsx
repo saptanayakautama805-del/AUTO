@@ -233,6 +233,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <option value="voicerss">VoiceRSS Free Tier (350 req/hari)</option>
                   <option value="huggingface">Hugging Face Router (Free Token)</option>
                 </select>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-[#9AA4B2]">
+                  Di GitHub Pages statis, ElevenLabs (API Key), Gemini TTS, VoiceRSS, Hugging Face, dan Web Speech berjalan 100% langsung di browser; Edge TTS tanpa key aktif pada mode server Node.js.
+                </p>
               </div>
 
               <div>

@@ -569,7 +569,7 @@
   async function tryFreeGeminiTts(text) {
     const key = state.config.geminiApiKey.trim();
     if (!key || !text.trim()) return null;
-    const models = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
+    const models = ['gemini-2.5-flash-preview-tts'];
     for (let i = 0; i < models.length; i++) {
       try {
         const res = await fetch(
@@ -845,6 +845,96 @@
     });
   }
 
+  function computeWordTimingsStatic(narration, durationSec, audioBuffer) {
+    const words = String(narration || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const safeDur = Math.max(0.5, durationSec);
+    const weights = words.map(function (word) {
+      const cleanLen = word.replace(/[^a-zA-Z0-9\u00C0-\u024F]/g, '').length;
+      let pause = 0;
+      if (/[,;:]$/.test(word)) pause = 1.6;
+      else if (/[.!?]$/.test(word)) pause = 2.8;
+      return Math.max(1.15, cleanLen * 0.7 + 0.55) + pause;
+    });
+    const totalW = weights.reduce(function (a, b) { return a + b; }, 0) || words.length;
+
+    if (audioBuffer && audioBuffer.duration > 0.25) {
+      const binsPerSec = 50;
+      const totalBins = Math.max(8, Math.ceil(audioBuffer.duration * binsPerSec));
+      const ch = audioBuffer.getChannelData(0);
+      const step = Math.max(1, Math.floor(ch.length / totalBins));
+      const env = [];
+      for (let b = 0; b < totalBins; b++) {
+        const s = b * step;
+        const e = Math.min(ch.length, s + step);
+        let sq = 0;
+        for (let i = s; i < e; i++) sq += ch[i] * ch[i];
+        env.push(Math.min(1, Math.sqrt(sq / Math.max(1, e - s)) * 3.8));
+      }
+      const sorted = env.slice().sort(function (a, b) { return a - b; });
+      const peak = sorted[Math.floor(sorted.length * 0.92)] || 0.25;
+      const floor = sorted[Math.floor(sorted.length * 0.15)] || 0.02;
+      const thresh = Math.max(0.035, floor + (peak - floor) * 0.14);
+      const cdf = [0];
+      let acc = 0;
+      for (let i = 0; i < env.length; i++) {
+        acc += env[i] >= thresh ? 0.14 + env[i] : 0.04;
+        cdf.push(acc);
+      }
+      if (acc > 0) {
+        const norm = cdf.map(function (v) { return v / acc; });
+        const binDur = safeDur / env.length;
+        const mapRatio = function (ratio) {
+          const r = Math.max(0, Math.min(1, ratio));
+          if (r <= 0) return 0;
+          if (r >= 1) return safeDur;
+          let lo = 0;
+          let hi = norm.length - 1;
+          while (lo < hi - 1) {
+            const mid = (lo + hi) >> 1;
+            if (norm[mid] <= r) lo = mid;
+            else hi = mid;
+          }
+          const span = Math.max(1e-6, norm[hi] - norm[lo]);
+          const frac = Math.max(0, Math.min(1, (r - norm[lo]) / span));
+          return (lo + frac) * binDur;
+        };
+        let curW = 0;
+        return words.map(function (word, idx) {
+          const sr = curW / totalW;
+          curW += weights[idx];
+          const er = curW / totalW;
+          const st = mapRatio(sr);
+          const en = Math.max(st + 0.08, mapRatio(er));
+          return { word: word, startSec: st, endSec: en };
+        });
+      }
+    }
+
+    let curW = 0;
+    return words.map(function (word, idx) {
+      const st = (curW / totalW) * safeDur;
+      curW += weights[idx];
+      const en = (curW / totalW) * safeDur;
+      return { word: word, startSec: st, endSec: en };
+    });
+  }
+
+  function drawRoundedRectPathStatic(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
   async function renderVideoCanvas(canvasEl, onProg, unlockedCtx) {
     const ratio = state.project.aspectRatio;
     const w = ratio === '16:9' ? 1280 : 720;
@@ -852,6 +942,16 @@
     canvasEl.width = w;
     canvasEl.height = h;
     const ctx = canvasEl.getContext('2d');
+
+    const prevBuf = document.createElement('canvas');
+    prevBuf.width = w;
+    prevBuf.height = h;
+    const prevCtx = prevBuf.getContext('2d');
+
+    const currBuf = document.createElement('canvas');
+    currBuf.width = w;
+    currBuf.height = h;
+    const currCtx = currBuf.getContext('2d');
 
     const audioCtx = unlockedCtx && unlockedCtx.state !== 'closed' ? unlockedCtx : new AudioContext();
     const audioDest = audioCtx.createMediaStreamDestination();
@@ -879,7 +979,8 @@
         } catch {}
       }
       const dur = ab ? Math.max(1.5, ab.duration) : Math.max(2, s.audioDurationSec || s.durationSec || 5);
-      prepared.push({ scene: s, index: i, img: img, ab: ab, durationSec: dur, startSec: cursor, endSec: cursor + dur });
+      const wordTimings = computeWordTimingsStatic(s.narration, dur, ab);
+      prepared.push({ scene: s, index: i, img: img, ab: ab, wordTimings: wordTimings, durationSec: dur, startSec: cursor, endSec: cursor + dur });
       cursor += dur;
     }
 
@@ -950,21 +1051,23 @@
 
       rec.start(250);
 
-      function drawItem(it, prog) {
+      function drawItemTo(targetCtx, it, prog) {
+        targetCtx.fillStyle = '#0B0E14';
+        targetCtx.fillRect(0, 0, w, h);
         if (it.img) {
           const ir = it.img.naturalWidth / Math.max(1, it.img.naturalHeight);
           const cr = w / h;
           const bw = ir > cr ? h * ir : w;
           const bh = ir > cr ? h : w / ir;
-          const sc = 1 + prog * 0.08;
-          ctx.drawImage(it.img, (w - bw * sc) / 2, (h - bh * sc) / 2, bw * sc, bh * sc);
-          const bs = ctx.createLinearGradient(0, h * 0.68, 0, h);
+          const sc = 1.02 + Math.min(1.2, prog) * 0.08;
+          targetCtx.drawImage(it.img, (w - bw * sc) / 2, (h - bh * sc) / 2, bw * sc, bh * sc);
+          const bs = targetCtx.createLinearGradient(0, h * 0.65, 0, h);
           bs.addColorStop(0, 'rgba(11,14,20,0)');
-          bs.addColorStop(1, 'rgba(11,14,20,0.55)');
-          ctx.fillStyle = bs;
-          ctx.fillRect(0, h * 0.68, w, h * 0.32);
+          bs.addColorStop(1, 'rgba(11,14,20,0.6)');
+          targetCtx.fillStyle = bs;
+          targetCtx.fillRect(0, h * 0.65, w, h * 0.35);
         } else {
-          drawProceduralScene(ctx, it.scene, it.index, w, h, prog);
+          drawProceduralScene(targetCtx, it.scene, it.index, w, h, prog);
         }
       }
 
@@ -979,12 +1082,42 @@
         let idx = prepared.findIndex(function (p) { return elapsed >= p.startSec && elapsed < p.endSec; });
         if (idx === -1) idx = prepared.length - 1;
         const cur = prepared[idx];
+        const prevSc = idx > 0 ? prepared[idx - 1] : null;
         const scElapsed = Math.max(0, elapsed - cur.startSec);
         const prog = Math.min(1, scElapsed / Math.max(0.1, cur.durationSec));
+        const transSec = prevSc ? Math.min(0.55, Math.min(cur.durationSec, prevSc.durationSec) * 0.42) : 0;
+        const isTrans = Boolean(prevSc) && scElapsed < transSec;
+        let subAlpha = 1;
 
         ctx.fillStyle = '#0B0E14';
         ctx.fillRect(0, 0, w, h);
-        drawItem(cur, prog);
+
+        if (isTrans && prevSc && prevCtx && currCtx) {
+          const rawT = Math.min(1, Math.max(0, scElapsed / Math.max(0.01, transSec)));
+          const fadeEase = 0.5 - 0.5 * Math.cos(Math.PI * rawT);
+          const slideEase = rawT < 0.5 ? 8 * rawT * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 4) / 2;
+          subAlpha = Math.min(1, rawT * 1.65);
+
+          drawItemTo(prevCtx, prevSc, 1 + scElapsed / Math.max(2, prevSc.durationSec));
+          drawItemTo(currCtx, cur, prog);
+
+          if ((idx - 1) % 2 === 1) {
+            // Smooth parallax slide-left
+            ctx.drawImage(prevBuf, -w * 0.28 * slideEase, 0);
+            ctx.fillStyle = 'rgba(11,14,20,' + (0.36 * slideEase).toFixed(3) + ')';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(currBuf, w * (1 - slideEase), 0);
+          } else {
+            // Smooth opaque crossfade (no black dip)
+            ctx.drawImage(prevBuf, 0, 0);
+            ctx.save();
+            ctx.globalAlpha = fadeEase;
+            ctx.drawImage(currBuf, 0, 0);
+            ctx.restore();
+          }
+        } else {
+          drawItemTo(ctx, cur, prog);
+        }
 
         // Corner scene badge
         ctx.save();
@@ -993,7 +1126,8 @@
         const tagTxt = String(idx + 1).padStart(2, '0') + '/' + String(prepared.length).padStart(2, '0') + ' · ' + String(cur.scene.title || 'ADEGAN').slice(0, 22).toUpperCase();
         const tw = ctx.measureText(tagTxt).width;
         ctx.fillStyle = 'rgba(11,14,20,0.72)';
-        ctx.fillRect(w * 0.045, h * 0.032, Math.min(w * 0.7, tw + tagFs * 1.6), tagFs * 1.9);
+        drawRoundedRectPathStatic(ctx, w * 0.045, h * 0.032, Math.min(w * 0.7, tw + tagFs * 1.6), tagFs * 1.9, 8);
+        ctx.fill();
         ctx.fillStyle = 'rgba(255,255,255,0.9)';
         ctx.textAlign = 'left';
         ctx.fillText(tagTxt, w * 0.045 + tagFs * 0.8, h * 0.032 + tagFs * 1.3);
@@ -1003,7 +1137,8 @@
         if (elapsed <= 3.5 && state.project.hookHeadline) {
           const fs = Math.max(20, Math.round(Math.min(w, h) * 0.042));
           ctx.fillStyle = '#E5484D';
-          ctx.fillRect(w * 0.08, h * 0.08, w * 0.84, fs * 2.1);
+          drawRoundedRectPathStatic(ctx, w * 0.08, h * 0.08, w * 0.84, fs * 2.1, 10);
+          ctx.fill();
           ctx.fillStyle = '#FFFFFF';
           ctx.font = '700 ' + fs + 'px sans-serif';
           ctx.textAlign = 'center';
@@ -1014,36 +1149,105 @@
         if (idx === prepared.length - 1 && state.project.ctaText) {
           const fs = Math.max(16, Math.round(Math.min(w, h) * 0.03));
           ctx.fillStyle = 'rgba(11,14,20,0.88)';
-          ctx.fillRect(w * 0.08, h * 0.12, w * 0.84, fs * 2.1);
+          drawRoundedRectPathStatic(ctx, w * 0.08, h * 0.12, w * 0.84, fs * 2.1, 10);
+          ctx.fill();
           ctx.strokeStyle = '#E5484D';
           ctx.lineWidth = 2;
-          ctx.strokeRect(w * 0.08, h * 0.12, w * 0.84, fs * 2.1);
+          ctx.stroke();
           ctx.fillStyle = '#FFFFFF';
           ctx.font = '600 ' + fs + 'px sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText('SUBSCRIBE · ' + state.project.ctaText, w / 2, h * 0.12 + fs * 1.35);
         }
 
-        // Kinetic captions
-        if (cur.scene.narration) {
-          const words = cur.scene.narration.trim().split(/\s+/);
-          const chunkSize = w < h ? 7 : 12;
-          const totalC = Math.max(1, Math.ceil(words.length / chunkSize));
-          const cIdx = Math.min(totalC - 1, Math.floor(prog * totalC));
-          const txt = words.slice(cIdx * chunkSize, (cIdx + 1) * chunkSize).join(' ');
-          const fs = Math.max(20, Math.round(Math.min(w, h) * 0.036));
-          ctx.font = '700 ' + fs + 'px sans-serif';
-          ctx.textAlign = 'center';
-          const lines = wrapLines(ctx, txt, w * 0.84).slice(0, 3);
-          const lh = fs * 1.32;
-          const boxH = lines.length * lh + fs;
-          const boxY = w < h ? h * 0.62 - boxH / 2 : h - boxH - h * 0.065;
-          ctx.fillStyle = 'rgba(11,14,20,0.82)';
-          ctx.fillRect(w * 0.06, boxY, w * 0.88, boxH);
-          ctx.fillStyle = '#F8FAFC';
-          lines.forEach(function (l, i) {
-            ctx.fillText(l, w / 2, boxY + fs * 0.8 + i * lh);
+        // Karaoke word-by-word captions synced to audio timing
+        if (cur.scene.narration && subAlpha > 0.02) {
+          const wt = cur.wordTimings || [];
+          const allW = wt.length ? wt.map(function (t) { return t.word; }) : cur.scene.narration.trim().split(/\s+/);
+          let activeIdx = 0;
+          let activeProg = 0.5;
+          if (wt.length) {
+            activeIdx = wt.length - 1;
+            for (let wi = 0; wi < wt.length; wi++) {
+              if (scElapsed < wt[wi].endSec || wi === wt.length - 1) {
+                activeIdx = wi;
+                activeProg = Math.max(0, Math.min(1, (scElapsed - wt[wi].startSec) / Math.max(0.08, wt[wi].endSec - wt[wi].startSec)));
+                break;
+              }
+            }
+          } else {
+            activeIdx = Math.min(allW.length - 1, Math.floor(prog * allW.length));
+          }
+          const cSize = w < h ? 4 : 7;
+          const cStart = Math.floor(activeIdx / cSize) * cSize;
+          const cWords = allW.slice(cStart, cStart + cSize);
+          const fs = Math.max(20, Math.round(Math.min(w, h) * 0.04));
+          ctx.save();
+          ctx.globalAlpha = subAlpha;
+          ctx.font = '800 ' + fs + 'px sans-serif';
+          ctx.textBaseline = 'middle';
+          const spW = ctx.measureText(' ').width + Math.round(fs * 0.08);
+          const maxLineW = w * 0.84;
+          const lines = [];
+          let curLine = [];
+          let curLW = 0;
+          cWords.forEach(function (word, li) {
+            const gIdx = cStart + li;
+            const st = gIdx < activeIdx ? 'spoken' : gIdx === activeIdx ? 'active' : 'upcoming';
+            const ww = ctx.measureText(word).width;
+            if (curLine.length && curLW + spW + ww > maxLineW) {
+              lines.push(curLine);
+              curLine = [{ word: word, state: st, ww: ww }];
+              curLW = ww;
+            } else {
+              curLine.push({ word: word, state: st, ww: ww });
+              curLW += (curLine.length > 1 ? spW : 0) + ww;
+            }
           });
+          if (curLine.length) lines.push(curLine);
+          const disp = lines.slice(0, 2);
+          const lh = fs * 1.4;
+          let widest = 0;
+          disp.forEach(function (ln) {
+            let lw = 0;
+            ln.forEach(function (t, i) { lw += t.ww + (i > 0 ? spW : 0); });
+            widest = Math.max(widest, lw);
+          });
+          const boxW = Math.min(w * 0.92, widest + fs * 1.6);
+          const boxH = disp.length * lh + fs * 0.9;
+          const boxX = (w - boxW) / 2;
+          const boxY = w < h ? h * 0.66 - boxH / 2 : h - boxH - h * 0.06;
+          ctx.fillStyle = 'rgba(11,14,20,0.88)';
+          drawRoundedRectPathStatic(ctx, boxX, boxY, boxW, boxH, 12);
+          ctx.fill();
+
+          disp.forEach(function (ln, li) {
+            let lw = 0;
+            ln.forEach(function (t, i) { lw += t.ww + (i > 0 ? spW : 0); });
+            let cx = w / 2 - lw / 2;
+            const ty = boxY + fs * 0.45 + lh * (li + 0.5);
+            ln.forEach(function (tok, ti) {
+              ctx.textAlign = 'left';
+              if (tok.state === 'active') {
+                const pw = tok.ww + 12;
+                const ph = fs * 1.26;
+                const px = cx - 6;
+                const py = ty - fs * 0.63;
+                ctx.fillStyle = 'rgba(229,72,77,0.34)';
+                drawRoundedRectPathStatic(ctx, px, py, pw, ph, 7);
+                ctx.fill();
+                ctx.fillStyle = '#E5484D';
+                drawRoundedRectPathStatic(ctx, px, py, Math.max(8, pw * (0.2 + 0.8 * activeProg)), ph, 7);
+                ctx.fill();
+                ctx.fillStyle = '#FFFFFF';
+              } else {
+                ctx.fillStyle = tok.state === 'spoken' ? '#FBBF24' : '#E2E8F0';
+              }
+              ctx.fillText(tok.word, cx, ty);
+              cx += tok.ww + (ti < ln.length - 1 ? spW : 0);
+            });
+          });
+          ctx.restore();
         }
 
         if (onProg) onProg(Math.min(99, Math.round((elapsed / totalDur) * 100)), idx, prepared.length);

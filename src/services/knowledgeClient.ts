@@ -237,6 +237,12 @@ async function fetchImageAsDataUrl(imgUrl: string): Promise<string> {
     }
   };
 
+  const isStaticPages =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
+  if (isStaticPages) {
+    return await tryFetch(imgUrl);
+  }
+
   // Prefer local proxy first to avoid CORS/referrer issues, fallback to direct
   const viaProxy = await tryFetch(`/api/image-proxy?url=${encodeURIComponent(imgUrl)}`);
   if (viaProxy) return viaProxy;

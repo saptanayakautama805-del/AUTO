@@ -123,6 +123,99 @@ function computeAudioEnvelope(buffer: AudioBuffer | null, binsPerSec = 24): numb
   return env;
 }
 
+interface WordTiming {
+  word: string;
+  startSec: number;
+  endSec: number;
+}
+
+function estimateWordEffortWeight(word: string): number {
+  const letters = word.replace(/[^a-zA-Z0-9\u00C0-\u024F]/g, '');
+  const baseWeight = Math.max(1.15, letters.length * 0.7 + 0.55);
+  let pauseBonus = 0;
+  if (/[,;:]$/.test(word)) pauseBonus = 1.6;
+  else if (/[.!?]$/.test(word)) pauseBonus = 2.8;
+  else if (/[-–—]$/.test(word)) pauseBonus = 1.2;
+  return baseWeight + pauseBonus;
+}
+
+function computeWordTimingsFromAudio(
+  narration: string,
+  durationSec: number,
+  audioBuffer: AudioBuffer | null
+): WordTiming[] {
+  const words = narration.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const safeDur = Math.max(0.5, durationSec);
+  const wordWeights = words.map(estimateWordEffortWeight);
+  const totalWordWeight = wordWeights.reduce((acc, w) => acc + w, 0) || words.length;
+
+  // Build cumulative voiced-energy CDF from decoded audioBuffer (~50 bins/sec)
+  // so silent breathing/punctuation pauses hold the karaoke cursor instead of drifting ahead.
+  if (audioBuffer && audioBuffer.duration > 0.25) {
+    const binsPerSec = 50;
+    const env = computeAudioEnvelope(audioBuffer, binsPerSec);
+    if (env.length >= 6) {
+      const sorted = [...env].sort((a, b) => a - b);
+      const peak = sorted[Math.floor(sorted.length * 0.92)] || 0.25;
+      const noiseFloor = sorted[Math.floor(sorted.length * 0.15)] || 0.02;
+      const speechThreshold = Math.max(0.035, noiseFloor + (peak - noiseFloor) * 0.14);
+
+      const binWeights = env.map((rms) => (rms >= speechThreshold ? 0.14 + rms : 0.04));
+      const cdf: number[] = [0];
+      let acc = 0;
+      for (let i = 0; i < binWeights.length; i++) {
+        acc += binWeights[i];
+        cdf.push(acc);
+      }
+
+      if (acc > 0) {
+        const normCdf = cdf.map((v) => v / acc);
+        const binDur = safeDur / binWeights.length;
+
+        const mapRatioToSec = (ratio: number): number => {
+          const r = Math.max(0, Math.min(1, ratio));
+          if (r <= 0) return 0;
+          if (r >= 1) return safeDur;
+          // Binary search monotonic CDF
+          let lo = 0;
+          let hi = normCdf.length - 1;
+          while (lo < hi - 1) {
+            const mid = (lo + hi) >> 1;
+            if (normCdf[mid] <= r) lo = mid;
+            else hi = mid;
+          }
+          const span = Math.max(1e-6, normCdf[hi] - normCdf[lo]);
+          const frac = Math.max(0, Math.min(1, (r - normCdf[lo]) / span));
+          return (lo + frac) * binDur;
+        };
+
+        let weightCursor = 0;
+        return words.map((word, idx) => {
+          const w = wordWeights[idx];
+          const startRatio = weightCursor / totalWordWeight;
+          weightCursor += w;
+          const endRatio = weightCursor / totalWordWeight;
+          const startSec = mapRatioToSec(startRatio);
+          const endSec = Math.max(startSec + 0.08, mapRatioToSec(endRatio));
+          return { word, startSec, endSec };
+        });
+      }
+    }
+  }
+
+  // Fallback when no AudioBuffer is baked (e.g. Web Speech mode): syllable + punctuation weighted
+  let weightCursor = 0;
+  return words.map((word, idx) => {
+    const w = wordWeights[idx];
+    const startSec = (weightCursor / totalWordWeight) * safeDur;
+    weightCursor += w;
+    const endSec = (weightCursor / totalWordWeight) * safeDur;
+    return { word, startSec, endSec };
+  });
+}
+
 function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const words = text.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
@@ -590,42 +683,57 @@ function drawSubtitles(
   height: number,
   options: RenderOptions,
   sceneProgress: number,
-  opacity = 1
+  opacity = 1,
+  sceneElapsedSec = 0,
+  wordTimings: WordTiming[] = []
 ) {
   if (!options.showSubtitles || !text.trim() || opacity <= 0.01) return;
 
-  // Punchy short bursts so viewers' eyes stay locked on kinetic captions
-  const allWords = text.trim().split(/\s+/).filter(Boolean);
+  const allWords =
+    wordTimings.length > 0
+      ? wordTimings.map((t) => t.word)
+      : text.trim().split(/\s+/).filter(Boolean);
   if (allWords.length === 0) return;
 
-  const chunkSize = width < height ? 4 : 7;
-  const chunks: string[][] = [];
-  for (let i = 0; i < allWords.length; i += chunkSize) {
-    chunks.push(allWords.slice(i, i + chunkSize));
-  }
+  // Resolve exact active word index & within-word progress from audio-synced word timings
+  let activeWordGlobalIdx = 0;
+  let activeWordProgress = 0.5;
 
-  // Weight progress by character count across chunks so active chunk matches speaking pace
-  const totalChars = allWords.reduce((sum, w) => sum + w.length + 1, 0);
-  const targetChar = sceneProgress * totalChars;
-  let charCursor = 0;
-  let activeChunkIdx = 0;
-  let chunkLocalProgress = 0;
-
-  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-    const chunkChars = chunks[cIdx].reduce((sum, w) => sum + w.length + 1, 0);
-    if (targetChar <= charCursor + chunkChars || cIdx === chunks.length - 1) {
-      activeChunkIdx = cIdx;
-      chunkLocalProgress = Math.max(0, Math.min(0.999, (targetChar - charCursor) / Math.max(1, chunkChars)));
-      break;
+  if (wordTimings.length > 0) {
+    let foundIdx = wordTimings.length - 1;
+    for (let i = 0; i < wordTimings.length; i++) {
+      if (sceneElapsedSec < wordTimings[i].endSec || i === wordTimings.length - 1) {
+        foundIdx = i;
+        break;
+      }
     }
-    charCursor += chunkChars;
+    activeWordGlobalIdx = foundIdx;
+    const activeTiming = wordTimings[foundIdx];
+    const wDur = Math.max(0.08, activeTiming.endSec - activeTiming.startSec);
+    activeWordProgress = Math.max(
+      0,
+      Math.min(1, (sceneElapsedSec - activeTiming.startSec) / wDur)
+    );
+  } else {
+    const totalChars = allWords.reduce((sum, w) => sum + w.length + 1, 0);
+    const targetChar = sceneProgress * totalChars;
+    let charCursor = 0;
+    for (let i = 0; i < allWords.length; i++) {
+      const len = allWords[i].length + 1;
+      if (targetChar <= charCursor + len || i === allWords.length - 1) {
+        activeWordGlobalIdx = i;
+        activeWordProgress = Math.max(0, Math.min(1, (targetChar - charCursor) / Math.max(1, len)));
+        break;
+      }
+      charCursor += len;
+    }
   }
 
-  const chunkWords = chunks[activeChunkIdx];
-  const activeWordIdx = Math.min(
-    chunkWords.length - 1,
-    Math.floor(chunkLocalProgress * chunkWords.length)
-  );
+  // Punchy short bursts so viewers' eyes stay locked on kinetic karaoke captions
+  const chunkSize = width < height ? 4 : 7;
+  const activeChunkIdx = Math.floor(activeWordGlobalIdx / chunkSize);
+  const chunkStartIdx = activeChunkIdx * chunkSize;
+  const chunkWords = allWords.slice(chunkStartIdx, chunkStartIdx + chunkSize);
 
   const sizeMultiplier =
     options.subtitleFontSize === 'sm' ? 0.032 : options.subtitleFontSize === 'lg' ? 0.048 : 0.04;
@@ -640,36 +748,56 @@ function drawSubtitles(
   ctx.textBaseline = 'middle';
 
   const maxTextWidth = width * 0.86;
-  const lines: Array<Array<{ word: string; isActive: boolean }>> = [];
-  let currentLine: Array<{ word: string; isActive: boolean }> = [];
+  interface KaraokeWordToken {
+    word: string;
+    state: 'spoken' | 'active' | 'upcoming';
+    progress: number;
+  }
+  const lines: KaraokeWordToken[][] = [];
+  let currentLine: KaraokeWordToken[] = [];
   let currentLineWidth = 0;
-  const spaceW = ctx.measureText(' ').width;
+  const spaceW = ctx.measureText(' ').width + Math.round(fontSize * 0.08);
 
-  chunkWords.forEach((word, wIdx) => {
+  chunkWords.forEach((word, localIdx) => {
+    const globalIdx = chunkStartIdx + localIdx;
+    const state: KaraokeWordToken['state'] =
+      globalIdx < activeWordGlobalIdx
+        ? 'spoken'
+        : globalIdx === activeWordGlobalIdx
+        ? 'active'
+        : 'upcoming';
+    const token: KaraokeWordToken = {
+      word,
+      state,
+      progress: state === 'active' ? activeWordProgress : state === 'spoken' ? 1 : 0,
+    };
     const wWidth = ctx.measureText(word).width;
     if (currentLine.length > 0 && currentLineWidth + spaceW + wWidth > maxTextWidth) {
       lines.push(currentLine);
-      currentLine = [{ word, isActive: wIdx === activeWordIdx }];
+      currentLine = [token];
       currentLineWidth = wWidth;
     } else {
-      currentLine.push({ word, isActive: wIdx === activeWordIdx });
+      currentLine.push(token);
       currentLineWidth += (currentLine.length > 1 ? spaceW : 0) + wWidth;
     }
   });
   if (currentLine.length > 0) lines.push(currentLine);
 
   const displayLines = lines.slice(0, 2);
-  const lineHeight = fontSize * 1.35;
-  const paddingX = Math.round(fontSize * 0.8);
-  const paddingY = Math.round(fontSize * 0.45);
+  const lineHeight = fontSize * 1.42;
+  const paddingX = Math.round(fontSize * 0.85);
+  const paddingY = Math.round(fontSize * 0.48);
 
   let widest = 0;
   displayLines.forEach((line) => {
-    const str = line.map((item) => item.word).join(' ');
-    widest = Math.max(widest, ctx.measureText(str).width);
+    let lw = 0;
+    line.forEach((tok, idx) => {
+      lw += ctx.measureText(tok.word).width + (idx > 0 ? spaceW : 0);
+    });
+    widest = Math.max(widest, lw);
   });
 
-  const boxW = Math.min(width * 0.92, widest + paddingX * 2);
+  const boxW = Math.min(width * 0.94, widest + paddingX * 2);
   const boxH = displayLines.length * lineHeight + paddingY * 2;
   const boxX = (width - boxW) / 2;
   const boxY =
@@ -677,31 +805,65 @@ function drawSubtitles(
       ? Math.round(height * 0.68 - boxH / 2)
       : height - boxH - Math.round(height * 0.06);
 
-  ctx.fillStyle = 'rgba(11, 14, 20, 0.85)';
-  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 12);
+  ctx.fillStyle = 'rgba(11, 14, 20, 0.88)';
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 14);
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
   displayLines.forEach((line, lIdx) => {
-    const fullLineText = line.map((w) => w.word).join(' ');
-    const lineW = ctx.measureText(fullLineText).width;
+    let lineW = 0;
+    const widths = line.map((tok) => {
+      const w = ctx.measureText(tok.word).width;
+      lineW += w;
+      return w;
+    });
+    lineW += Math.max(0, line.length - 1) * spaceW;
+
     let cursorX = width / 2 - lineW / 2;
     const ty = boxY + paddingY + lineHeight * (lIdx + 0.5);
 
     line.forEach((item, iIdx) => {
-      const wW = ctx.measureText(item.word).width;
+      const wW = widths[iIdx];
       ctx.textAlign = 'left';
-      if (item.isActive) {
-        // Highlighted active karaoke word
-        ctx.fillStyle = '#E5484D';
-        drawRoundedRect(ctx, cursorX - 5, ty - fontSize * 0.62, wW + 10, fontSize * 1.24, 6);
+
+      if (item.state === 'active') {
+        const pillX = cursorX - 7;
+        const pillY = ty - fontSize * 0.65;
+        const pillW = wW + 14;
+        const pillH = fontSize * 1.3;
+
+        // Soft glowing base pill + smooth left-to-right karaoke sweep fill
+        ctx.fillStyle = 'rgba(229, 72, 77, 0.34)';
+        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 8);
         ctx.fill();
+
+        const sweepW = Math.max(8, pillW * (0.18 + 0.82 * item.progress));
+        ctx.save();
+        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 8);
+        ctx.clip();
+        const kGrad = ctx.createLinearGradient(pillX, 0, pillX + pillW, 0);
+        kGrad.addColorStop(0, '#E5484D');
+        kGrad.addColorStop(1, '#F59E0B');
+        ctx.fillStyle = kGrad;
+        ctx.fillRect(pillX, pillY, sweepW, pillH);
+        ctx.restore();
+
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+        ctx.lineWidth = 1.5;
+        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 8);
+        ctx.stroke();
+
         ctx.fillStyle = '#FFFFFF';
+      } else if (item.state === 'spoken') {
+        // Words already spoken stay lit in warm amber-gold
+        ctx.fillStyle = '#FBBF24';
       } else {
-        ctx.fillStyle = '#F1F5F9';
+        // Upcoming words stay crisp & legible
+        ctx.fillStyle = '#E2E8F0';
       }
+
       ctx.fillText(item.word, cursorX, ty);
       cursorX += wW + (iIdx < line.length - 1 ? spaceW : 0);
     });
@@ -965,6 +1127,7 @@ export async function renderVideoInBrowser(params: {
     video: HTMLVideoElement | null;
     audioBuffer: AudioBuffer | null;
     envelope: number[];
+    wordTimings: WordTiming[];
     durationSec: number;
     startSec: number;
     endSec: number;
@@ -1017,6 +1180,7 @@ export async function renderVideoInBrowser(params: {
       : Math.max(2.0, Math.min(s.audioDurationSec || s.durationSec || wordBasedSec, wordBasedSec + 1.2));
 
     const envelope = computeAudioEnvelope(audioBuffer, 24);
+    const wordTimings = computeWordTimingsFromAudio(s.narration, durationSec, audioBuffer);
 
     prepared.push({
       scene: s,
@@ -1025,6 +1189,7 @@ export async function renderVideoInBrowser(params: {
       video: vid,
       audioBuffer,
       envelope,
+      wordTimings,
       durationSec,
       startSec: timelineCursor,
       endSec: timelineCursor + durationSec,
@@ -1435,8 +1600,18 @@ export async function renderVideoInBrowser(params: {
         drawSubscribeCta(ctx, params.options.ctaText, width, height);
       }
 
-      // Kinetic karaoke word-by-word captions (fades gently in during transition)
-      drawSubtitles(ctx, current.scene.narration, width, height, params.options, sceneProgress, subtitleOpacity);
+      // Kinetic karaoke word-by-word captions synced to voice audio envelope
+      drawSubtitles(
+        ctx,
+        current.scene.narration,
+        width,
+        height,
+        params.options,
+        sceneProgress,
+        subtitleOpacity,
+        sceneElapsed,
+        current.wordTimings
+      );
 
       // Gentle 0.25s opening fade-in and 0.30s closing fade-out when transitions are active
       if (configuredStyle !== 'none') {

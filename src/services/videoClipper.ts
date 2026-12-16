@@ -79,6 +79,12 @@ export async function transcodeVideoViaServerFallback(file: File): Promise<Blob>
     body: file,
   });
 
+  if (res.status === 404 || res.status === 405) {
+    throw new Error(
+      `Konversi otomatis format non-browser (.${ext.toUpperCase()}) memerlukan mode server Node.js. Pada GitHub Pages statis, unggah video MP4, WebM, atau MOV secara langsung (kapasitas hingga ${MAX_BROWSER_NATIVE_VIDEO_GB}–4 GB).`
+    );
+  }
+
   if (!res.ok) {
     let detail = `Gagal mengonversi video (HTTP ${res.status}).`;
     try {
