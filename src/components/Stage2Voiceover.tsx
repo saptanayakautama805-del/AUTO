@@ -46,7 +46,7 @@ interface Stage2VoiceoverProps {
   onNextStage: () => void;
 }
 
-type VoiceEngineTab = 'edge-tts' | 'elevenlabs' | 'webspeech';
+type VoiceEngineTab = 'gemini-tts' | 'elevenlabs' | 'edge-tts' | 'webspeech';
 
 const AUDIO_SOURCE_LABELS: Record<NonNullable<SceneSegment['audioSource']>, string> = {
   'edge-tts': 'Edge TTS Neural',
@@ -68,11 +68,21 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   onNotify,
   onNextStage,
 }) => {
+  const isStaticHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
+
   const initialTab: VoiceEngineTab =
     config.ttsProvider === 'elevenlabs'
       ? 'elevenlabs'
+      : config.ttsProvider === 'gemini-tts'
+      ? 'gemini-tts'
       : config.ttsProvider === 'webspeech'
       ? 'webspeech'
+      : isStaticHost
+      ? config.elevenLabsApiKey.trim()
+        ? 'elevenlabs'
+        : 'gemini-tts'
       : 'edge-tts';
 
   const [activeEngine, setActiveEngine] = useState<VoiceEngineTab>(initialTab);
@@ -82,6 +92,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const [isSyncingEleven, setIsSyncingEleven] = useState(false);
   const [isTestingElevenSample, setIsTestingElevenSample] = useState(false);
   const [showElevenKey, setShowElevenKey] = useState(false);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [speakingSceneId, setSpeakingSceneId] = useState<string | null>(null);
   const [isPreviewingAll, setIsPreviewingAll] = useState(false);
   const [recordingSceneId, setRecordingSceneId] = useState<string | null>(null);
@@ -286,9 +297,34 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const synthesizeSceneWithEngine = async (
     scene: SceneSegment,
     idx: number,
-    engine: 'edge-tts' | 'elevenlabs'
+    engine: 'gemini-tts' | 'edge-tts' | 'elevenlabs'
   ): Promise<SceneSegment | null> => {
     if (!scene.narration.trim()) return scene;
+
+    if (engine === 'gemini-tts') {
+      if (!config.geminiApiKey.trim()) {
+        throw new Error(
+          'Masukkan Gemini API Key gratis (dari aistudio.google.com) terlebih dahulu untuk memakai Gemini AI TTS.'
+        );
+      }
+      const wavBlob = await tryGeminiFreeTts({
+        apiKey: config.geminiApiKey,
+        text: scene.narration,
+      });
+      if (!wavBlob) {
+        throw new Error('Gemini TTS sedang sibuk atau kuota Free Tier sementara tercapai.');
+      }
+      const dataUrl = await blobToDataUrl(wavBlob);
+      const dur = await readAudioDuration(dataUrl);
+      return {
+        ...scene,
+        audioDataUrl: dataUrl,
+        audioFileName: `narasi-${idx + 1}-gemini.wav`,
+        audioDurationSec: dur,
+        durationSec: Math.max(2, Math.ceil(dur)),
+        audioSource: 'gemini-tts',
+      };
+    }
 
     if (engine === 'elevenlabs') {
       const result = await synthesizeWithElevenLabs({
@@ -396,7 +432,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const handleGenerateSingleEngineVoice = async (
     scene: SceneSegment,
     idx: number,
-    engine: 'edge-tts' | 'elevenlabs'
+    engine: 'gemini-tts' | 'edge-tts' | 'elevenlabs'
   ) => {
     if (!scene.narration.trim()) {
       onNotify('warning', 'Narasi segmen masih kosong.');
@@ -410,9 +446,15 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         ...prev,
         scenes: prev.scenes.map((s) => (s.id === scene.id ? updated : s)),
       }));
+      const engineLabel =
+        engine === 'elevenlabs'
+          ? 'ElevenLabs AI'
+          : engine === 'gemini-tts'
+          ? 'Gemini AI TTS'
+          : 'Edge TTS Neural';
       onNotify(
         'success',
-        `Suara natural ${engine === 'elevenlabs' ? 'ElevenLabs AI' : 'Edge TTS Neural'} terpasang pada "${scene.title}".`
+        `Suara natural ${engineLabel} terpasang pada "${scene.title}".`
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal membuat audio narasi.');
@@ -421,17 +463,23 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
   };
 
-  const handleGenerateAllWithEngine = async (engine: 'edge-tts' | 'elevenlabs') => {
+  const handleGenerateAllWithEngine = async (engine: 'gemini-tts' | 'edge-tts' | 'elevenlabs') => {
     if (project.scenes.length === 0) return;
     setIsGeneratingAllVoice(true);
     let successCount = 0;
     let firstError = '';
+    const engineLabel =
+      engine === 'elevenlabs'
+        ? 'ElevenLabs AI'
+        : engine === 'gemini-tts'
+        ? 'Gemini AI TTS'
+        : 'Edge TTS Neural';
     try {
       const updatedScenes: SceneSegment[] = [...project.scenes];
       for (let i = 0; i < updatedScenes.length; i++) {
         const sc = updatedScenes[i];
         setBatchProgressText(
-          `Membuat suara ${engine === 'elevenlabs' ? 'ElevenLabs' : 'Edge Neural'} (${i + 1}/${updatedScenes.length})...`
+          `Membuat suara ${engineLabel} (${i + 1}/${updatedScenes.length})...`
         );
         try {
           const nextSc = await synthesizeSceneWithEngine(sc, i, engine);
@@ -449,7 +497,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       if (successCount > 0) {
         onNotify(
           'success',
-          `Suara ${engine === 'elevenlabs' ? 'ElevenLabs AI' : 'Edge TTS Neural'} berhasil dibuat untuk ${successCount}/${project.scenes.length} segmen!`
+          `Suara ${engineLabel} berhasil dibuat untuk ${successCount}/${project.scenes.length} segmen!`
         );
       } else {
         onNotify('error', firstError || 'Gagal menghasilkan audio TTS.');
@@ -571,8 +619,16 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   };
 
   const attachedCount = project.scenes.filter((s) => Boolean(s.audioDataUrl)).length;
-  const activePerSceneEngine: 'edge-tts' | 'elevenlabs' =
-    activeEngine === 'elevenlabs' ? 'elevenlabs' : 'edge-tts';
+  const activePerSceneEngine: 'gemini-tts' | 'edge-tts' | 'elevenlabs' =
+    activeEngine === 'elevenlabs'
+      ? 'elevenlabs'
+      : activeEngine === 'gemini-tts'
+      ? 'gemini-tts'
+      : isStaticHost
+      ? config.geminiApiKey.trim()
+        ? 'gemini-tts'
+        : 'edge-tts'
+      : 'edge-tts';
 
   return (
     <div className="space-y-8">
@@ -580,7 +636,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         <div>
           <p className="text-xs font-medium text-[#9AA4B2]">Tahap 02 · Voiceover &amp; Neural Text-to-Speech</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-            Suara Narasi AI Natural (Edge TTS &amp; ElevenLabs)
+            Suara Narasi AI Natural (Gemini TTS, ElevenLabs &amp; Edge Neural)
           </h1>
         </div>
         <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
@@ -588,8 +644,10 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           <span aria-hidden="true">·</span>
           <span>
             Mesin aktif:{' '}
-            {activeEngine === 'edge-tts'
-              ? 'Edge Neural (Gratis)'
+            {activeEngine === 'gemini-tts'
+              ? 'Gemini AI TTS (Gratis)'
+              : activeEngine === 'edge-tts'
+              ? 'Edge Neural'
               : activeEngine === 'elevenlabs'
               ? 'ElevenLabs Studio'
               : 'Web Speech'}
@@ -603,14 +661,14 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => handleSelectEngineTab('edge-tts')}
+              onClick={() => handleSelectEngineTab('gemini-tts')}
               className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                activeEngine === 'edge-tts'
+                activeEngine === 'gemini-tts'
                   ? 'bg-[#E5484D] text-white'
                   : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
               }`}
             >
-              Edge TTS Neural (Gratis · Natural)
+              Gemini AI TTS (Gratis · 100% Browser)
             </button>
 
             <button
@@ -623,6 +681,18 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
               }`}
             >
               ElevenLabs AI (Ultra-Natural)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectEngineTab('edge-tts')}
+              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeEngine === 'edge-tts'
+                  ? 'bg-[#E5484D] text-white'
+                  : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              Edge TTS Neural {isStaticHost ? '(Mode Server)' : '(Gratis · Natural)'}
             </button>
 
             <button
@@ -655,7 +725,9 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   <Sparkles className="h-3.5 w-3.5" />
                   {activeEngine === 'elevenlabs'
                     ? 'Generate Semua Suara ElevenLabs'
-                    : 'Generate Semua Suara Edge TTS (Gratis)'}
+                    : activeEngine === 'gemini-tts'
+                    ? 'Generate Semua Suara Gemini AI (Gratis)'
+                    : 'Generate Semua Suara Edge TTS'}
                 </>
               )}
             </button>
@@ -663,11 +735,85 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         </div>
 
         {/* Engine-specific Controls */}
+        {activeEngine === 'gemini-tts' && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#9AA4B2] leading-relaxed">
+              Gemini AI TTS (<code className="font-mono-tabular">gemini-2.5-flash-preview-tts</code>) berjalan 100% langsung di browser maupun GitHub Pages menggunakan Gemini API Key gratis dari Google AI Studio — menghasilkan audio WAV jernih yang langsung tertanam ke file video tanpa server backend.
+            </p>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="stage2-gemini-key" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Gemini API Key (Gratis dari aistudio.google.com)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="stage2-gemini-key"
+                    type={showGeminiKey ? 'text' : 'password'}
+                    value={config.geminiApiKey}
+                    onChange={(e) =>
+                      onUpdateConfig?.((prev) => ({
+                        ...prev,
+                        ttsProvider: 'gemini-tts',
+                        geminiApiKey: e.target.value,
+                      }))
+                    }
+                    placeholder="AIzaSy..."
+                    autoComplete="off"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiKey((v) => !v)}
+                    aria-label={showGeminiKey ? 'Sembunyikan Gemini API Key' : 'Tampilkan Gemini API Key'}
+                    className="shrink-0 rounded-lg border border-white/10 bg-[#0B0E14] px-3 text-[#9AA4B2] hover:text-white"
+                  >
+                    {showGeminiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-end">
+                <div className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs text-[#9AA4B2]">
+                  {config.geminiApiKey.trim() ? (
+                    <span className="text-emerald-300 font-medium">
+                      Siap dipakai di GitHub Pages &amp; browser: audio narasi akan otomatis tertanam ke file video.
+                    </span>
+                  ) : (
+                    <span>
+                      Belum punya key? Masukkan API key gratis dari Google AI Studio di kolom samping atau gunakan tab ElevenLabs / Rekam Mic.
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {activeEngine === 'edge-tts' && (
           <div className="space-y-4">
             <p className="text-xs text-[#9AA4B2]">
-              Microsoft Edge Neural TTS menghasilkan intonasi manusia yang ekspresif dalam Bahasa Indonesia &amp; Inggris tanpa perlu API key atau kuota berbayar, serta langsung tertanam ke dalam file video hasil render.
+              Microsoft Edge Neural TTS menghasilkan intonasi manusia yang ekspresif dalam Bahasa Indonesia &amp; Inggris tanpa perlu API key saat berjalan di server Node.js lokal.
             </p>
+            {isStaticHost && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">
+                Info GitHub Pages Statis: Edge TTS membutuhkan server Node.js. Di situs statis ini, pilih{' '}
+                <button
+                  type="button"
+                  onClick={() => handleSelectEngineTab('gemini-tts')}
+                  className="font-semibold underline hover:text-white"
+                >
+                  Gemini AI TTS (Gratis · 100% Browser)
+                </button>
+                {' '}atau{' '}
+                <button
+                  type="button"
+                  onClick={() => handleSelectEngineTab('elevenlabs')}
+                  className="font-semibold underline hover:text-white"
+                >
+                  ElevenLabs AI
+                </button>
+                , Rekam Mic, atau Upload Audio.
+              </div>
+            )}
             <div className="grid gap-4 md:grid-cols-3">
               <div>
                 <label htmlFor="edge-voice-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
@@ -1040,7 +1186,11 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/50 bg-[#E5484D]/15 px-3 py-2 text-xs font-semibold text-white hover:bg-[#E5484D]/30 disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     {isSynth ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />}
-                    {activePerSceneEngine === 'elevenlabs' ? 'Generate ElevenLabs' : 'Generate Edge TTS'}
+                    {activePerSceneEngine === 'elevenlabs'
+                      ? 'Generate ElevenLabs'
+                      : activePerSceneEngine === 'gemini-tts'
+                      ? 'Generate Gemini TTS'
+                      : 'Generate Edge TTS'}
                   </button>
 
                   <button
@@ -1094,7 +1244,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
               <p className="text-sm leading-relaxed text-[#E6E9EF]">{scene.narration || '(Narasi kosong)'}</p>
 
-              {scene.audioDataUrl && (
+              {scene.audioDataUrl && scene.audioDataUrl !== 'clip-baked-audio' && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] p-3">
                   <audio controls src={scene.audioDataUrl} className="h-9 max-w-full flex-1 min-w-[220px]" />
                   <div className="flex items-center gap-2">
@@ -1115,6 +1265,12 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
+                </div>
+              )}
+
+              {scene.audioDataUrl === 'clip-baked-audio' && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-100">
+                  <span>Audio asli sudah tertanam langsung di dalam video klip hasil Auto-Clipper.</span>
                 </div>
               )}
             </div>

@@ -133,6 +133,12 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+let cachedImageProxyAvailable: boolean | null =
+  typeof window !== 'undefined' &&
+  (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:')
+    ? false
+    : null;
+
 async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, style: VisualStyle): Promise<string | null> {
   const w = aspectRatio === '16:9' ? 1280 : 720;
   const h = aspectRatio === '16:9' ? 720 : 1280;
@@ -144,13 +150,23 @@ async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, styl
   for (let attempt = 0; attempt < 2; attempt++) {
     const seed = Math.floor(Math.random() * 999999) + attempt * 77;
     const rawUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
-    const targets = [`/api/image-proxy?url=${encodeURIComponent(rawUrl)}`, rawUrl];
+    const targets =
+      cachedImageProxyAvailable === false
+        ? [rawUrl]
+        : [`/api/image-proxy?url=${encodeURIComponent(rawUrl)}`, rawUrl];
     for (const target of targets) {
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 16000);
         const res = await fetch(target, { signal: controller.signal });
         clearTimeout(timer);
+        if (target.startsWith('/api/image-proxy')) {
+          if (res.status === 404 || res.status === 405) {
+            cachedImageProxyAvailable = false;
+          } else if (res.ok) {
+            cachedImageProxyAvailable = true;
+          }
+        }
         if (!res.ok) continue;
         const blob = await res.blob();
         if (!blob.type.startsWith('image/') || blob.size < 1500) continue;

@@ -21,6 +21,9 @@
     geminiApiKey: '',
     geminiModel: 'gemini-4-hydrogen',
     googleClientId: '',
+    ttsProvider: 'gemini-tts',
+    elevenLabsApiKey: '',
+    elevenLabsModel: 'eleven_multilingual_v2',
   };
 
   function normalizeFreeGeminiModel(model) {
@@ -48,6 +51,7 @@
     ctaText: 'Subscribe & nyalakan loncengnya',
     musicMood: 'ambient',
     visualStyle: 'Cinematic',
+    transitionStyle: 'auto',
     thumbnailDataUrl: '',
     scenes: [],
   };
@@ -219,11 +223,146 @@
     }
   }
 
+  function openVaultDbStatic() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      try {
+        const req = indexedDB.open('faivs_media_vault_v1', 1);
+        req.onupgradeneeded = function () {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('projectMedia')) {
+            db.createObjectStore('projectMedia', { keyPath: 'projectId' });
+          }
+          if (!db.objectStoreNames.contains('renderedVideos')) {
+            db.createObjectStore('renderedVideos', { keyPath: 'projectId' });
+          }
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { resolve(null); };
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function saveMediaToVaultStatic(proj) {
+    if (!proj || !proj.id) return;
+    const hasAny = Boolean(proj.thumbnailDataUrl) || (proj.scenes || []).some(function (s) {
+      return Boolean(s.imageDataUrl || s.audioDataUrl);
+    });
+    if (!hasAny) return;
+    const db = await openVaultDbStatic();
+    if (!db) return;
+    const scenesMedia = {};
+    (proj.scenes || []).forEach(function (s) {
+      if (s.imageDataUrl || s.audioDataUrl) {
+        scenesMedia[s.id] = {
+          imageDataUrl: s.imageDataUrl || undefined,
+          audioDataUrl: s.audioDataUrl || undefined,
+        };
+      }
+    });
+    await new Promise(function (res) {
+      try {
+        const tx = db.transaction('projectMedia', 'readwrite');
+        tx.objectStore('projectMedia').put({
+          projectId: proj.id,
+          thumbnailDataUrl: proj.thumbnailDataUrl || undefined,
+          scenesMedia: scenesMedia,
+          updatedAt: new Date().toISOString(),
+        });
+        tx.oncomplete = res;
+        tx.onerror = res;
+      } catch {
+        res();
+      }
+    });
+    db.close();
+  }
+
+  async function hydrateMediaFromVaultStatic(proj) {
+    if (!proj || !proj.id) return proj;
+    const db = await openVaultDbStatic();
+    if (!db) return proj;
+    const rec = await new Promise(function (res) {
+      try {
+        const tx = db.transaction('projectMedia', 'readonly');
+        const req = tx.objectStore('projectMedia').get(proj.id);
+        req.onsuccess = function () { res(req.result || null); };
+        req.onerror = function () { res(null); };
+      } catch {
+        res(null);
+      }
+    });
+    db.close();
+    if (!rec) return proj;
+    return {
+      ...proj,
+      thumbnailDataUrl: proj.thumbnailDataUrl || rec.thumbnailDataUrl || '',
+      scenes: (proj.scenes || []).map(function (s) {
+        const m = rec.scenesMedia && rec.scenesMedia[s.id];
+        return m ? { ...s, imageDataUrl: s.imageDataUrl || m.imageDataUrl, audioDataUrl: s.audioDataUrl || m.audioDataUrl } : s;
+      }),
+    };
+  }
+
+  async function saveRenderToVaultStatic(projId, resObj) {
+    if (!projId || !resObj || !resObj.blob) return;
+    const db = await openVaultDbStatic();
+    if (!db) return;
+    await new Promise(function (res) {
+      try {
+        const tx = db.transaction('renderedVideos', 'readwrite');
+        tx.objectStore('renderedVideos').put({
+          projectId: projId,
+          blob: resObj.blob,
+          mimeType: resObj.mimeType,
+          durationSec: resObj.durationSec,
+          sizeBytes: resObj.sizeBytes,
+          hasBakedVoice: resObj.hasBakedVoice,
+          updatedAt: new Date().toISOString(),
+        });
+        tx.oncomplete = res;
+        tx.onerror = res;
+      } catch {
+        res();
+      }
+    });
+    db.close();
+  }
+
+  async function loadRenderFromVaultStatic(projId) {
+    if (!projId) return null;
+    const db = await openVaultDbStatic();
+    if (!db) return null;
+    const rec = await new Promise(function (res) {
+      try {
+        const tx = db.transaction('renderedVideos', 'readonly');
+        const req = tx.objectStore('renderedVideos').get(projId);
+        req.onsuccess = function () { res(req.result || null); };
+        req.onerror = function () { res(null); };
+      } catch {
+        res(null);
+      }
+    });
+    db.close();
+    if (!rec || !rec.blob) return null;
+    return {
+      blob: rec.blob,
+      url: URL.createObjectURL(rec.blob),
+      mimeType: rec.mimeType,
+      durationSec: rec.durationSec,
+      sizeBytes: rec.sizeBytes,
+      hasBakedVoice: rec.hasBakedVoice,
+    };
+  }
+
   function saveProject() {
     if (!state.session || !state.session.email) return;
     try {
       const id = state.project.id || createProjectId();
       state.project.id = id;
+      void saveMediaToVaultStatic(state.project);
       const compact = {
         ...state.project,
         id: id,
@@ -593,6 +732,32 @@
       } catch {}
     }
     return null;
+  }
+
+  async function tryElevenLabsTtsStatic(text) {
+    const key = String(state.config.elevenLabsApiKey || '').trim();
+    if (!key || !text.trim()) return null;
+    try {
+      const voiceId = '21m00Tcm4TlvDq8ikWAM';
+      const res = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voiceId, {
+        method: 'POST',
+        headers: {
+          'xi-api-key': key,
+          'Content-Type': 'application/json',
+          Accept: 'audio/mpeg',
+        },
+        body: JSON.stringify({
+          text: text.trim(),
+          model_id: state.config.elevenLabsModel || 'eleven_multilingual_v2',
+          voice_settings: { stability: 0.45, similarity_boost: 0.78, style: 0.32, use_speaker_boost: true },
+        }),
+      });
+      if (!res.ok) return null;
+      const b = await res.blob();
+      return b.size > 300 ? b : null;
+    } catch {
+      return null;
+    }
   }
 
   function blobToDataUrl(blob) {
@@ -1092,7 +1257,7 @@
         ctx.fillStyle = '#0B0E14';
         ctx.fillRect(0, 0, w, h);
 
-        if (isTrans && prevSc && prevCtx && currCtx) {
+        if (isTrans && prevSc && prevCtx && currCtx && state.project.transitionStyle !== 'none') {
           const rawT = Math.min(1, Math.max(0, scElapsed / Math.max(0.01, transSec)));
           const fadeEase = 0.5 - 0.5 * Math.cos(Math.PI * rawT);
           const slideEase = rawT < 0.5 ? 8 * rawT * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 4) / 2;
@@ -1101,14 +1266,33 @@
           drawItemTo(prevCtx, prevSc, 1 + scElapsed / Math.max(2, prevSc.durationSec));
           drawItemTo(currCtx, cur, prog);
 
-          if ((idx - 1) % 2 === 1) {
-            // Smooth parallax slide-left
+          const chosenStyle = state.project.transitionStyle || 'auto';
+          const effStyle = chosenStyle === 'auto'
+            ? (idx % 4 === 1 ? 'slide-left' : idx % 4 === 2 ? 'wipe' : idx % 4 === 3 ? 'slide-up' : 'fade')
+            : chosenStyle;
+
+          if (effStyle === 'slide-left') {
             ctx.drawImage(prevBuf, -w * 0.28 * slideEase, 0);
             ctx.fillStyle = 'rgba(11,14,20,' + (0.36 * slideEase).toFixed(3) + ')';
             ctx.fillRect(0, 0, w, h);
             ctx.drawImage(currBuf, w * (1 - slideEase), 0);
+          } else if (effStyle === 'slide-up') {
+            ctx.drawImage(prevBuf, 0, -h * 0.25 * slideEase);
+            ctx.fillStyle = 'rgba(11,14,20,' + (0.35 * slideEase).toFixed(3) + ')';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(currBuf, 0, h * (1 - slideEase));
+          } else if (effStyle === 'wipe') {
+            ctx.drawImage(prevBuf, 0, 0);
+            const wx = w * slideEase;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, wx, h);
+            ctx.clip();
+            ctx.drawImage(currBuf, 0, 0);
+            ctx.restore();
+            ctx.fillStyle = '#E5484D';
+            ctx.fillRect(Math.max(0, wx - 2), 0, 4, h);
           } else {
-            // Smooth opaque crossfade (no black dip)
             ctx.drawImage(prevBuf, 0, 0);
             ctx.save();
             ctx.globalAlpha = fadeEase;
@@ -1279,6 +1463,7 @@
     $('auto-music').value = state.project.musicMood || 'ambient';
     $('auto-tone').value = state.project.tone || 'Edukatif & Jelas';
     $('auto-lang').value = state.project.language || 'Bahasa Indonesia';
+    if ($('auto-transition')) $('auto-transition').value = state.project.transitionStyle || 'auto';
     if ($('auto-series-name')) $('auto-series-name').value = state.project.seriesName || '';
     if ($('auto-episode-num')) $('auto-episode-num').value = String(state.project.episodeNumber || 1);
 
@@ -1414,11 +1599,19 @@
 
       for (let i = 0; i < state.project.scenes.length; i++) {
         const sc = state.project.scenes[i];
-        if (state.config.geminiApiKey.trim() && sc.narration) {
-          const wav = await tryFreeGeminiTts(sc.narration);
-          if (wav) {
-            sc.audioDataUrl = await blobToDataUrl(wav);
-          }
+        if (!sc.narration) continue;
+        let audioBlob = null;
+        if (state.config.ttsProvider === 'elevenlabs' || (state.config.elevenLabsApiKey && state.config.ttsProvider !== 'webspeech' && !state.config.geminiApiKey)) {
+          audioBlob = await tryElevenLabsTtsStatic(sc.narration);
+        }
+        if (!audioBlob && state.config.geminiApiKey.trim() && state.config.ttsProvider !== 'webspeech') {
+          audioBlob = await tryFreeGeminiTts(sc.narration);
+        }
+        if (!audioBlob && state.config.elevenLabsApiKey && state.config.ttsProvider !== 'webspeech') {
+          audioBlob = await tryElevenLabsTtsStatic(sc.narration);
+        }
+        if (audioBlob) {
+          sc.audioDataUrl = await blobToDataUrl(audioBlob);
         }
       }
 
@@ -1498,6 +1691,7 @@
         },
         unlockedCtx
       );
+      void saveRenderToVaultStatic(state.project.id, state.renderResult);
 
       setStepBadge('render', 'done');
       showNotice('success', 'Selesai! Pilih Simpan ke Perangkat atau Langsung Push ke YouTube.');
@@ -1756,7 +1950,11 @@
       return;
     }
     const title = $('seo-title').value.trim() || state.project.selectedTitle || 'Free AI Video Studio';
-    const desc = ($('seo-description').value.trim() + '\n\n' + $('seo-hashtags').value.trim()).trim();
+    let hashtagsText = $('seo-hashtags').value.trim();
+    if (state.project.aspectRatio === '9:16' && !/#shorts/i.test(title + ' ' + $('seo-description').value + ' ' + hashtagsText)) {
+      hashtagsText = ('#Shorts ' + hashtagsText).trim();
+    }
+    const desc = ($('seo-description').value.trim() + '\n\n' + hashtagsText).trim();
     const tags = $('seo-tags').value.split(',').map(function (t) { return t.trim(); }).filter(Boolean);
     const privacy = $('select-privacy').value || 'private';
 
@@ -1789,15 +1987,28 @@
         $('yt-upload-bar').style.width = pct + '%';
       }
     };
-    xhr.onload = function () {
+    xhr.onload = async function () {
       if (xhr.status >= 200 && xhr.status < 300) {
         const out = JSON.parse(xhr.responseText);
+        if (state.project.thumbnailDataUrl && out && out.id) {
+          try {
+            const thumbBlob = await (await fetch(state.project.thumbnailDataUrl)).blob();
+            await fetch('https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=' + encodeURIComponent(out.id), {
+              method: 'POST',
+              headers: {
+                Authorization: 'Bearer ' + state.youtubeToken,
+                'Content-Type': thumbBlob.type || 'image/jpeg',
+              },
+              body: thumbBlob,
+            });
+          } catch {}
+        }
         const resEl = $('yt-upload-result');
         resEl.innerHTML =
           '<p class="font-semibold text-emerald-200">Berhasil Tayang (' + escapeHtml(privacy) + ')</p>' +
           '<a href="https://youtu.be/' + encodeURIComponent(out.id) + '" target="_blank" rel="noopener noreferrer" class="underline text-white">Buka Video di YouTube</a>';
         resEl.classList.remove('hidden');
-        showNotice('success', 'Video berhasil di-push ke YouTube!');
+        showNotice('success', 'Video & metadata berhasil di-push ke YouTube!');
       } else {
         showNotice('error', 'Upload gagal: HTTP ' + xhr.status);
       }
@@ -1809,6 +2020,8 @@
     $('cfg-gemini-key').value = state.config.geminiApiKey || '';
     $('cfg-gemini-model').value = normalizeFreeGeminiModel(state.config.geminiModel);
     $('cfg-google-client-id').value = state.config.googleClientId || '';
+    if ($('cfg-eleven-key')) $('cfg-eleven-key').value = state.config.elevenLabsApiKey || '';
+    if ($('cfg-tts-provider')) $('cfg-tts-provider').value = state.config.ttsProvider || 'gemini-tts';
     $('origin-display').textContent = window.location.origin;
     $('settings-modal').classList.remove('hidden');
     $('settings-modal').classList.add('flex');
@@ -1933,6 +2146,15 @@
       setView('autopilot');
       showNotice('info', 'Draf "' + state.project.topic + '" dimuat kembali.');
     }
+    void Promise.all([
+      hydrateMediaFromVaultStatic(state.project),
+      loadRenderFromVaultStatic(rec.id),
+    ]).then(function (pair) {
+      if (pair[0]) state.project = pair[0];
+      if (pair[1]) state.renderResult = pair[1];
+      if (state.view === 'editor') renderEditor();
+      if (state.view === 'export') renderExportView();
+    });
   }
 
   function continueSeriesRecord(rec) {
@@ -2124,6 +2346,20 @@
     syncAutopilotInputs();
     updateHeaderYouTubeStatus();
     setView('autopilot');
+    if (state.project && state.project.id) {
+      const targetId = state.project.id;
+      void Promise.all([
+        hydrateMediaFromVaultStatic(state.project),
+        loadRenderFromVaultStatic(targetId),
+      ]).then(function (pair) {
+        if (!state.project || state.project.id !== targetId) return;
+        if (pair[0]) state.project = pair[0];
+        if (pair[1]) state.renderResult = pair[1];
+        if (state.view === 'editor') renderEditor();
+        if (state.view === 'export') renderExportView();
+        renderRecentAutopilotStrip();
+      });
+    }
     showNotice(
       'success',
       state.history.length
@@ -2300,6 +2536,8 @@
       state.config.geminiApiKey = $('cfg-gemini-key').value.trim();
       state.config.geminiModel = $('cfg-gemini-model').value || 'gemini-4-hydrogen';
       state.config.googleClientId = $('cfg-google-client-id').value.trim();
+      if ($('cfg-eleven-key')) state.config.elevenLabsApiKey = $('cfg-eleven-key').value.trim();
+      if ($('cfg-tts-provider')) state.config.ttsProvider = $('cfg-tts-provider').value || 'gemini-tts';
       saveConfig();
       $('settings-modal').classList.add('hidden');
       $('settings-modal').classList.remove('flex');
@@ -2369,6 +2607,9 @@
     $('auto-music').onchange = function (e) { state.project.musicMood = e.target.value; saveProject(); };
     $('auto-tone').onchange = function (e) { state.project.tone = e.target.value; saveProject(); };
     $('auto-lang').onchange = function (e) { state.project.language = e.target.value; saveProject(); };
+    if ($('auto-transition')) {
+      $('auto-transition').onchange = function (e) { state.project.transitionStyle = e.target.value; saveProject(); };
+    }
 
     $('btn-run-autopilot').onclick = runAutopilot;
     $('btn-cancel-autopilot').onclick = function () { if (state.abortFn) state.abortFn(); };
@@ -2408,6 +2649,8 @@
       } catch {}
       state.project.thumbnailDataUrl = await buildHighCtrThumbnail();
       state.renderResult = await renderVideoCanvas($('manual-render-canvas'), undefined, unlockedCtx);
+      void saveRenderToVaultStatic(state.project.id, state.renderResult);
+      saveProject();
       setView('export');
     };
 
@@ -2428,6 +2671,7 @@
     $('btn-regen-thumb').onclick = async function () {
       state.project.thumbnailText = $('export-thumb-text').value;
       state.project.thumbnailDataUrl = await buildHighCtrThumbnail();
+      saveProject();
       renderExportView();
     };
     $('btn-push-youtube').onclick = pushToYouTube;
@@ -2435,6 +2679,18 @@
     renderAuthGate();
     updateHeaderYouTubeStatus();
     setView('autopilot');
+
+    if (state.session && state.project && state.project.id) {
+      void Promise.all([
+        hydrateMediaFromVaultStatic(state.project),
+        loadRenderFromVaultStatic(state.project.id),
+      ]).then(function (pair) {
+        if (pair[0]) state.project = pair[0];
+        if (pair[1]) state.renderResult = pair[1];
+        if (state.view === 'editor') renderEditor();
+        if (state.view === 'export') renderExportView();
+      });
+    }
   }
 
   document.addEventListener('DOMContentLoaded', init);

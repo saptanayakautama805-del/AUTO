@@ -10,7 +10,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { buildAutoTimestamps, generateYouTubeSeoWithGemini } from '../services/geminiClient';
-import { uploadVideoToYouTube } from '../services/youtubeClient';
+import { uploadThumbnailToYouTube, uploadVideoToYouTube } from '../services/youtubeClient';
 import {
   PrivacyStatus,
   RenderResult,
@@ -143,9 +143,18 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
     setUploadResult(null);
 
     try {
+      const hasShortsTag =
+        /(^|\s)#shorts\b/i.test(seo.description) ||
+        /(^|\s)#shorts\b/i.test(seo.title) ||
+        seo.hashtags.some((h) => h.toLowerCase() === '#shorts');
+      const finalHashtags =
+        project.aspectRatio === '9:16' && !hasShortsTag
+          ? ['#Shorts', ...seo.hashtags]
+          : seo.hashtags;
+
       const fullDescription = [
         seo.description.trim(),
-        seo.hashtags.length > 0 ? `\n\n${seo.hashtags.join(' ')}` : '',
+        finalHashtags.length > 0 ? `\n\n${finalHashtags.join(' ')}` : '',
       ]
         .join('')
         .trim();
@@ -167,8 +176,22 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
         },
       });
 
+      let thumbUploaded = false;
+      if (project.thumbnailDataUrl) {
+        thumbUploaded = await uploadThumbnailToYouTube({
+          accessToken: youtubeToken,
+          videoId: res.videoId,
+          imageDataUrl: project.thumbnailDataUrl,
+        }).catch(() => false);
+      }
+
       setUploadResult(res);
-      onNotify('success', `Video berhasil diunggah ke YouTube dengan status ${res.privacyStatus}!`);
+      onNotify(
+        'success',
+        thumbUploaded
+          ? `Video & Thumbnail berhasil diunggah ke YouTube (${res.privacyStatus})!`
+          : `Video berhasil diunggah ke YouTube dengan status ${res.privacyStatus}!`
+      );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal mengunggah video ke YouTube.');
     } finally {

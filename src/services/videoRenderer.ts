@@ -1159,7 +1159,7 @@ export async function renderVideoInBrowser(params: {
     }
 
     let audioBuffer: AudioBuffer | null = null;
-    if (s.audioDataUrl) {
+    if (s.audioDataUrl && s.audioDataUrl !== 'clip-baked-audio') {
       try {
         const resp = await fetch(s.audioDataUrl);
         const arr = await resp.arrayBuffer();

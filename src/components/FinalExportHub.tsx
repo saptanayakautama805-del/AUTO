@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import { generateHighCtrThumbnail } from '../services/videoRenderer';
-import { uploadVideoToYouTube } from '../services/youtubeClient';
+import { uploadThumbnailToYouTube, uploadVideoToYouTube } from '../services/youtubeClient';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 import {
   PrivacyStatus,
@@ -154,9 +154,18 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
     setUploadResult(null);
 
     try {
+      const hasShortsTag =
+        /(^|\s)#shorts\b/i.test(seo.description) ||
+        /(^|\s)#shorts\b/i.test(seo.title) ||
+        seo.hashtags.some((h) => h.toLowerCase() === '#shorts');
+      const finalHashtags =
+        project.aspectRatio === '9:16' && !hasShortsTag
+          ? ['#Shorts', ...seo.hashtags]
+          : seo.hashtags;
+
       const fullDesc = [
         seo.description.trim(),
-        seo.hashtags.length > 0 ? `\n\n${seo.hashtags.join(' ')}` : '',
+        finalHashtags.length > 0 ? `\n\n${finalHashtags.join(' ')}` : '',
       ]
         .join('')
         .trim();
@@ -173,8 +182,26 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
         onProgress: (pct) => setUploadPercent(pct),
       });
 
+      let thumbUploaded = false;
+      if (project.thumbnailDataUrl) {
+        thumbUploaded = await uploadThumbnailToYouTube({
+          accessToken: youtubeToken,
+          videoId: res.videoId,
+          imageDataUrl: project.thumbnailDataUrl,
+        }).catch(() => false);
+      }
+
       setUploadResult(res);
-      onNotify('success', `Video berhasil di-push ke YouTube (${res.privacyStatus})!`);
+      onNotify(
+        'success',
+        thumbUploaded
+          ? `Video & Thumbnail berhasil di-push ke YouTube (${res.privacyStatus})!`
+          : `Video berhasil di-push ke YouTube (${res.privacyStatus})!${
+              project.thumbnailDataUrl
+                ? ' (Catatan: thumbnail kustom memerlukan akun YouTube terverifikasi nomor HP.)'
+                : ''
+            }`
+      );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal push video ke YouTube.');
     } finally {

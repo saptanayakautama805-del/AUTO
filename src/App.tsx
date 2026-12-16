@@ -19,6 +19,13 @@ import { VideoClipperView } from './components/VideoClipperView';
 import { connectYouTubeAccount, disconnectYouTubeAccount } from './services/youtubeClient';
 import { normalizeFreeGeminiModel } from './services/geminiClient';
 import {
+  deleteProjectAssetsFromVault,
+  hydrateProjectMediaFromVault,
+  loadRenderedVideoFromVault,
+  saveProjectMediaToVault,
+  saveRenderedVideoToVault,
+} from './services/mediaStore';
+import {
   NoticeBanner,
   RenderedClipResult,
   RenderResult,
@@ -391,6 +398,67 @@ export default function App() {
     }
   }, [config, userSession?.email]);
 
+  // Hydrate initial active project's media & rendered video from IndexedDB on boot
+  useEffect(() => {
+    const activeId = project.id;
+    if (!userSession?.email || !activeId) return;
+    let cancelled = false;
+
+    const matchingHist = projectHistory.find((x) => x.id === activeId);
+    if (matchingHist?.seo && !seo.title && !seo.description) {
+      setSeo(matchingHist.seo);
+    }
+
+    Promise.all([
+      hydrateProjectMediaFromVault(project),
+      loadRenderedVideoFromVault(activeId),
+    ]).then(([hydratedProj, savedRender]) => {
+      if (cancelled) {
+        if (savedRender?.url) URL.revokeObjectURL(savedRender.url);
+        return;
+      }
+      const hadNewMedia =
+        (hydratedProj.thumbnailDataUrl && !project.thumbnailDataUrl) ||
+        hydratedProj.scenes.some((s, idx) => {
+          const orig = project.scenes[idx];
+          return Boolean(
+            orig &&
+              ((s.imageDataUrl && !orig.imageDataUrl) ||
+                (s.audioDataUrl && !orig.audioDataUrl) ||
+                (s.videoDataUrl && !orig.videoDataUrl))
+          );
+        });
+      if (hadNewMedia) {
+        setProject((curr) =>
+          curr.id === activeId
+            ? {
+                ...curr,
+                thumbnailDataUrl: curr.thumbnailDataUrl || hydratedProj.thumbnailDataUrl,
+                scenes: curr.scenes.map((sc) => {
+                  const m = hydratedProj.scenes.find((hs) => hs.id === sc.id);
+                  return m
+                    ? {
+                        ...sc,
+                        imageDataUrl: sc.imageDataUrl || m.imageDataUrl,
+                        audioDataUrl: sc.audioDataUrl || m.audioDataUrl,
+                        videoDataUrl: sc.videoDataUrl || m.videoDataUrl,
+                      }
+                    : sc;
+                }),
+              }
+            : curr
+        );
+      }
+      if (savedRender) {
+        setRenderResult((curr) => curr ?? savedRender);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userSession?.email]);
+
   useEffect(() => {
     if (!userSession?.email) return;
     const compact = compactProjectForStorage(project);
@@ -399,6 +467,10 @@ export default function App() {
     } catch {
       // Ignore quota exceeded
     }
+
+    const mediaTimer = window.setTimeout(() => {
+      void saveProjectMediaToVault(project);
+    }, 350);
 
     if (compact.topic.trim() || compact.scenes.length > 0) {
       const nowIso = new Date().toISOString();
@@ -421,7 +493,16 @@ export default function App() {
         return next;
       });
     }
+
+    return () => {
+      window.clearTimeout(mediaTimer);
+    };
   }, [project, seo, userSession?.email]);
+
+  useEffect(() => {
+    if (!userSession?.email || !project.id || !renderResult) return;
+    void saveRenderedVideoToVault(project.id, renderResult);
+  }, [renderResult, project.id, userSession?.email]);
 
   const notify = (type: NoticeBanner['type'], message: string) => {
     setNotice({ type, message });
@@ -469,6 +550,19 @@ export default function App() {
           ? `Selamat datang kembali, ${session.email}. ${loadedHistory.length} proyek tersimpan siap dilanjutkan.`
           : `Selamat datang, ${session.email}. Ruang kerja lokal Anda siap digunakan.`,
     });
+
+    if (loadedProject.id) {
+      const targetId = loadedProject.id;
+      void Promise.all([
+        hydrateProjectMediaFromVault(loadedProject),
+        loadRenderedVideoFromVault(targetId),
+      ]).then(([hydratedProj, savedRender]) => {
+        setProject((curr) => (curr.id === targetId ? hydratedProj : curr));
+        if (savedRender) {
+          setRenderResult(savedRender);
+        }
+      });
+    }
   };
 
   const handleLogout = () => {
@@ -504,6 +598,16 @@ export default function App() {
       setViewMode('autopilot');
       notify('info', `Draf proyek "${restored.topic}" dimuat kembali.`);
     }
+
+    void Promise.all([
+      hydrateProjectMediaFromVault(restored),
+      loadRenderedVideoFromVault(record.id),
+    ]).then(([hydratedProj, savedRender]) => {
+      setProject((curr) => (curr.id === record.id ? hydratedProj : curr));
+      if (savedRender) {
+        setRenderResult(savedRender);
+      }
+    });
   };
 
   const handleContinueSeries = (record: SavedProjectRecord) => {
@@ -567,6 +671,7 @@ export default function App() {
 
   const handleDeleteHistoryRecord = (id: string) => {
     if (!userSession?.email) return;
+    void deleteProjectAssetsFromVault(id);
     setProjectHistory((prev) => {
       const next = prev.filter((item) => item.id !== id);
       try {
@@ -576,7 +681,7 @@ export default function App() {
       }
       return next;
     });
-    notify('info', 'Proyek dihapus dari riwayat akun ini.');
+    notify('info', 'Proyek beserta media tersimpannya dihapus dari riwayat akun ini.');
   };
 
   const handleResetKeys = () => {
@@ -624,6 +729,11 @@ export default function App() {
     setRenderResult(clip.render);
     setProject((prev) => ({
       ...prev,
+      id: createProjectId(),
+      seriesName: undefined,
+      episodeNumber: undefined,
+      previousEpisodeSummary: undefined,
+      thumbnailDataUrl: undefined,
       topic: clip.title,
       selectedTitle: clip.title,
       hookHeadline: clip.hookOverlay,
@@ -753,7 +863,7 @@ export default function App() {
               }`}
             >
               <Scissors className="h-3.5 w-3.5" />
-              Auto-Clipper (5 Klip)
+              Auto-Clipper AI
             </button>
 
             <button
@@ -871,7 +981,7 @@ export default function App() {
             }`}
           >
             <Scissors className="h-3 w-3" />
-            Auto-Clipper (5 Klip)
+            Auto-Clipper AI
           </button>
           <button
             type="button"
@@ -1038,6 +1148,7 @@ export default function App() {
               <Stage4Assembly
                 project={project}
                 config={config}
+                voiceSettings={voiceSettings}
                 renderResult={renderResult}
                 onUpdateProject={setProject}
                 onSetRenderResult={setRenderResult}

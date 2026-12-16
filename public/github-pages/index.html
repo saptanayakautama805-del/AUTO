@@ -443,6 +443,17 @@
                     <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
                   </select>
                 </div>
+                <div>
+                  <label for="auto-transition" class="mb-2 block text-xs font-medium text-[#9AA4B2]">Transisi Antar Adegan</label>
+                  <select id="auto-transition" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none">
+                    <option value="auto" selected>Otomatis Dinamis (Fade + Slide + Wipe)</option>
+                    <option value="fade">Smooth Fade (Crossfade Halus)</option>
+                    <option value="slide-left">Slide Horizontal</option>
+                    <option value="slide-up">Slide Vertikal (Shorts)</option>
+                    <option value="wipe">Dynamic Wipe</option>
+                    <option value="none">Cut Langsung</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -714,6 +725,20 @@
             <label for="cfg-google-client-id" class="mb-1.5 block text-sm font-medium text-[#E6E9EF]">Google OAuth 2.0 Client ID (Upload YouTube)</label>
             <input id="cfg-google-client-id" type="text" placeholder="1234567890-xxxx.apps.googleusercontent.com" autocomplete="off" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white" />
             <p class="mt-1 text-xs text-[#9AA4B2]">Origin aktif: <span id="origin-display" class="font-mono text-white"></span></p>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2 border-t border-white/10 pt-4">
+            <div>
+              <label for="cfg-eleven-key" class="mb-1.5 block text-sm font-medium text-[#E6E9EF]">ElevenLabs API Key (Opsional)</label>
+              <input id="cfg-eleven-key" type="password" placeholder="sk_..." autocomplete="off" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white" />
+            </div>
+            <div>
+              <label for="cfg-tts-provider" class="mb-1.5 block text-sm font-medium text-[#E6E9EF]">Mesin Suara TTS Default</label>
+              <select id="cfg-tts-provider" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white">
+                <option value="gemini-tts">Gemini AI TTS (Gratis via Gemini Key)</option>
+                <option value="elevenlabs">ElevenLabs AI (Ultra-Natural)</option>
+                <option value="webspeech">Web Speech API (Browser)</option>
+              </select>
+            </div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
             <div class="flex flex-wrap gap-2">

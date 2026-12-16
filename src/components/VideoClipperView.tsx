@@ -5,6 +5,7 @@ import {
   Film,
   Flame,
   Loader2,
+  Mic,
   Play,
   Scissors,
   Sparkles,
@@ -71,14 +72,25 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
   const [cuttingTotal, setCuttingTotal] = useState(0);
   const [cuttingPct, setCuttingPct] = useState(0);
   const [renderedClips, setRenderedClips] = useState<RenderedClipResult[]>([]);
+  const [listeningClipId, setListeningClipId] = useState<string | null>(null);
 
   const sourcePreviewRef = useRef<HTMLVideoElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const sourceUrlRef = useRef<string>('');
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  useEffect(() => {
+    sourceUrlRef.current = sourceUrl;
+  }, [sourceUrl]);
 
   useEffect(() => {
     return () => {
-      if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-      renderedClips.forEach((c) => URL.revokeObjectURL(c.render.url));
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      if (sourceUrlRef.current) URL.revokeObjectURL(sourceUrlRef.current);
     };
   }, []);
 
@@ -213,6 +225,128 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
     vid.currentTime = clip.startSec;
     vid.muted = false;
     void vid.play().catch(() => undefined);
+  };
+
+  const stopLiveTranscript = () => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore
+    }
+    recognitionRef.current = null;
+    setListeningClipId(null);
+    const vid = sourcePreviewRef.current;
+    if (vid && !vid.paused) vid.pause();
+  };
+
+  const handleToggleLiveTranscript = (clip: ViralClipCandidate) => {
+    if (listeningClipId === clip.id) {
+      stopLiveTranscript();
+      return;
+    }
+
+    interface BrowserSpeechRecEvent {
+      resultIndex: number;
+      results: ArrayLike<{
+        isFinal: boolean;
+        0: { transcript: string };
+      }>;
+    }
+    interface BrowserSpeechRec {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((ev: BrowserSpeechRecEvent) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRec;
+      webkitSpeechRecognition?: new () => BrowserSpeechRec;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      onNotify(
+        'warning',
+        'Browser ini belum mendukung SpeechRecognition live. Anda tetap bisa isi transkrip manual atau aktifkan Gemini API Key di Settings.'
+      );
+      return;
+    }
+
+    stopLiveTranscript();
+    const rec = new SpeechRec();
+    rec.lang = 'id-ID';
+    rec.continuous = true;
+    rec.interimResults = false;
+
+    const vid = sourcePreviewRef.current;
+    if (vid) {
+      vid.currentTime = clip.startSec;
+      vid.muted = false;
+      void vid.play().catch(() => undefined);
+    }
+
+    const checkInterval = window.setInterval(() => {
+      if (vid && vid.currentTime >= clip.endSec) {
+        window.clearInterval(checkInterval);
+        try {
+          rec.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    }, 300);
+
+    rec.onresult = (ev) => {
+      let chunk = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        if (ev.results[i].isFinal) {
+          chunk += ` ${ev.results[i][0].transcript}`;
+        }
+      }
+      const cleanChunk = chunk.trim();
+      if (cleanChunk) {
+        setCandidates((prev) =>
+          prev.map((c) =>
+            c.id === clip.id
+              ? {
+                  ...c,
+                  transcript: c.transcript ? `${c.transcript} ${cleanChunk}` : cleanChunk,
+                }
+              : c
+          )
+        );
+      }
+    };
+
+    rec.onerror = () => {
+      window.clearInterval(checkInterval);
+      setListeningClipId(null);
+      recognitionRef.current = null;
+    };
+
+    rec.onend = () => {
+      window.clearInterval(checkInterval);
+      setListeningClipId(null);
+      recognitionRef.current = null;
+      if (vid && !vid.paused) vid.pause();
+    };
+
+    recognitionRef.current = rec;
+    setListeningClipId(clip.id);
+    try {
+      rec.start();
+      onNotify(
+        'info',
+        `Mendengarkan audio segmen #${clip.rank} (${formatClipTime(clip.startSec)}–${formatClipTime(clip.endSec)})...`
+      );
+    } catch {
+      window.clearInterval(checkInterval);
+      setListeningClipId(null);
+    }
   };
 
   const updateCandidate = (id: string, patch: Partial<ViralClipCandidate>) => {
@@ -890,15 +1024,32 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-[11px] text-[#9AA4B2]">
-                      Transkrip / Subtitle Kata-per-Kata (Teks yang disorot otomatis mengikuti vokal)
-                    </label>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[11px] text-[#9AA4B2]">
+                        Transkrip / Subtitle Kata-per-Kata (Disorot otomatis mengikuti vokal)
+                      </label>
+                      <button
+                        type="button"
+                        disabled={isCutting}
+                        onClick={() => handleToggleLiveTranscript(clip)}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          listeningClipId === clip.id
+                            ? 'bg-red-500/20 text-red-200 border border-red-500/40'
+                            : 'bg-[#121722] text-[#E6E9EF] border border-white/15 hover:border-[#E5484D]/60'
+                        }`}
+                      >
+                        <Mic className="h-3 w-3 text-[#E5484D]" />
+                        {listeningClipId === clip.id
+                          ? 'Hentikan Transkrip'
+                          : 'Auto-Transkrip Browser (Gratis)'}
+                      </button>
+                    </div>
                     <textarea
                       rows={2}
                       disabled={isCutting}
                       value={clip.transcript}
                       onChange={(e) => updateCandidate(clip.id, { transcript: e.target.value })}
-                      placeholder="Otomatis terisi bila Gemini API Key aktif, atau ketik/tempel ucapan pembicara di segmen ini untuk subtitle Hormozi..."
+                      placeholder="Otomatis terisi bila Gemini API Key aktif, klik Auto-Transkrip Browser di atas, atau ketik/tempel ucapan pembicara..."
                       className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs leading-relaxed text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                     />
                   </div>

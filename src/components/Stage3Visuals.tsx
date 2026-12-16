@@ -102,7 +102,12 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
       `${promptText.slice(0, 200)}, ${project.visualStyle}, high quality, no text`
     );
     const rawUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
-    const targets = [`/api/image-proxy?url=${encodeURIComponent(rawUrl)}`, rawUrl];
+    const isStaticHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
+    const targets = isStaticHost
+      ? [rawUrl]
+      : [`/api/image-proxy?url=${encodeURIComponent(rawUrl)}`, rawUrl];
 
     for (const target of targets) {
       try {

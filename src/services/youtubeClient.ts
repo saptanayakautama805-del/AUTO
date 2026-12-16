@@ -273,3 +273,40 @@ export async function uploadVideoToYouTube(params: {
     title: metadata.snippet.title,
   };
 }
+
+export async function uploadThumbnailToYouTube(params: {
+  accessToken: string;
+  videoId: string;
+  imageDataUrl: string;
+}): Promise<boolean> {
+  const token = params.accessToken.trim();
+  if (!token || !params.videoId || !params.imageDataUrl.startsWith('data:image/')) {
+    return false;
+  }
+
+  const blobRes = await fetch(params.imageDataUrl);
+  const blob = await blobRes.blob();
+  if (blob.size < 500 || blob.size > 2 * 1024 * 1024) {
+    return false;
+  }
+
+  const res = await fetch(
+    `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(
+      params.videoId
+    )}&uploadType=media`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': blob.type || 'image/jpeg',
+      },
+      body: blob,
+    }
+  );
+
+  if (!res.ok) {
+    return false;
+  }
+  return true;
+}
+

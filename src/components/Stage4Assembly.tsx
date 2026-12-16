@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Download, Film, Loader2, Play, Square, Volume2, VolumeX } from 'lucide-react';
 import { generateVoiceoverForScene } from '../services/ttsClient';
 import { renderVideoInBrowser } from '../services/videoRenderer';
-import { RenderOptions, RenderResult, SceneTransitionStyle, ScriptProject, StudioConfig } from '../types/studio';
+import { RenderOptions, RenderResult, SceneTransitionStyle, ScriptProject, StudioConfig, VoiceSettings } from '../types/studio';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 
 interface Stage4AssemblyProps {
   project: ScriptProject;
   config: StudioConfig;
+  voiceSettings?: VoiceSettings;
   renderResult: RenderResult | null;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onSetRenderResult: (res: RenderResult | null) => void;
@@ -18,6 +19,7 @@ interface Stage4AssemblyProps {
 export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
   project,
   config,
+  voiceSettings,
   renderResult,
   onUpdateProject,
   onSetRenderResult,
@@ -139,6 +141,15 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               geminiApiKey: config.geminiApiKey,
               ttsProvider: config.ttsProvider,
               externalTtsApiKey: config.externalTtsApiKey,
+              elevenLabsApiKey: config.elevenLabsApiKey,
+              elevenLabsModel: config.elevenLabsModel,
+              edgeVoice: voiceSettings?.edgeVoice,
+              elevenLabsVoiceId: voiceSettings?.elevenLabsVoiceId,
+              elevenLabsStability: voiceSettings?.elevenLabsStability,
+              elevenLabsSimilarity: voiceSettings?.elevenLabsSimilarity,
+              elevenLabsStyle: voiceSettings?.elevenLabsStyle,
+              rate: voiceSettings?.rate,
+              pitch: voiceSettings?.pitch,
             });
           } catch {
             // Keep silent fallback if network unavailable

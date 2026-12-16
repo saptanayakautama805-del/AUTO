@@ -91,6 +91,15 @@ export async function transcodeVideoViaServerFallback(file: File): Promise<Blob>
   const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]{2,6})$/);
   const ext = extMatch?.[1] || 'bin';
 
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:')
+  ) {
+    throw new Error(
+      `Konversi otomatis format non-browser (.${ext.toUpperCase()}) memerlukan mode server Node.js. Pada GitHub Pages statis, unggah video MP4, WebM, atau MOV secara langsung (kapasitas hingga ${MAX_BROWSER_NATIVE_VIDEO_GB}–4 GB).`
+    );
+  }
+
   const res = await fetch('/api/video/transcode', {
     method: 'POST',
     headers: {
@@ -276,10 +285,10 @@ function snapWindowToSpeechBoundaries(
 
 function encodeAudioBufferSliceToCompactWavBase64(
   audioBuf: AudioBuffer,
-  maxBytes = 4_200_000
+  maxBytes = 9_000_000
 ): { base64: string; coveredSec: number } | null {
   try {
-    const targetRate = 8000;
+    const targetRate = audioBuf.duration > 520 ? 6000 : 8000;
     const maxSamples = Math.floor((maxBytes - 44) / 2);
     const totalOutSamples = Math.min(maxSamples, Math.floor(audioBuf.duration * targetRate));
     if (totalOutSamples < targetRate * 2) return null;
