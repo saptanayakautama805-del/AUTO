@@ -1,4 +1,11 @@
-import { AspectRatio, MusicMood, RenderOptions, RenderResult, SceneSegment } from '../types/studio';
+import {
+  AspectRatio,
+  MusicMood,
+  RenderOptions,
+  RenderResult,
+  SceneSegment,
+  SceneTransitionStyle,
+} from '../types/studio';
 
 function pickSupportedMimeType(): string {
   const candidates = [
@@ -1218,16 +1225,124 @@ export async function renderVideoInBrowser(params: {
       ctx.fillStyle = '#0B0E14';
       ctx.fillRect(0, 0, width, height);
 
-      const crossfadeSec = 0.18;
-      if (params.options.enableCrossfade && activeIdx > 0 && sceneElapsed < crossfadeSec) {
+      const configuredStyle: SceneTransitionStyle = !params.options.enableCrossfade
+        ? 'none'
+        : params.options.transitionStyle || 'auto';
+      const transitionSec = Math.min(
+        Math.max(0.18, params.options.transitionDurationSec ?? 0.45),
+        Math.max(0.2, current.durationSec * 0.45)
+      );
+
+      if (configuredStyle !== 'none' && activeIdx > 0 && sceneElapsed < transitionSec) {
         const prev = prepared[activeIdx - 1];
-        const blend = sceneElapsed / crossfadeSec;
-        ctx.save();
-        ctx.globalAlpha = 1 - blend;
-        drawSingleScene(prev, 1);
-        ctx.globalAlpha = blend;
-        drawSingleScene(current, sceneProgress);
-        ctx.restore();
+        const rawT = Math.min(1, Math.max(0, sceneElapsed / transitionSec));
+        // Smooth cubic ease-in-out for cinematic motion
+        const eased =
+          rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+        const autoPool: Exclude<SceneTransitionStyle, 'auto' | 'none'>[] = [
+          'fade',
+          'slide-left',
+          'zoom-blur',
+          'slide-up',
+          'wipe',
+        ];
+        const activeTransition =
+          configuredStyle === 'auto'
+            ? autoPool[(activeIdx - 1) % autoPool.length]
+            : configuredStyle;
+
+        if (activeTransition === 'slide-left') {
+          // Outgoing parallax drift left + darken
+          ctx.save();
+          ctx.translate(-width * 0.35 * eased, 0);
+          drawSingleScene(prev, 1);
+          ctx.fillStyle = `rgba(11, 14, 20, ${0.48 * eased})`;
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+
+          // Incoming slide in from right with subtle edge shadow
+          const inX = width * (1 - eased);
+          ctx.save();
+          ctx.translate(inX, 0);
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+          ctx.shadowBlur = 28;
+          ctx.shadowOffsetX = -10;
+          drawSingleScene(current, sceneProgress);
+          ctx.restore();
+        } else if (activeTransition === 'slide-up') {
+          // Outgoing subtle push back + dim
+          ctx.save();
+          const outScale = 1 - 0.04 * eased;
+          ctx.translate(width / 2, height / 2);
+          ctx.scale(outScale, outScale);
+          ctx.translate(-width / 2, -height / 2);
+          drawSingleScene(prev, 1);
+          ctx.fillStyle = `rgba(11, 14, 20, ${0.5 * eased})`;
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+
+          // Incoming slide up from bottom
+          const inY = height * (1 - eased);
+          ctx.save();
+          ctx.translate(0, inY);
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+          ctx.shadowBlur = 26;
+          ctx.shadowOffsetY = -8;
+          drawSingleScene(current, sceneProgress);
+          ctx.restore();
+        } else if (activeTransition === 'wipe') {
+          drawSingleScene(prev, 1);
+
+          const wipeX = width * eased;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, 0, wipeX, height);
+          ctx.clip();
+          drawSingleScene(current, sceneProgress);
+          ctx.restore();
+
+          // Glowing transition edge bar
+          const glow = ctx.createLinearGradient(wipeX - 18, 0, wipeX + 18, 0);
+          glow.addColorStop(0, 'rgba(229, 72, 77, 0)');
+          glow.addColorStop(0.5, 'rgba(229, 72, 77, 0.85)');
+          glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(wipeX - 18, 0, 36, height);
+        } else if (activeTransition === 'zoom-blur') {
+          ctx.save();
+          const outScale = 1 + 0.08 * eased;
+          ctx.globalAlpha = 1 - eased;
+          ctx.translate(width / 2, height / 2);
+          ctx.scale(outScale, outScale);
+          ctx.translate(-width / 2, -height / 2);
+          drawSingleScene(prev, 1);
+          ctx.restore();
+
+          ctx.save();
+          const inScale = 1.12 - 0.12 * eased;
+          ctx.globalAlpha = eased;
+          ctx.translate(width / 2, height / 2);
+          ctx.scale(inScale, inScale);
+          ctx.translate(-width / 2, -height / 2);
+          drawSingleScene(current, sceneProgress);
+          ctx.restore();
+        } else {
+          // Smooth 'fade' with subtle scale-in
+          ctx.save();
+          ctx.globalAlpha = 1 - eased;
+          drawSingleScene(prev, 1);
+          ctx.restore();
+
+          ctx.save();
+          const inScale = 0.985 + 0.015 * eased;
+          ctx.globalAlpha = eased;
+          ctx.translate(width / 2, height / 2);
+          ctx.scale(inScale, inScale);
+          ctx.translate(-width / 2, -height / 2);
+          drawSingleScene(current, sceneProgress);
+          ctx.restore();
+        }
       } else {
         drawSingleScene(current, sceneProgress);
       }

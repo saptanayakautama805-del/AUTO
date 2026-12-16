@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ArrowRight, Download, Film, Loader2, Play, Square, Volume2, VolumeX } from 'lucide-react';
 import { generateVoiceoverForScene } from '../services/ttsClient';
 import { renderVideoInBrowser } from '../services/videoRenderer';
-import { RenderOptions, RenderResult, ScriptProject, StudioConfig } from '../types/studio';
+import { RenderOptions, RenderResult, SceneTransitionStyle, ScriptProject, StudioConfig } from '../types/studio';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 
 interface Stage4AssemblyProps {
@@ -29,6 +29,8 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     resolution: '720p',
     enableKenBurns: true,
     enableCrossfade: true,
+    transitionStyle: 'auto',
+    transitionDurationSec: 0.45,
     showSubtitles: true,
     subtitlePosition: project.aspectRatio === '9:16' ? 'center' : 'bottom',
     subtitleFontSize: project.aspectRatio === '9:16' ? 'lg' : 'md',
@@ -264,16 +266,62 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               />
             </label>
 
-            <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <span className="text-sm text-[#E6E9EF]">Transisi Crossfade Antar Adegan</span>
-              <input
-                type="checkbox"
-                checked={options.enableCrossfade}
-                disabled={isRendering}
-                onChange={(e) => setOptions({ ...options, enableCrossfade: e.target.checked })}
-                className="h-4 w-4 accent-[#E5484D]"
-              />
-            </label>
+            <div className="space-y-3 rounded-lg border border-white/10 bg-[#0B0E14] p-3.5">
+              <div>
+                <label htmlFor="transition-style" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Efek Transisi Antar Adegan (Canvas)
+                </label>
+                <select
+                  id="transition-style"
+                  disabled={isRendering}
+                  value={options.transitionStyle || 'auto'}
+                  onChange={(e) => {
+                    const nextStyle = e.target.value as SceneTransitionStyle;
+                    setOptions({
+                      ...options,
+                      transitionStyle: nextStyle,
+                      enableCrossfade: nextStyle !== 'none',
+                    });
+                  }}
+                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  <option value="auto">Otomatis Dinamis (Fade + Slide + Zoom + Wipe)</option>
+                  <option value="fade">Smooth Fade (Crossfade Halus)</option>
+                  <option value="slide-left">Slide Horizontal (Geser Kanan ke Kiri)</option>
+                  <option value="slide-up">Slide Vertikal (Gaya Shorts/Reels)</option>
+                  <option value="wipe">Dynamic Wipe + Garis Glow</option>
+                  <option value="zoom-blur">Zoom Punch Halus</option>
+                  <option value="none">Tanpa Transisi (Cut Langsung)</option>
+                </select>
+              </div>
+
+              {(options.transitionStyle || 'auto') !== 'none' && (
+                <div>
+                  <label htmlFor="transition-duration" className="mb-1 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                    <span>Kecepatan Transisi</span>
+                    <span className="font-mono-tabular text-white">
+                      {(options.transitionDurationSec ?? 0.45).toFixed(2)}s
+                    </span>
+                  </label>
+                  <input
+                    id="transition-duration"
+                    type="range"
+                    min={0.25}
+                    max={0.8}
+                    step={0.05}
+                    disabled={isRendering}
+                    value={options.transitionDurationSec ?? 0.45}
+                    onChange={(e) =>
+                      setOptions({
+                        ...options,
+                        transitionDurationSec: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#E5484D]"
+                  />
+                </div>
+              )}
+            </div>
 
             <label className="flex items-center justify-between gap-3 cursor-pointer">
               <span className="text-sm text-[#E6E9EF]">Tampilkan Subtitle di Layar</span>

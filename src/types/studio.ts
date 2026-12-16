@@ -6,6 +6,15 @@ export type StudioViewMode = 'autopilot' | 'clipper' | 'history' | 'editor' | 'e
 
 export type MusicMood = 'ambient' | 'lofi' | 'upbeat' | 'none';
 
+export type SceneTransitionStyle =
+  | 'auto'
+  | 'fade'
+  | 'slide-left'
+  | 'slide-up'
+  | 'wipe'
+  | 'zoom-blur'
+  | 'none';
+
 export type VisualStyle =
   | 'Cinematic'
   | 'Realistic Photography'
@@ -111,6 +120,8 @@ export interface RenderOptions {
   resolution: '720p' | '1080p';
   enableKenBurns: boolean;
   enableCrossfade: boolean;
+  transitionStyle?: SceneTransitionStyle;
+  transitionDurationSec?: number;
   showSubtitles: boolean;
   subtitlePosition: 'bottom' | 'center';
   subtitleFontSize: 'sm' | 'md' | 'lg';

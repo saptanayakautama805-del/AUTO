@@ -490,6 +490,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           resolution: '720p',
           enableKenBurns: true,
           enableCrossfade: true,
+          transitionStyle: 'auto',
+          transitionDurationSec: 0.45,
           showSubtitles: true,
           subtitlePosition: workingProject.aspectRatio === '9:16' ? 'center' : 'bottom',
           subtitleFontSize: workingProject.aspectRatio === '9:16' ? 'lg' : 'md',
