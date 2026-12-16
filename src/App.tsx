@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileCode2, KeyRound, LogOut, User, X, Youtube } from 'lucide-react';
+import { FileCode2, KeyRound, LogOut, Scissors, User, X, Youtube } from 'lucide-react';
 import { AutopilotStudio } from './components/AutopilotStudio';
 import {
   EmailLoginGate,
@@ -59,7 +59,7 @@ const DEFAULT_CONFIG: StudioConfig = {
   geminiApiKey: '',
   geminiModel: 'gemini-4-hydrogen',
   googleClientId: '',
-  ttsProvider: 'webspeech',
+  ttsProvider: 'edge-tts',
   externalTtsApiKey: '',
 };
 
@@ -218,7 +218,7 @@ function loadInitialConfig(email?: string): StudioConfig {
       geminiApiKey: String(parsed.geminiApiKey || ''),
       geminiModel: normalizeFreeGeminiModel(String(parsed.geminiModel || DEFAULT_CONFIG.geminiModel)),
       googleClientId: String(parsed.googleClientId || knownClientId || ''),
-      ttsProvider: parsed.ttsProvider || 'webspeech',
+      ttsProvider: parsed.ttsProvider || 'edge-tts',
       externalTtsApiKey: String(parsed.externalTtsApiKey || ''),
     };
   } catch {
@@ -718,14 +718,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('clipper')}
-              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'clipper' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'clipper'
+                  ? 'border-[#E5484D] bg-[#E5484D] text-white font-semibold'
+                  : 'border-[#E5484D]/40 bg-[#E5484D]/10 text-white hover:bg-[#E5484D]/20'
               }`}
             >
+              <Scissors className="h-3.5 w-3.5" />
               Auto-Clipper (5 Klip)
-              {viewMode === 'clipper' && (
-                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
-              )}
             </button>
 
             <button
@@ -836,11 +836,14 @@ export default function App() {
           <button
             type="button"
             onClick={() => setViewMode('clipper')}
-            className={`whitespace-nowrap shrink-0 py-1 ${
-              viewMode === 'clipper' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 whitespace-nowrap shrink-0 ${
+              viewMode === 'clipper'
+                ? 'border-[#E5484D] bg-[#E5484D] text-white font-semibold'
+                : 'border-[#E5484D]/40 bg-[#E5484D]/10 text-white'
             }`}
           >
-            Auto-Clipper
+            <Scissors className="h-3 w-3" />
+            Auto-Clipper (5 Klip)
           </button>
           <button
             type="button"
@@ -889,6 +892,7 @@ export default function App() {
               setViewMode('editor');
               setStage(1);
             }}
+            onOpenClipper={() => setViewMode('clipper')}
             onOpenHistory={() => setViewMode('history')}
             onResumeProject={handleResumeProject}
             onStartNewProject={handleStartNewProject}
@@ -984,6 +988,7 @@ export default function App() {
                 config={config}
                 voiceSettings={voiceSettings}
                 onUpdateVoiceSettings={setVoiceSettings}
+                onUpdateConfig={setConfig}
                 onUpdateProject={setProject}
                 onNotify={notify}
                 onNextStage={() => setStage(3)}

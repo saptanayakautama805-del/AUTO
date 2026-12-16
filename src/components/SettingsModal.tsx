@@ -74,11 +74,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         geminiModel: String(imported.geminiModel ?? 'gemini-4-hydrogen'),
         googleClientId: String(imported.googleClientId ?? ''),
         ttsProvider:
+          imported.ttsProvider === 'edge-tts' ||
+          imported.ttsProvider === 'elevenlabs' ||
           imported.ttsProvider === 'gemini-tts' ||
           imported.ttsProvider === 'voicerss' ||
           imported.ttsProvider === 'huggingface'
             ? imported.ttsProvider
-            : 'webspeech',
+            : 'edge-tts',
         externalTtsApiKey: String(imported.externalTtsApiKey ?? ''),
       };
       setDraft(merged);
@@ -97,7 +99,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       geminiApiKey: '',
       geminiModel: 'gemini-4-hydrogen',
       googleClientId: '',
-      ttsProvider: 'webspeech',
+      ttsProvider: 'edge-tts',
       externalTtsApiKey: '',
     });
     onNotify('info', 'Semua API Key & Client ID telah dihapus dari localStorage.');
@@ -224,8 +226,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }
                   className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
                 >
+                  <option value="edge-tts">Edge TTS Neural (Gratis &amp; Natural, 0 API Key)</option>
+                  <option value="elevenlabs">ElevenLabs AI (Ultra-Natural Studio)</option>
                   <option value="webspeech">Web Speech API (Bawaan Browser Gratis)</option>
-                  <option value="gemini-tts">Gemini 3.8 Flash TTS (Gratis via Gemini Key)</option>
+                  <option value="gemini-tts">Gemini 2.5 Flash TTS (Gratis via Gemini Key)</option>
                   <option value="voicerss">VoiceRSS Free Tier (350 req/hari)</option>
                   <option value="huggingface">Hugging Face Router (Free Token)</option>
                 </select>
@@ -233,7 +237,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div>
                 <label htmlFor="external-tts-key" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-                  API Key TTS Eksternal (Opsional)
+                  API Key ElevenLabs / TTS Eksternal (Opsional)
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -241,7 +245,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type={showTtsKey ? 'text' : 'password'}
                     value={draft.externalTtsApiKey}
                     onChange={(e) => setDraft({ ...draft, externalTtsApiKey: e.target.value })}
-                    placeholder="Kosongkan jika pakai Web Speech / Upload"
+                    placeholder="Kosongkan jika pakai Edge TTS / Web Speech"
                     autoComplete="off"
                     className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                   />

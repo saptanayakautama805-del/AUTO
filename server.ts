@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 dotenv.config();
 
@@ -11,6 +12,91 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+function escapeXmlForSsml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function formatEdgeRate(rate: number): string {
+  const pct = Math.round((rate - 1) * 100);
+  return pct >= 0 ? `+${pct}%` : `${pct}%`;
+}
+
+function formatEdgePitch(pitch: number): string {
+  const hz = Math.round((pitch - 1) * 40);
+  return hz >= 0 ? `+${hz}Hz` : `${hz}Hz`;
+}
+
+function resolveSafeEdgeVoice(requestedVoice: unknown, language: string): string {
+  const fallback = language.toLowerCase().includes('english')
+    ? 'en-US-AndrewNeural'
+    : 'id-ID-GadisNeural';
+  if (typeof requestedVoice !== 'string') return fallback;
+  const trimmed = requestedVoice.trim();
+  if (/^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9-]+Neural$/.test(trimmed)) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+async function synthesizeEdgeNeuralTtsOnce(params: {
+  text: string;
+  voiceName: string;
+  rate: number;
+  pitch: number;
+}): Promise<Buffer> {
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: 8000,
+    synthesisTimeoutMs: 15000,
+  });
+  try {
+    await tts.setMetadata(params.voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const safeText = escapeXmlForSsml(params.text);
+    const { audioStream } = tts.toStream(safeText, {
+      rate: formatEdgeRate(params.rate),
+      pitch: formatEdgePitch(params.pitch),
+    });
+    const chunks: Buffer[] = [];
+    for await (const chunk of audioStream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const merged = Buffer.concat(chunks);
+    if (merged.length < 300) {
+      throw new Error('Edge TTS mengembalikan audio kosong.');
+    }
+    return merged;
+  } finally {
+    tts.close();
+  }
+}
+
+async function synthesizeEdgeNeuralTts(params: {
+  text: string;
+  voiceName: string;
+  rate: number;
+  pitch: number;
+}): Promise<Buffer> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await synthesizeEdgeNeuralTtsOnce(params);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Edge TTS gagal memproses suara.');
+}
 
 function splitTtsChunks(text: string, maxLen = 175): string[] {
   const cleaned = text.replace(/\s+/g, ' ').trim();
@@ -99,7 +185,122 @@ async function startServer() {
   app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      hasElevenLabsEnv: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
+    });
+  });
+
+  app.post('/api/tts/edge', async (req, res) => {
+    try {
+      const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+      const language = typeof req.body?.language === 'string' ? req.body.language : 'Bahasa Indonesia';
+      const voiceName = resolveSafeEdgeVoice(req.body?.voice, language);
+      const rate = clampNumber(req.body?.rate, 0.6, 1.6, 1.04);
+      const pitch = clampNumber(req.body?.pitch, 0.7, 1.3, 1.0);
+
+      const cleanText = rawText.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!cleanText) {
+        res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
+        return;
+      }
+
+      const mp3Buffer = await synthesizeEdgeNeuralTts({
+        text: cleanText.slice(0, 2000),
+        voiceName,
+        rate,
+        pitch,
+      });
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-TTS-Provider', 'edge-tts');
+      res.send(mp3Buffer);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Gagal menghasilkan audio Edge TTS.';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  app.post('/api/tts/elevenlabs', async (req, res) => {
+    try {
+      const headerKey =
+        typeof req.headers['x-elevenlabs-api-key'] === 'string'
+          ? req.headers['x-elevenlabs-api-key'].trim()
+          : '';
+      const apiKey = process.env.ELEVENLABS_API_KEY?.trim() || headerKey;
+      if (!apiKey) {
+        res.status(400).json({
+          error: 'API Key ElevenLabs belum diisi. Masukkan di panel ElevenLabs atau Settings.',
+        });
+        return;
+      }
+
+      const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+      const cleanText = rawText.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!cleanText) {
+        res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
+        return;
+      }
+
+      const requestedVoiceId = typeof req.body?.voiceId === 'string' ? req.body.voiceId.trim() : '';
+      const voiceId = /^[A-Za-z0-9]{10,40}$/.test(requestedVoiceId)
+        ? requestedVoiceId
+        : '21m00Tcm4TlvDq8ikWAM';
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      try {
+        const upstream = await fetch(
+          `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+          {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              'xi-api-key': apiKey,
+              'Content-Type': 'application/json',
+              Accept: 'audio/mpeg',
+            },
+            body: JSON.stringify({
+              text: cleanText.slice(0, 2500),
+              model_id: 'eleven_multilingual_v2',
+              voice_settings: {
+                stability: 0.48,
+                similarity_boost: 0.78,
+                style: 0.25,
+                use_speaker_boost: true,
+              },
+            }),
+          }
+        );
+
+        if (!upstream.ok) {
+          let detail = `ElevenLabs HTTP ${upstream.status}`;
+          if (upstream.status === 401) {
+            detail = 'API Key ElevenLabs tidak valid atau ditolak (HTTP 401).';
+          } else if (upstream.status === 429) {
+            detail = 'Kuota ElevenLabs tercapai sementara (HTTP 429).';
+          }
+          res.status(upstream.status === 401 ? 401 : 502).json({ error: detail });
+          return;
+        }
+
+        const arrBuf = await upstream.arrayBuffer();
+        if (arrBuf.byteLength < 300) {
+          res.status(502).json({ error: 'Respons audio ElevenLabs kosong.' });
+          return;
+        }
+
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-TTS-Provider', 'elevenlabs');
+        res.send(Buffer.from(arrBuf));
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Gagal memanggil ElevenLabs API.';
+      res.status(502).json({ error: message });
+    }
   });
 
   app.post('/api/tts', async (req, res) => {
@@ -114,9 +315,27 @@ async function startServer() {
         return;
       }
 
+      // Prefer natural Microsoft Edge Neural TTS first; fallback to Google Translate TTS
+      try {
+        const edgeBuffer = await synthesizeEdgeNeuralTts({
+          text: cleanText.slice(0, 1800),
+          voiceName: resolveSafeEdgeVoice(req.body?.voice, language),
+          rate: clampNumber(req.body?.rate, 0.6, 1.6, 1.04),
+          pitch: clampNumber(req.body?.pitch, 0.7, 1.3, 1.0),
+        });
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-TTS-Provider', 'edge-tts');
+        res.send(edgeBuffer);
+        return;
+      } catch {
+        // Fallback below
+      }
+
       const mp3Buffer = await synthesizeGoogleTranslateTts(cleanText.slice(0, 1600), langCode);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-TTS-Provider', 'free-tts');
       res.send(mp3Buffer);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Gagal menghasilkan audio TTS.';

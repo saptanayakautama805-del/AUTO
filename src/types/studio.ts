@@ -22,7 +22,7 @@ export interface StudioConfig {
   geminiApiKey: string;
   geminiModel: string;
   googleClientId: string;
-  ttsProvider: 'webspeech' | 'gemini-tts' | 'voicerss' | 'huggingface';
+  ttsProvider: 'edge-tts' | 'elevenlabs' | 'webspeech' | 'gemini-tts' | 'voicerss' | 'huggingface';
   externalTtsApiKey: string;
 }
 
@@ -41,7 +41,14 @@ export interface SceneSegment {
   audioDataUrl?: string;
   audioFileName?: string;
   audioDurationSec?: number;
-  audioSource?: 'uploaded' | 'recorded' | 'external-tts' | 'gemini-tts' | 'free-tts';
+  audioSource?:
+    | 'uploaded'
+    | 'recorded'
+    | 'external-tts'
+    | 'gemini-tts'
+    | 'free-tts'
+    | 'edge-tts'
+    | 'elevenlabs';
 }
 
 export interface KnowledgeReference {
@@ -95,6 +102,8 @@ export interface VoiceSettings {
   voiceURI: string;
   rate: number;
   pitch: number;
+  edgeVoice?: string;
+  elevenLabsVoiceId?: string;
 }
 
 export interface RenderOptions {

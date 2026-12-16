@@ -6,6 +6,7 @@ import {
   Circle,
   Loader2,
   Play,
+  Scissors,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -47,6 +48,7 @@ interface AutopilotStudioProps {
   onCompleteToExport: () => void;
   onOpenSettings: () => void;
   onOpenEditor: () => void;
+  onOpenClipper?: () => void;
   onOpenHistory?: () => void;
   onResumeProject?: (record: SavedProjectRecord) => void;
   onStartNewProject?: () => void;
@@ -171,6 +173,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   onCompleteToExport,
   onOpenSettings,
   onOpenEditor,
+  onOpenClipper,
   onOpenHistory,
   onResumeProject,
   onStartNewProject,
@@ -337,6 +340,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           index: i,
           language: workingProject.language,
           geminiApiKey: config.geminiApiKey,
+          ttsProvider: config.ttsProvider,
+          externalTtsApiKey: config.externalTtsApiKey,
         });
         voicedScenes.push(nextScene);
       }
@@ -543,6 +548,17 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenClipper && (
+            <button
+              type="button"
+              onClick={onOpenClipper}
+              disabled={isRunning}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#E5484D]/50 bg-[#E5484D]/15 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#E5484D]/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Scissors className="h-4 w-4 text-[#E5484D]" />
+              Auto-Clipper Video (5 Klip Viral)
+            </button>
+          )}
           {onStartNewProject && (
             <button
               type="button"
@@ -564,6 +580,34 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Prominent Auto-Clipper Feature Banner */}
+      {onOpenClipper && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#121722] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5484D]/40 bg-[#E5484D]/15">
+              <Scissors className="h-4 w-4 text-[#E5484D]" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-white">
+                Punya Video Panjang? Potong Jadi 5 Klip Viral Otomatis
+              </p>
+              <p className="mt-0.5 text-xs text-[#9AA4B2]">
+                Upload video berdurasi panjang untuk dideteksi 5 momen paling potensial FYP oleh AI dan langsung dipotong menjadi 5 video siap upload.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isRunning}
+            onClick={onOpenClipper}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#181E2C] border border-[#E5484D]/50 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#E5484D] disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Scissors className="h-3.5 w-3.5" />
+            Buka AI Auto-Clipper
+          </button>
+        </div>
+      )}
 
       {/* Quick Recent Projects Strip per Email */}
       {recentProjects.length > 0 && onResumeProject && onOpenHistory && (

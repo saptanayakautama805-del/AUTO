@@ -2,9 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Download,
+  Eye,
+  EyeOff,
   Loader2,
   Mic,
   Play,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -12,7 +15,13 @@ import {
   Wand2,
 } from 'lucide-react';
 import { tryGeminiFreeTts } from '../services/geminiClient';
-import { generateVoiceoverForScene } from '../services/ttsClient';
+import {
+  defaultEdgeVoiceForLanguage,
+  EDGE_TTS_VOICES,
+  ELEVENLABS_VOICES,
+  synthesizeWithEdgeTts,
+  synthesizeWithElevenLabs,
+} from '../services/ttsClient';
 import { SceneSegment, ScriptProject, StudioConfig, VoiceSettings } from '../types/studio';
 
 interface Stage2VoiceoverProps {
@@ -20,30 +29,57 @@ interface Stage2VoiceoverProps {
   config: StudioConfig;
   voiceSettings: VoiceSettings;
   onUpdateVoiceSettings: (next: VoiceSettings) => void;
+  onUpdateConfig?: (updater: (prev: StudioConfig) => StudioConfig) => void;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
   onNextStage: () => void;
 }
+
+type VoiceEngineTab = 'edge-tts' | 'elevenlabs' | 'webspeech';
+
+const AUDIO_SOURCE_LABELS: Record<NonNullable<SceneSegment['audioSource']>, string> = {
+  'edge-tts': 'Edge TTS Neural',
+  elevenlabs: 'ElevenLabs AI',
+  'gemini-tts': 'Gemini TTS',
+  'free-tts': 'AI TTS Gratis',
+  'external-tts': 'TTS Eksternal',
+  recorded: 'Rekaman Mic',
+  uploaded: 'Upload Audio',
+};
 
 export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   project,
   config,
   voiceSettings,
   onUpdateVoiceSettings,
+  onUpdateConfig,
   onUpdateProject,
   onNotify,
   onNextStage,
 }) => {
+  const initialTab: VoiceEngineTab =
+    config.ttsProvider === 'elevenlabs'
+      ? 'elevenlabs'
+      : config.ttsProvider === 'webspeech'
+      ? 'webspeech'
+      : 'edge-tts';
+
+  const [activeEngine, setActiveEngine] = useState<VoiceEngineTab>(initialTab);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [showElevenKey, setShowElevenKey] = useState(false);
   const [speakingSceneId, setSpeakingSceneId] = useState<string | null>(null);
   const [isPreviewingAll, setIsPreviewingAll] = useState(false);
   const [recordingSceneId, setRecordingSceneId] = useState<string | null>(null);
   const [synthesizingSceneId, setSynthesizingSceneId] = useState<string | null>(null);
   const [isGeneratingAllVoice, setIsGeneratingAllVoice] = useState(false);
+  const [batchProgressText, setBatchProgressText] = useState('');
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
   const previewAllAbortRef = useRef(false);
+
+  const selectedEdgeVoice = voiceSettings.edgeVoice || defaultEdgeVoiceForLanguage(project.language);
+  const selectedElevenVoice = voiceSettings.elevenLabsVoiceId || ELEVENLABS_VOICES[0].id;
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -68,6 +104,14 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     };
   }, []);
 
+  const handleSelectEngineTab = (tab: VoiceEngineTab) => {
+    setActiveEngine(tab);
+    onUpdateConfig?.((prev) => ({
+      ...prev,
+      ttsProvider: tab,
+    }));
+  };
+
   const stopSpeech = () => {
     previewAllAbortRef.current = true;
     if ('speechSynthesis' in window) {
@@ -79,7 +123,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
   const speakSingleScene = (scene: SceneSegment) => {
     if (!('speechSynthesis' in window)) {
-      onNotify('warning', 'Browser tidak mendukung Web Speech API. Gunakan Upload Audio atau Rekam Mic.');
+      onNotify('warning', 'Browser tidak mendukung Web Speech API. Gunakan Edge TTS, ElevenLabs, atau Rekam Mic.');
       return;
     }
     if (!scene.narration.trim()) {
@@ -131,11 +175,20 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     return new Promise((resolve) => {
       const audio = new Audio();
       audio.onloadedmetadata = () => {
-        const dur = Number.isFinite(audio.duration) ? Math.max(1, Math.round(audio.duration * 10) / 10) : 6;
+        const dur = Number.isFinite(audio.duration) ? Math.max(1.2, Math.round(audio.duration * 10) / 10) : 6;
         resolve(dur);
       };
       audio.onerror = () => resolve(6);
       audio.src = dataUrl;
+    });
+  };
+
+  const blobToDataUrl = (blob: Blob): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Gagal membaca file audio.'));
+      reader.readAsDataURL(blob);
     });
   };
 
@@ -145,12 +198,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     fileName: string,
     source: SceneSegment['audioSource']
   ) => {
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error('Gagal membaca file audio.'));
-      reader.readAsDataURL(blob);
-    });
+    const dataUrl = await blobToDataUrl(blob);
     const audioDurationSec = await readAudioDuration(dataUrl);
     onUpdateProject((prev) => ({
       ...prev,
@@ -161,7 +209,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
               audioDataUrl: dataUrl,
               audioFileName: fileName,
               audioDurationSec,
-              durationSec: Math.max(2, Math.round(audioDurationSec)),
+              durationSec: Math.max(2, Math.ceil(audioDurationSec)),
               audioSource: source,
             }
           : s
@@ -215,6 +263,117 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
   };
 
+  const synthesizeSceneWithEngine = async (
+    scene: SceneSegment,
+    idx: number,
+    engine: 'edge-tts' | 'elevenlabs'
+  ): Promise<SceneSegment | null> => {
+    if (!scene.narration.trim()) return scene;
+
+    if (engine === 'elevenlabs') {
+      const result = await synthesizeWithElevenLabs({
+        text: scene.narration,
+        voiceId: selectedElevenVoice,
+        apiKey: config.externalTtsApiKey,
+      });
+      const dataUrl = await blobToDataUrl(result.blob);
+      const dur = await readAudioDuration(dataUrl);
+      return {
+        ...scene,
+        audioDataUrl: dataUrl,
+        audioFileName: `narasi-${idx + 1}-elevenlabs.mp3`,
+        audioDurationSec: dur,
+        durationSec: Math.max(2, Math.ceil(dur)),
+        audioSource: 'elevenlabs',
+      };
+    }
+
+    const result = await synthesizeWithEdgeTts({
+      text: scene.narration,
+      language: project.language,
+      voice: selectedEdgeVoice,
+      rate: voiceSettings.rate,
+      pitch: voiceSettings.pitch,
+    });
+    const dataUrl = await blobToDataUrl(result.blob);
+    const dur = await readAudioDuration(dataUrl);
+    return {
+      ...scene,
+      audioDataUrl: dataUrl,
+      audioFileName: `narasi-${idx + 1}-edge.mp3`,
+      audioDurationSec: dur,
+      durationSec: Math.max(2, Math.ceil(dur)),
+      audioSource: 'edge-tts',
+    };
+  };
+
+  const handleGenerateSingleEngineVoice = async (
+    scene: SceneSegment,
+    idx: number,
+    engine: 'edge-tts' | 'elevenlabs'
+  ) => {
+    if (!scene.narration.trim()) {
+      onNotify('warning', 'Narasi segmen masih kosong.');
+      return;
+    }
+    setSynthesizingSceneId(scene.id);
+    try {
+      const updated = await synthesizeSceneWithEngine(scene, idx, engine);
+      if (!updated) throw new Error('Audio kosong.');
+      onUpdateProject((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) => (s.id === scene.id ? updated : s)),
+      }));
+      onNotify(
+        'success',
+        `Suara natural ${engine === 'elevenlabs' ? 'ElevenLabs AI' : 'Edge TTS Neural'} terpasang pada "${scene.title}".`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat audio narasi.');
+    } finally {
+      setSynthesizingSceneId(null);
+    }
+  };
+
+  const handleGenerateAllWithEngine = async (engine: 'edge-tts' | 'elevenlabs') => {
+    if (project.scenes.length === 0) return;
+    setIsGeneratingAllVoice(true);
+    let successCount = 0;
+    let firstError = '';
+    try {
+      const updatedScenes: SceneSegment[] = [...project.scenes];
+      for (let i = 0; i < updatedScenes.length; i++) {
+        const sc = updatedScenes[i];
+        setBatchProgressText(
+          `Membuat suara ${engine === 'elevenlabs' ? 'ElevenLabs' : 'Edge Neural'} (${i + 1}/${updatedScenes.length})...`
+        );
+        try {
+          const nextSc = await synthesizeSceneWithEngine(sc, i, engine);
+          if (nextSc?.audioDataUrl) {
+            updatedScenes[i] = nextSc;
+            successCount++;
+          }
+        } catch (err) {
+          if (!firstError) {
+            firstError = err instanceof Error ? err.message : 'Gagal sintesis suara.';
+          }
+        }
+      }
+      onUpdateProject((prev) => ({ ...prev, scenes: updatedScenes }));
+      if (successCount > 0) {
+        onNotify(
+          'success',
+          `Suara ${engine === 'elevenlabs' ? 'ElevenLabs AI' : 'Edge TTS Neural'} berhasil dibuat untuk ${successCount}/${project.scenes.length} segmen!`
+        );
+      } else {
+        onNotify('error', firstError || 'Gagal menghasilkan audio TTS.');
+      }
+    } finally {
+      setIsGeneratingAllVoice(false);
+      setBatchProgressText('');
+    }
+  };
+
   const handleExternalTts = async (scene: SceneSegment) => {
     if (!scene.narration.trim()) {
       onNotify('warning', 'Narasi segmen kosong.');
@@ -223,7 +382,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
     if (config.ttsProvider === 'gemini-tts') {
       if (!config.geminiApiKey.trim()) {
-        onNotify('warning', 'Masukkan Gemini API Key gratis di menu Settings (Free Mode) untuk memakai Gemini 3.8 Flash TTS.');
+        onNotify('warning', 'Masukkan Gemini API Key gratis di menu Settings (Free Mode) untuk memakai Gemini TTS.');
         return;
       }
       setSynthesizingSceneId(scene.id);
@@ -233,14 +392,14 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           text: scene.narration,
         });
         if (!blob) {
-          throw new Error('Gemini 3.8 Flash TTS sedang sibuk/kuota tercapai.');
+          throw new Error('Gemini TTS sedang sibuk/kuota tercapai.');
         }
         await attachAudioBlobToScene(scene.id, blob, `${scene.title || 'gemini-tts'}.wav`, 'gemini-tts');
-        onNotify('success', 'Audio narasi berhasil dibuat via Gemini 3.8 Flash TTS (Gratis).');
+        onNotify('success', 'Audio narasi berhasil dibuat via Gemini TTS (Gratis).');
       } catch (err) {
         onNotify(
           'error',
-          `${err instanceof Error ? err.message : 'Gagal sintesis Gemini TTS.'} Gunakan Rekaman Mic atau Web Speech.`
+          `${err instanceof Error ? err.message : 'Gagal sintesis Gemini TTS.'} Gunakan Edge TTS Neural atau Rekaman Mic.`
         );
       } finally {
         setSynthesizingSceneId(null);
@@ -248,11 +407,8 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       return;
     }
 
-    if (config.ttsProvider === 'webspeech' || !config.externalTtsApiKey.trim()) {
-      onNotify(
-        'warning',
-        'Untuk menghasilkan file audio eksternal, pilih Gemini TTS / VoiceRSS / HuggingFace di Settings (Free Mode).'
-      );
+    if (!config.externalTtsApiKey.trim()) {
+      onNotify('warning', 'Masukkan API Key TTS Eksternal di Settings terlebih dahulu.');
       return;
     }
 
@@ -296,7 +452,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     } catch (err) {
       onNotify(
         'error',
-        `${err instanceof Error ? err.message : 'Gagal sintesis TTS.'} Anda tetap dapat menggunakan Rekaman Mic atau Upload Audio manual.`
+        `${err instanceof Error ? err.message : 'Gagal sintesis TTS.'} Anda tetap dapat menggunakan Edge TTS Neural atau Upload Audio.`
       );
     } finally {
       setSynthesizingSceneId(null);
@@ -328,174 +484,316 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     a.click();
   };
 
-  const handleGenerateFreeVoiceSingle = async (scene: SceneSegment, idx: number) => {
-    if (!scene.narration.trim()) {
-      onNotify('warning', 'Narasi segmen masih kosong.');
-      return;
-    }
-    setSynthesizingSceneId(scene.id);
-    try {
-      const updated = await generateVoiceoverForScene({
-        scene: { ...scene, audioDataUrl: undefined },
-        index: idx,
-        language: project.language,
-        geminiApiKey: config.geminiApiKey,
-      });
-      if (!updated.audioDataUrl) {
-        throw new Error('Server TTS sedang sibuk. Gunakan Rekam Mic atau Upload Audio.');
-      }
-      onUpdateProject((prev) => ({
-        ...prev,
-        scenes: prev.scenes.map((s) => (s.id === scene.id ? updated : s)),
-      }));
-      onNotify('success', `Audio narasi AI gratis dipasang pada "${scene.title}".`);
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat audio narasi.');
-    } finally {
-      setSynthesizingSceneId(null);
-    }
-  };
-
-  const handleGenerateAllFreeVoices = async () => {
-    if (project.scenes.length === 0) return;
-    setIsGeneratingAllVoice(true);
-    let successCount = 0;
-    try {
-      const updatedScenes: SceneSegment[] = [];
-      for (let i = 0; i < project.scenes.length; i++) {
-        const sc = project.scenes[i];
-        const res = await generateVoiceoverForScene({
-          scene: sc,
-          index: i,
-          language: project.language,
-          geminiApiKey: config.geminiApiKey,
-        });
-        if (res.audioDataUrl) successCount++;
-        updatedScenes.push(res);
-      }
-      onUpdateProject((prev) => ({ ...prev, scenes: updatedScenes }));
-      onNotify(
-        successCount > 0 ? 'success' : 'warning',
-        successCount > 0
-          ? `Audio narator AI berhasil tertanam di ${successCount}/${project.scenes.length} segmen (siap dirender dengan speaker penuh!).`
-          : 'Tidak dapat membuat audio server TTS. Gunakan Rekam Mic atau Preview Web Speech.'
-      );
-    } finally {
-      setIsGeneratingAllVoice(false);
-    }
-  };
-
   const attachedCount = project.scenes.filter((s) => Boolean(s.audioDataUrl)).length;
+  const activePerSceneEngine: 'edge-tts' | 'elevenlabs' =
+    activeEngine === 'elevenlabs' ? 'elevenlabs' : 'edge-tts';
 
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
-          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 02 · Voiceover & Text-to-Speech</p>
+          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 02 · Voiceover &amp; Neural Text-to-Speech</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-            Suara Narasi & Audio Per Segmen
+            Suara Narasi AI Natural (Edge TTS &amp; ElevenLabs)
           </h1>
         </div>
         <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
           <span>Audio terpasang: {attachedCount}/{project.scenes.length}</span>
           <span aria-hidden="true">·</span>
-          <span>Browser TTS: Aktif (Gratis)</span>
+          <span>
+            Mesin aktif:{' '}
+            {activeEngine === 'edge-tts'
+              ? 'Edge Neural (Gratis)'
+              : activeEngine === 'elevenlabs'
+              ? 'ElevenLabs Studio'
+              : 'Web Speech'}
+          </span>
         </div>
       </div>
 
-      {/* Web Speech Controls */}
+      {/* Voice Engine Switcher Card */}
       <section className="rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-white">Kontrol Web Speech API (Gratis Bawaan Browser)</h2>
-            <p className="text-xs text-[#9AA4B2] mt-1">
-              Gunakan Web Speech untuk preview suara instan tanpa kuota. Untuk menyertakan file suara saat render video di Tahap 4, unggah file <code className="font-mono-tabular">.mp3/.wav</code>, rekam langsung lewat mikrofon, atau gunakan slot TTS eksternal gratis.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {isPreviewingAll || speakingSceneId ? (
-              <button
-                type="button"
-                onClick={stopSpeech}
-                className="inline-flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-200 hover:bg-red-500/20 whitespace-nowrap shrink-0"
-              >
-                <Square className="h-3.5 w-3.5" />
-                Hentikan Preview
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handlePreviewAll}
-                disabled={project.scenes.length === 0}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#181E2C] border border-white/10 px-4 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <Volume2 className="h-4 w-4 text-[#E5484D]" />
-                Preview Semua Segmen
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          <div>
-            <label htmlFor="speech-voice" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-              Pilih Suara Browser ({voices.length} tersedia)
-            </label>
-            <select
-              id="speech-voice"
-              value={voiceSettings.voiceURI}
-              onChange={(e) =>
-                onUpdateVoiceSettings({ ...voiceSettings, voiceURI: e.target.value })
-              }
-              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleSelectEngineTab('edge-tts')}
+              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeEngine === 'edge-tts'
+                  ? 'bg-[#E5484D] text-white'
+                  : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+              }`}
             >
-              {voices.length === 0 && <option value="">Suara default sistem</option>}
-              {voices.map((v) => (
-                <option key={v.voiceURI} value={v.voiceURI}>
-                  {v.name} ({v.lang})
-                </option>
-              ))}
-            </select>
+              Edge TTS Neural (Gratis · Natural)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectEngineTab('elevenlabs')}
+              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeEngine === 'elevenlabs'
+                  ? 'bg-[#E5484D] text-white'
+                  : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              ElevenLabs AI (Ultra-Natural)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectEngineTab('webspeech')}
+              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeEngine === 'webspeech'
+                  ? 'bg-[#E5484D] text-white'
+                  : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              Web Speech API (Browser)
+            </button>
           </div>
 
-          <div>
-            <label htmlFor="speech-rate" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
-              <span>Kecepatan Bicara</span>
-              <span className="font-mono-tabular text-white">{voiceSettings.rate.toFixed(2)}x</span>
-            </label>
-            <input
-              id="speech-rate"
-              type="range"
-              min={0.6}
-              max={1.5}
-              step={0.05}
-              value={voiceSettings.rate}
-              onChange={(e) =>
-                onUpdateVoiceSettings({ ...voiceSettings, rate: Number(e.target.value) })
-              }
-              className="w-full accent-[#E5484D]"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="speech-pitch" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
-              <span>Nada Suara (Pitch)</span>
-              <span className="font-mono-tabular text-white">{voiceSettings.pitch.toFixed(2)}</span>
-            </label>
-            <input
-              id="speech-pitch"
-              type="range"
-              min={0.7}
-              max={1.3}
-              step={0.05}
-              value={voiceSettings.pitch}
-              onChange={(e) =>
-                onUpdateVoiceSettings({ ...voiceSettings, pitch: Number(e.target.value) })
-              }
-              className="w-full accent-[#E5484D]"
-            />
-          </div>
+          {activeEngine !== 'webspeech' && (
+            <button
+              type="button"
+              disabled={isGeneratingAllVoice || project.scenes.length === 0}
+              onClick={() => handleGenerateAllWithEngine(activeEngine)}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {isGeneratingAllVoice ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {batchProgressText || 'Memproses suara...'}
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {activeEngine === 'elevenlabs'
+                    ? 'Generate Semua Suara ElevenLabs'
+                    : 'Generate Semua Suara Edge TTS (Gratis)'}
+                </>
+              )}
+            </button>
+          )}
         </div>
+
+        {/* Engine-specific Controls */}
+        {activeEngine === 'edge-tts' && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#9AA4B2]">
+              Microsoft Edge Neural TTS menghasilkan intonasi manusia yang ekspresif dalam Bahasa Indonesia &amp; Inggris tanpa perlu API key atau kuota berbayar, serta langsung tertanam ke dalam file video hasil render.
+            </p>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label htmlFor="edge-voice-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Karakter Suara Edge Neural
+                </label>
+                <select
+                  id="edge-voice-select"
+                  value={selectedEdgeVoice}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, edgeVoice: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {EDGE_TTS_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="edge-rate" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                  <span>Kecepatan Bicara</span>
+                  <span className="font-mono-tabular text-white">{voiceSettings.rate.toFixed(2)}x</span>
+                </label>
+                <input
+                  id="edge-rate"
+                  type="range"
+                  min={0.7}
+                  max={1.4}
+                  step={0.05}
+                  value={voiceSettings.rate}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, rate: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#E5484D]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edge-pitch" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                  <span>Nada Suara (Pitch)</span>
+                  <span className="font-mono-tabular text-white">{voiceSettings.pitch.toFixed(2)}</span>
+                </label>
+                <input
+                  id="edge-pitch"
+                  type="range"
+                  min={0.75}
+                  max={1.25}
+                  step={0.05}
+                  value={voiceSettings.pitch}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, pitch: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#E5484D]"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeEngine === 'elevenlabs' && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#9AA4B2]">
+              ElevenLabs Multilingual v2 menghasilkan kualitas studio ultra-natural untuk Bahasa Indonesia &amp; Inggris. Masukkan API Key ElevenLabs Anda di bawah (tersimpan lokal di browser) atau gunakan variabel <code className="font-mono-tabular">ELEVENLABS_API_KEY</code> di server.
+            </p>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="eleven-voice-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Pilih Suara Studio ElevenLabs
+                </label>
+                <select
+                  id="eleven-voice-select"
+                  value={selectedElevenVoice}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, elevenLabsVoiceId: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {ELEVENLABS_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="eleven-api-key" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  ElevenLabs API Key
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="eleven-api-key"
+                    type={showElevenKey ? 'text' : 'password'}
+                    value={config.externalTtsApiKey}
+                    onChange={(e) =>
+                      onUpdateConfig?.((prev) => ({
+                        ...prev,
+                        ttsProvider: 'elevenlabs',
+                        externalTtsApiKey: e.target.value,
+                      }))
+                    }
+                    placeholder="sk_..."
+                    autoComplete="off"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowElevenKey((v) => !v)}
+                    aria-label={showElevenKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+                    className="shrink-0 rounded-lg border border-white/10 bg-[#0B0E14] px-3 text-[#9AA4B2] hover:text-white"
+                  >
+                    {showElevenKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeEngine === 'webspeech' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <p className="text-xs text-[#9AA4B2] max-w-2xl">
+                Gunakan Web Speech bawaan browser untuk preview cepat tanpa file audio. Untuk hasil suara yang ikut terekam ke file unduhan &amp; YouTube, gunakan Edge TTS Neural, ElevenLabs, Rekaman Mic, atau Upload Audio.
+              </p>
+              {isPreviewingAll || speakingSceneId ? (
+                <button
+                  type="button"
+                  onClick={stopSpeech}
+                  className="inline-flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-200 hover:bg-red-500/20 whitespace-nowrap shrink-0"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  Hentikan Preview
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePreviewAll}
+                  disabled={project.scenes.length === 0}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#181E2C] border border-white/10 px-4 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Volume2 className="h-4 w-4 text-[#E5484D]" />
+                  Preview Semua Segmen
+                </button>
+              )}
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label htmlFor="speech-voice" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Pilih Suara Browser ({voices.length} tersedia)
+                </label>
+                <select
+                  id="speech-voice"
+                  value={voiceSettings.voiceURI}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, voiceURI: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {voices.length === 0 && <option value="">Suara default sistem</option>}
+                  {voices.map((v) => (
+                    <option key={v.voiceURI} value={v.voiceURI}>
+                      {v.name} ({v.lang})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="speech-rate" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                  <span>Kecepatan Bicara</span>
+                  <span className="font-mono-tabular text-white">{voiceSettings.rate.toFixed(2)}x</span>
+                </label>
+                <input
+                  id="speech-rate"
+                  type="range"
+                  min={0.6}
+                  max={1.5}
+                  step={0.05}
+                  value={voiceSettings.rate}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, rate: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#E5484D]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="speech-pitch" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                  <span>Nada Suara (Pitch)</span>
+                  <span className="font-mono-tabular text-white">{voiceSettings.pitch.toFixed(2)}</span>
+                </label>
+                <input
+                  id="speech-pitch"
+                  type="range"
+                  min={0.7}
+                  max={1.3}
+                  step={0.05}
+                  value={voiceSettings.pitch}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, pitch: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#E5484D]"
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Per-scene audio list */}
@@ -518,9 +816,27 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                       ? `Audio ${scene.audioDurationSec}s`
                       : `Target ${scene.durationSec}s`}
                   </span>
+                  {scene.audioSource && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-emerald-400">
+                        {AUDIO_SOURCE_LABELS[scene.audioSource] || scene.audioSource}
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSynth || isGeneratingAllVoice}
+                    onClick={() => handleGenerateSingleEngineVoice(scene, idx, activePerSceneEngine)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/50 bg-[#E5484D]/15 px-3 py-2 text-xs font-semibold text-white hover:bg-[#E5484D]/30 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {isSynth ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />}
+                    {activePerSceneEngine === 'elevenlabs' ? 'Generate ElevenLabs' : 'Generate Edge TTS'}
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => (isSpeaking ? stopSpeech() : speakSingleScene(scene))}
@@ -543,17 +859,9 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                     {isRecording ? 'Selesai Rekam' : 'Rekam Mic'}
                   </button>
 
-                  <button
-                    type="button"
-                    disabled={isSynth}
-                    onClick={() => handleGenerateFreeVoiceSingle(scene, idx)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/40 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-[#E5484D]/20 disabled:opacity-50 whitespace-nowrap shrink-0"
-                  >
-                    {isSynth ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />}
-                    Buat Suara AI (Gratis)
-                  </button>
-
-                  {config.ttsProvider !== 'webspeech' && config.externalTtsApiKey.trim() && (
+                  {(config.ttsProvider === 'gemini-tts' ||
+                    config.ttsProvider === 'voicerss' ||
+                    config.ttsProvider === 'huggingface') && (
                     <button
                       type="button"
                       disabled={isSynth}
@@ -561,13 +869,13 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
                       {isSynth ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-                      Generate TTS Eksternal
+                      Generate {config.ttsProvider}
                     </button>
                   )}
 
                   <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
                     <Upload className="h-3.5 w-3.5" />
-                    Upload Audio (.mp3/.wav)
+                    Upload Audio
                     <input
                       type="file"
                       accept="audio/*,.mp3,.wav,.ogg,.m4a,.webm"
@@ -615,7 +923,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           disabled={project.scenes.length === 0}
           className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
         >
-          Lanjut ke Tahap 3: Visual & Adegan
+          Lanjut ke Tahap 3: Visual &amp; Adegan
           <ArrowRight className="h-4 w-4" />
         </button>
       </div>

@@ -124,6 +124,8 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               index: targetIdx,
               language: project.language,
               geminiApiKey: config.geminiApiKey,
+              ttsProvider: config.ttsProvider,
+              externalTtsApiKey: config.externalTtsApiKey,
             });
           } catch {
             // Keep silent fallback if network unavailable
