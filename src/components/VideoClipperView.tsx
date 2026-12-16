@@ -15,9 +15,13 @@ import {
 import {
   analyzeUploadedVideoForViralClips,
   formatClipTime,
+  MAX_BROWSER_NATIVE_VIDEO_GB,
+  MAX_SERVER_TRANSCODE_MB,
   readVideoMetadata,
   renderSingleClipFromVideo,
   SourceVideoMetadata,
+  transcodeVideoViaServerFallback,
+  YOUTUBE_SHORTS_MAX_SEC,
 } from '../services/videoClipper';
 import {
   AspectRatio,
@@ -42,8 +46,12 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
   const [metadata, setMetadata] = useState<SourceVideoMetadata | null>(null);
   const [topicContext, setTopicContext] = useState('');
   const [outputRatio, setOutputRatio] = useState<AspectRatio>('9:16');
+  const [outputResolution, setOutputResolution] = useState<'720p' | '1080p'>('720p');
   const [showHookBanner, setShowHookBanner] = useState(true);
+  const [enableViralEffects, setEnableViralEffects] = useState(true);
 
+  const [isDragging, setIsDragging] = useState(false);
+  const [isTranscoding, setIsTranscoding] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeStatus, setAnalyzeStatus] = useState('');
   const [candidates, setCandidates] = useState<ViralClipCandidate[]>([]);
@@ -63,34 +71,89 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
     };
   }, []);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const processSelectedFile = async (file: File) => {
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
     renderedClips.forEach((c) => URL.revokeObjectURL(c.render.url));
     setRenderedClips([]);
     setCandidates([]);
+    setMetadata(null);
 
-    const objUrl = URL.createObjectURL(file);
+    let activeUrl = URL.createObjectURL(file);
+    let activeFile: File = file;
     setSourceFile(file);
-    setSourceUrl(objUrl);
+    setSourceUrl(activeUrl);
 
     try {
-      const meta = await readVideoMetadata(objUrl, file);
+      const meta = await readVideoMetadata(activeUrl, file);
       setMetadata(meta);
+      const gbNotice =
+        file.size > MAX_BROWSER_NATIVE_VIDEO_GB * 1024 * 1024 * 1024
+          ? ' File >2 GB terdeteksi: pemrosesan berjalan langsung dari disk browser.'
+          : '';
       onNotify(
         'success',
-        `Video "${file.name}" dimuat (${formatClipTime(meta.durationSec)} · ${meta.width}x${meta.height}). Klik "Analisis & Deteksi 5 Momen Viral".`
+        `Video "${file.name}" dimuat (${formatClipTime(meta.durationSec)} · ${meta.width}x${meta.height}).${gbNotice} Klik "Analisis & Deteksi 5 Momen Viral".`
       );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal membaca file video.');
-      setSourceFile(null);
-      setSourceUrl('');
-      setMetadata(null);
-    } finally {
-      e.target.value = '';
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'CODEC_UNSUPPORTED') {
+        setIsTranscoding(true);
+        onNotify(
+          'info',
+          `Format "${file.name}" sedang dikonversi otomatis ke MP4 agar bisa diputar & dipotong di browser...`
+        );
+        try {
+          const mp4Blob = await transcodeVideoViaServerFallback(file);
+          URL.revokeObjectURL(activeUrl);
+          activeFile = new File([mp4Blob], `${file.name.replace(/\.[^.]+$/, '')}.mp4`, {
+            type: 'video/mp4',
+          });
+          activeUrl = URL.createObjectURL(mp4Blob);
+          setSourceFile(activeFile);
+          setSourceUrl(activeUrl);
+
+          const meta = await readVideoMetadata(activeUrl, activeFile);
+          setMetadata({ ...meta, fileName: file.name, transcodedFromExotic: true });
+          onNotify(
+            'success',
+            `Berhasil mengonversi "${file.name}" ke MP4 (${formatClipTime(meta.durationSec)} · ${meta.width}x${meta.height}). Siap dianalisis!`
+          );
+        } catch (convErr) {
+          URL.revokeObjectURL(activeUrl);
+          onNotify(
+            'error',
+            convErr instanceof Error ? convErr.message : 'Gagal mengonversi format video.'
+          );
+          setSourceFile(null);
+          setSourceUrl('');
+          setMetadata(null);
+        } finally {
+          setIsTranscoding(false);
+        }
+      } else {
+        URL.revokeObjectURL(activeUrl);
+        onNotify('error', msg || 'Gagal membaca file video.');
+        setSourceFile(null);
+        setSourceUrl('');
+        setMetadata(null);
+      }
     }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processSelectedFile(file);
+  };
+
+  const handleDropFile = async (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (isAnalyzing || isCutting || isTranscoding) return;
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    await processSelectedFile(file);
   };
 
   const handleAnalyzeViralMoments = async () => {
@@ -106,6 +169,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
         file: sourceFile,
         objectUrl: sourceUrl,
         metadata,
+        targetRatio: outputRatio,
         topicContext,
         geminiApiKey: config.geminiApiKey,
         geminiModel: config.geminiModel,
@@ -130,7 +194,29 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
   };
 
   const updateCandidate = (id: string, patch: Partial<ViralClipCandidate>) => {
-    setCandidates((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    setCandidates((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const next = { ...c, ...patch };
+        if (outputRatio === '9:16' && next.endSec - next.startSec > YOUTUBE_SHORTS_MAX_SEC) {
+          next.endSec = Math.round((next.startSec + YOUTUBE_SHORTS_MAX_SEC) * 10) / 10;
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleRatioChange = (ratio: AspectRatio) => {
+    setOutputRatio(ratio);
+    if (ratio === '9:16') {
+      setCandidates((prev) =>
+        prev.map((c) =>
+          c.endSec - c.startSec > YOUTUBE_SHORTS_MAX_SEC
+            ? { ...c, endSec: Math.round((c.startSec + YOUTUBE_SHORTS_MAX_SEC) * 10) / 10 }
+            : c
+        )
+      );
+    }
   };
 
   const handleCutAllFiveClips = async () => {
@@ -161,6 +247,8 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
           clip,
           aspectRatio: outputRatio,
           showHookBanner,
+          enableViralEffects,
+          resolution: outputResolution,
           signal: controller.signal,
           onProgress: (pct) => setCuttingPct(pct),
         });
@@ -247,23 +335,50 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
         <section className="lg:col-span-5 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
           <div>
             <span className="mb-2 block text-sm font-semibold text-white">
-              1. Upload Video Sumber (.mp4 / .webm / .mov)
+              1. Upload Semua Format Video
             </span>
-            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/20 bg-[#0B0E14] px-4 py-7 text-center transition-colors hover:border-[#E5484D]/70">
-              <Upload className="h-6 w-6 text-[#E5484D]" />
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDropFile}
+              className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-6 text-center transition-colors ${
+                isDragging
+                  ? 'border-[#E5484D] bg-[#E5484D]/10'
+                  : 'border-white/20 bg-[#0B0E14] hover:border-[#E5484D]/70'
+              }`}
+            >
+              {isTranscoding ? (
+                <Loader2 className="h-6 w-6 animate-spin text-[#E5484D]" />
+              ) : (
+                <Upload className="h-6 w-6 text-[#E5484D]" />
+              )}
               <span className="text-sm font-medium text-white">
-                {sourceFile ? sourceFile.name : 'Pilih atau jatuhkan video panjang Anda'}
+                {isTranscoding
+                  ? 'Mengonversi format video ke MP4...'
+                  : sourceFile
+                  ? sourceFile.name
+                  : 'Pilih atau tarik-jatuhkan video Anda ke sini'}
               </span>
-              <span className="text-xs text-[#9AA4B2]">
-                Diproses 100% di browser tanpa upload ke server luar
+              <span className="text-[11px] leading-relaxed text-[#9AA4B2]">
+                Semua format didukung: MP4, WebM, MOV, MKV, AVI, FLV, WMV, 3GP, TS
               </span>
               <input
                 type="file"
-                accept="video/*"
+                accept="video/*,.mp4,.mkv,.mov,.webm,.avi,.m4v,.flv,.3gp,.ogv,.ts,.mts,.wmv"
+                disabled={isTranscoding || isAnalyzing || isCutting}
                 onChange={handleFileChange}
                 className="hidden"
               />
             </label>
+            <div className="mt-2.5 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-[11px] leading-relaxed text-[#9AA4B2]">
+              <strong className="text-white">Kapasitas Maksimal:</strong> hingga{' '}
+              <span className="text-emerald-400 font-semibold">{MAX_BROWSER_NATIVE_VIDEO_GB} GB – 4 GB</span>{' '}
+              untuk MP4/WebM/MOV (diproses langsung di browser) atau maks{' '}
+              <span className="text-amber-400 font-semibold">{MAX_SERVER_TRANSCODE_MB} MB</span> untuk konversi otomatis MKV/AVI/FLV/WMV.
+            </div>
           </div>
 
           <div>
@@ -289,7 +404,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                     key={ratio}
                     type="button"
                     disabled={isCutting}
-                    onClick={() => setOutputRatio(ratio)}
+                    onClick={() => handleRatioChange(ratio)}
                     className={`rounded-md px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                       outputRatio === ratio
                         ? 'bg-[#181E2C] text-white border border-white/15'
@@ -302,23 +417,61 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-end">
-              <label className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-xs text-[#E6E9EF]">
-                <span>Teks Hook Overlay</span>
-                <input
-                  type="checkbox"
-                  checked={showHookBanner}
-                  disabled={isCutting}
-                  onChange={(e) => setShowHookBanner(e.target.checked)}
-                  className="h-4 w-4 accent-[#E5484D]"
-                />
-              </label>
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">Resolusi Ekspor</span>
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#0B0E14] p-1">
+                {(['720p', '1080p'] as const).map((resOpt) => (
+                  <button
+                    key={resOpt}
+                    type="button"
+                    disabled={isCutting}
+                    onClick={() => setOutputResolution(resOpt)}
+                    className={`rounded-md px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                      outputResolution === resOpt
+                        ? 'bg-[#181E2C] text-white border border-white/15'
+                        : 'text-[#9AA4B2] hover:text-white'
+                    }`}
+                  >
+                    {resOpt === '1080p' ? '1080p Full HD' : '720p Cepat'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-xs text-[#E6E9EF]">
+              <span>Teks Hook Layar</span>
+              <input
+                type="checkbox"
+                checked={showHookBanner}
+                disabled={isCutting}
+                onChange={(e) => setShowHookBanner(e.target.checked)}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-xs text-[#E6E9EF]">
+              <span>Auto-Edit Efek Viral</span>
+              <input
+                type="checkbox"
+                checked={enableViralEffects}
+                disabled={isCutting}
+                onChange={(e) => setEnableViralEffects(e.target.checked)}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
+          </div>
+
+          {enableViralEffects && (
+            <p className="text-[11px] leading-relaxed text-[#9AA4B2]">
+              Otomatis menerapkan standar YouTube Shorts (<span className="text-white">≤ {YOUTUBE_SHORTS_MAX_SEC}s</span>), Zoom-Punch &amp; Ken Burns, Color Pop, Audio Booster, Equalizer Bar, Transisi Fade, dan Closing CTA.
+            </p>
+          )}
+
           <button
             type="button"
-            disabled={!sourceFile || isAnalyzing || isCutting}
+            disabled={!sourceFile || isTranscoding || isAnalyzing || isCutting}
             onClick={handleAnalyzeViralMoments}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#E5484D] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50"
           >

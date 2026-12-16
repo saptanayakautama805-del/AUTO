@@ -14,7 +14,13 @@ import {
 import { generateVisualPromptsWithGemini } from '../services/geminiClient';
 import { fetchTopicRealImages } from '../services/knowledgeClient';
 import { generateOfflineCanvasCard } from '../services/videoRenderer';
-import { SceneSegment, ScriptProject, StudioConfig, VisualStyle } from '../types/studio';
+import {
+  SceneSegment,
+  SceneTransitionStyle,
+  ScriptProject,
+  StudioConfig,
+  VisualStyle,
+} from '../types/studio';
 
 interface Stage3VisualsProps {
   project: ScriptProject;
@@ -280,6 +286,30 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     }));
   };
 
+  const updateSceneTransition = (sceneId: string, transitionIn: SceneTransitionStyle | '') => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) =>
+        s.id === sceneId
+          ? { ...s, transitionIn: transitionIn ? (transitionIn as SceneTransitionStyle) : undefined }
+          : s
+      ),
+    }));
+  };
+
+  const applyFadeToAllScenes = () => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      transitionStyle: 'fade',
+      transitionDurationSec: prev.transitionDurationSec ?? 0.45,
+      scenes: prev.scenes.map((s, i) => ({
+        ...s,
+        transitionIn: i === 0 ? undefined : 'fade',
+      })),
+    }));
+    onNotify('success', 'Transisi Smooth Fade otomatis diterapkan antar seluruh scene.');
+  };
+
   const readyImages = project.scenes.filter((s) => Boolean(s.imageDataUrl || s.videoDataUrl)).length;
 
   return (
@@ -298,33 +328,95 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
         </div>
       </div>
 
-      {/* Style & Gemini Prompt Bar */}
-      <section className="rounded-xl border border-white/10 bg-[#121722] p-6">
+      {/* Style, Auto-Transition & Gemini Prompt Bar */}
+      <section className="rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-[240px] flex-1 max-w-md">
-            <label htmlFor="visual-style" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-              Gaya Visual Utama
-            </label>
-            <select
-              id="visual-style"
-              value={project.visualStyle}
-              onChange={(e) =>
-                onUpdateProject((prev) => ({
-                  ...prev,
-                  visualStyle: e.target.value as VisualStyle,
-                }))
-              }
-              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
-            >
-              {VISUAL_STYLES.map((style) => (
-                <option key={style} value={style}>
-                  {style}
-                </option>
-              ))}
-            </select>
+          <div className="grid flex-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-[260px]">
+            <div>
+              <label htmlFor="visual-style" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                Gaya Visual Utama
+              </label>
+              <select
+                id="visual-style"
+                value={project.visualStyle}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    visualStyle: e.target.value as VisualStyle,
+                  }))
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                {VISUAL_STYLES.map((style) => (
+                  <option key={style} value={style}>
+                    {style}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="stage3-transition-style" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                Transisi Antar Scene (Otomatis)
+              </label>
+              <select
+                id="stage3-transition-style"
+                value={project.transitionStyle || 'fade'}
+                onChange={(e) => {
+                  const nextStyle = e.target.value as SceneTransitionStyle;
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    transitionStyle: nextStyle,
+                  }));
+                }}
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="fade">Smooth Fade (Otomatis Semua Scene)</option>
+                <option value="auto">Dinamis (Fade + Slide + Zoom + Wipe)</option>
+                <option value="slide-left">Slide Horizontal (Geser Kanan → Kiri)</option>
+                <option value="slide-up">Slide Vertikal (Gaya Shorts)</option>
+                <option value="wipe">Dynamic Wipe + Garis Glow</option>
+                <option value="zoom-blur">Zoom Punch Halus</option>
+                <option value="none">Tanpa Transisi (Cut Langsung)</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="stage3-transition-dur" className="mb-1.5 flex justify-between text-xs font-medium text-[#E6E9EF]">
+                <span>Durasi Transisi Fade/Slide</span>
+                <span className="font-mono-tabular text-[#9AA4B2]">
+                  {(project.transitionDurationSec ?? 0.45).toFixed(2)}s
+                </span>
+              </label>
+              <input
+                id="stage3-transition-dur"
+                type="range"
+                min={0.25}
+                max={0.8}
+                step={0.05}
+                disabled={(project.transitionStyle || 'fade') === 'none'}
+                value={project.transitionDurationSec ?? 0.45}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    transitionDurationSec: Number(e.target.value),
+                  }))
+                }
+                className="mt-2 w-full accent-[#E5484D] disabled:opacity-40"
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={project.scenes.length < 2}
+              onClick={applyFadeToAllScenes}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3.5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              Terapkan Fade Otomatis
+            </button>
+
             <button
               type="button"
               disabled={isGeneratingAllVisuals || project.scenes.length === 0}
@@ -365,8 +457,8 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
           </div>
         </div>
 
-        <p className="mt-3 text-xs text-[#9AA4B2]">
-          Klik "Generate Semua Visual Adegan" untuk mengisi semua adegan secara otomatis, atau unggah gambar/klip video pribadi (.mp4/.webm) di tiap kartu adegan.
+        <p className="text-xs text-[#9AA4B2]">
+          Transisi yang dipilih di atas (default <strong>Smooth Fade</strong>) otomatis diterapkan ke seluruh perpindahan antar scene saat render video di Tahap 4. Anda juga bisa mengatur transisi khusus per scene pada masing-masing kartu di bawah.
         </p>
       </section>
 
@@ -449,6 +541,29 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                 />
               </div>
+
+              {index > 0 && (
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[#9AA4B2]">
+                    Transisi Masuk Scene Ini
+                  </label>
+                  <select
+                    value={scene.transitionIn || ''}
+                    onChange={(e) =>
+                      updateSceneTransition(scene.id, e.target.value as SceneTransitionStyle | '')
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-2.5 py-1.5 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    <option value="">Ikuti Pengaturan Utama ({project.transitionStyle || 'fade'})</option>
+                    <option value="fade">Smooth Fade</option>
+                    <option value="slide-left">Slide Horizontal</option>
+                    <option value="slide-up">Slide Vertikal</option>
+                    <option value="wipe">Dynamic Wipe + Glow</option>
+                    <option value="zoom-blur">Zoom Punch</option>
+                    <option value="none">Tanpa Transisi (Cut)</option>
+                  </select>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button

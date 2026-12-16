@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Download, Film, Loader2, Play, Square, Volume2, VolumeX } from 'lucide-react';
 import { generateVoiceoverForScene } from '../services/ttsClient';
 import { renderVideoInBrowser } from '../services/videoRenderer';
@@ -28,9 +28,9 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     fps: 30,
     resolution: '720p',
     enableKenBurns: true,
-    enableCrossfade: true,
-    transitionStyle: 'auto',
-    transitionDurationSec: 0.45,
+    enableCrossfade: (project.transitionStyle || 'fade') !== 'none',
+    transitionStyle: project.transitionStyle || 'fade',
+    transitionDurationSec: project.transitionDurationSec ?? 0.45,
     showSubtitles: true,
     subtitlePosition: project.aspectRatio === '9:16' ? 'center' : 'bottom',
     subtitleFontSize: project.aspectRatio === '9:16' ? 'lg' : 'md',
@@ -40,6 +40,17 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     hookHeadline: project.hookHeadline || '',
     ctaText: project.ctaText || 'Subscribe & nyalakan loncengnya',
   });
+
+  useEffect(() => {
+    const style = project.transitionStyle || 'fade';
+    const dur = project.transitionDurationSec ?? 0.45;
+    setOptions((prev) => ({
+      ...prev,
+      transitionStyle: style,
+      transitionDurationSec: dur,
+      enableCrossfade: style !== 'none',
+    }));
+  }, [project.transitionStyle, project.transitionDurationSec]);
 
   const [autoFillMissingVoice, setAutoFillMissingVoice] = useState(true);
   const [renderPhaseText, setRenderPhaseText] = useState('');

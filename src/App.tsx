@@ -76,6 +76,8 @@ const DEFAULT_PROJECT: ScriptProject = {
   ctaText: 'Subscribe & nyalakan loncengnya',
   musicMood: 'ambient',
   visualStyle: 'Cinematic',
+  transitionStyle: 'fade',
+  transitionDurationSec: 0.45,
   scenes: [],
 };
 
@@ -179,6 +181,8 @@ function sanitizeProject(parsed: Partial<ScriptProject> | null | undefined): Scr
     ctaText: String(parsed.ctaText || DEFAULT_PROJECT.ctaText),
     visualStyle: parsed.visualStyle || 'Cinematic',
     musicMood: parsed.musicMood || 'ambient',
+    transitionStyle: parsed.transitionStyle || 'fade',
+    transitionDurationSec: Number(parsed.transitionDurationSec) || 0.45,
     knowledgeSummary: parsed.knowledgeSummary ? String(parsed.knowledgeSummary) : undefined,
     scenes: Array.isArray(parsed.scenes) ? parsed.scenes.filter(Boolean) : [],
     titleOptions: Array.isArray(parsed.titleOptions) ? parsed.titleOptions.map(String) : [],

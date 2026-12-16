@@ -1225,9 +1225,11 @@ export async function renderVideoInBrowser(params: {
       ctx.fillStyle = '#0B0E14';
       ctx.fillRect(0, 0, width, height);
 
-      const configuredStyle: SceneTransitionStyle = !params.options.enableCrossfade
+      const baseStyle: SceneTransitionStyle = !params.options.enableCrossfade
         ? 'none'
-        : params.options.transitionStyle || 'auto';
+        : params.options.transitionStyle || 'fade';
+      const configuredStyle: SceneTransitionStyle =
+        current.scene.transitionIn || baseStyle;
       const transitionSec = Math.min(
         Math.max(0.18, params.options.transitionDurationSec ?? 0.45),
         Math.max(0.2, current.durationSec * 0.45)

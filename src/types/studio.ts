@@ -58,6 +58,7 @@ export interface SceneSegment {
     | 'free-tts'
     | 'edge-tts'
     | 'elevenlabs';
+  transitionIn?: SceneTransitionStyle;
 }
 
 export interface KnowledgeReference {
@@ -85,6 +86,8 @@ export interface ScriptProject {
   ctaText: string;
   musicMood: MusicMood;
   visualStyle: VisualStyle;
+  transitionStyle?: SceneTransitionStyle;
+  transitionDurationSec?: number;
   thumbnailDataUrl?: string;
   knowledgeSummary?: string;
   references?: KnowledgeReference[];

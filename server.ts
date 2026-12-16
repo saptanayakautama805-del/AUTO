@@ -1,6 +1,9 @@
 import express from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
@@ -179,6 +182,82 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'en.wikipedia.org',
   'id.wikipedia.org',
 ]);
+
+const MAX_TRANSCODE_BYTES = 100 * 1024 * 1024; // 100 MB server fallback limit
+const TRANSCODE_TMP_DIR = path.resolve(os.tmpdir(), 'faivs-transcode');
+
+function sanitizeExtHint(raw: unknown): string {
+  if (typeof raw !== 'string') return 'bin';
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (/^[a-z0-9]{2,6}$/.test(cleaned)) return cleaned;
+  return 'bin';
+}
+
+function runFfmpegTranscode(inputPath: string, outputPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const args = [
+      '-y',
+      '-i',
+      inputPath,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '24',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-movflags',
+      '+faststart',
+      '-t',
+      '900',
+      outputPath,
+    ];
+
+    const proc = spawn('ffmpeg', args, { shell: false });
+    let stderrTail = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // Ignore
+        }
+        reject(new Error('Konversi video melewati batas waktu 90 detik.'));
+      }
+    }, 90_000);
+
+    proc.stderr.on('data', (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1200);
+    });
+
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`FFmpeg gagal mengonversi video (kode ${code}): ${stderrTail.slice(-240)}`));
+      }
+    });
+  });
+}
 
 async function startServer() {
   const app = express();
@@ -395,6 +474,120 @@ async function startServer() {
       res.status(502).json({ error: message });
     } finally {
       clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/video/transcode', async (req, res) => {
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_TRANSCODE_BYTES) {
+      res.status(413).json({
+        error:
+          'Ukuran file melebihi batas konversi otomatis server (100 MB). Untuk file besar hingga 2 GB, gunakan MP4/WebM/MOV standar agar diproses langsung di browser.',
+      });
+      return;
+    }
+
+    const ext = sanitizeExtHint(req.headers['x-file-ext']);
+    const jobId = randomUUID();
+    const inPath = path.resolve(TRANSCODE_TMP_DIR, `${jobId}.${ext}`);
+    const outPath = path.resolve(TRANSCODE_TMP_DIR, `${jobId}.mp4`);
+
+    if (!inPath.startsWith(TRANSCODE_TMP_DIR + path.sep) || !outPath.startsWith(TRANSCODE_TMP_DIR + path.sep)) {
+      res.status(400).json({ error: 'Path sementara tidak valid.' });
+      return;
+    }
+
+    try {
+      await fs.promises.mkdir(TRANSCODE_TMP_DIR, { recursive: true });
+
+      const writtenBytes = await new Promise<number>((resolve, reject) => {
+        const ws = fs.createWriteStream(inPath);
+        let total = 0;
+        let aborted = false;
+
+        req.on('data', (chunk: Buffer) => {
+          if (aborted) return;
+          total += chunk.length;
+          if (total > MAX_TRANSCODE_BYTES) {
+            aborted = true;
+            ws.destroy();
+            req.destroy();
+            reject(Object.assign(new Error('PAYLOAD_TOO_LARGE'), { statusCode: 413 }));
+            return;
+          }
+          if (!ws.write(chunk)) {
+            req.pause();
+            ws.once('drain', () => req.resume());
+          }
+        });
+
+        req.on('end', () => {
+          if (!aborted) ws.end();
+        });
+
+        req.on('error', (err) => {
+          if (!aborted) {
+            aborted = true;
+            ws.destroy();
+            reject(err);
+          }
+        });
+
+        ws.on('finish', () => {
+          if (!aborted) resolve(total);
+        });
+
+        ws.on('error', (err) => {
+          if (!aborted) {
+            aborted = true;
+            reject(err);
+          }
+        });
+      });
+
+      if (writtenBytes < 512) {
+        res.status(400).json({ error: 'File video kosong atau terlalu kecil.' });
+        return;
+      }
+
+      await runFfmpegTranscode(inPath, outPath);
+
+      const stat = await fs.promises.stat(outPath);
+      if (stat.size < 512) {
+        res.status(422).json({ error: 'Hasil konversi video kosong.' });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Cache-Control', 'no-store');
+
+      await new Promise<void>((resolve, reject) => {
+        const rs = fs.createReadStream(outPath);
+        rs.on('error', reject);
+        res.on('close', resolve);
+        rs.on('end', resolve);
+        rs.pipe(res);
+      });
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' && err !== null && 'statusCode' in err && (err as { statusCode?: number }).statusCode === 413
+          ? 413
+          : 422;
+      if (!res.headersSent) {
+        const msg =
+          status === 413
+            ? 'Ukuran file melebihi batas konversi otomatis server (100 MB). Gunakan MP4/WebM/MOV untuk file hingga 2 GB.'
+            : err instanceof Error
+              ? err.message
+              : 'Gagal mengonversi format video.';
+        res.status(status).json({ error: msg });
+      }
+    } finally {
+      await Promise.allSettled([
+        fs.promises.unlink(inPath),
+        fs.promises.unlink(outPath),
+      ]);
     }
   });
 
