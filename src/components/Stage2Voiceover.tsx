@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  CheckCircle2,
   Download,
   Eye,
   EyeOff,
   Loader2,
   Mic,
   Play,
+  RefreshCw,
   Sparkles,
   Square,
   Trash2,
@@ -18,11 +20,20 @@ import { tryGeminiFreeTts } from '../services/geminiClient';
 import {
   defaultEdgeVoiceForLanguage,
   EDGE_TTS_VOICES,
+  ELEVENLABS_MODELS,
   ELEVENLABS_VOICES,
+  fetchElevenLabsAccountInfo,
   synthesizeWithEdgeTts,
   synthesizeWithElevenLabs,
+  TtsVoiceOption,
 } from '../services/ttsClient';
-import { SceneSegment, ScriptProject, StudioConfig, VoiceSettings } from '../types/studio';
+import {
+  ElevenLabsModelId,
+  SceneSegment,
+  ScriptProject,
+  StudioConfig,
+  VoiceSettings,
+} from '../types/studio';
 
 interface Stage2VoiceoverProps {
   project: ScriptProject;
@@ -66,6 +77,10 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
   const [activeEngine, setActiveEngine] = useState<VoiceEngineTab>(initialTab);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [elevenVoices, setElevenVoices] = useState<TtsVoiceOption[]>(ELEVENLABS_VOICES);
+  const [elevenQuotaInfo, setElevenQuotaInfo] = useState<string>('');
+  const [isSyncingEleven, setIsSyncingEleven] = useState(false);
+  const [isTestingElevenSample, setIsTestingElevenSample] = useState(false);
   const [showElevenKey, setShowElevenKey] = useState(false);
   const [speakingSceneId, setSpeakingSceneId] = useState<string | null>(null);
   const [isPreviewingAll, setIsPreviewingAll] = useState(false);
@@ -77,9 +92,14 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
   const previewAllAbortRef = useRef(false);
+  const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const selectedEdgeVoice = voiceSettings.edgeVoice || defaultEdgeVoiceForLanguage(project.language);
-  const selectedElevenVoice = voiceSettings.elevenLabsVoiceId || ELEVENLABS_VOICES[0].id;
+  const selectedElevenVoice = voiceSettings.elevenLabsVoiceId || elevenVoices[0]?.id || ELEVENLABS_VOICES[0].id;
+  const effectiveElevenKey = (config.elevenLabsApiKey || (config.ttsProvider === 'elevenlabs' ? config.externalTtsApiKey : '')).trim();
+  const elevenStability = voiceSettings.elevenLabsStability ?? 0.45;
+  const elevenSimilarity = voiceSettings.elevenLabsSimilarity ?? 0.78;
+  const elevenStyle = voiceSettings.elevenLabsStyle ?? 0.32;
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -274,7 +294,11 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       const result = await synthesizeWithElevenLabs({
         text: scene.narration,
         voiceId: selectedElevenVoice,
-        apiKey: config.externalTtsApiKey,
+        apiKey: effectiveElevenKey,
+        modelId: config.elevenLabsModel,
+        stability: elevenStability,
+        similarityBoost: elevenSimilarity,
+        style: elevenStyle,
       });
       const dataUrl = await blobToDataUrl(result.blob);
       const dur = await readAudioDuration(dataUrl);
@@ -305,6 +329,68 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       durationSec: Math.max(2, Math.ceil(dur)),
       audioSource: 'edge-tts',
     };
+  };
+
+  const handleSyncElevenLabsVoices = async () => {
+    if (!effectiveElevenKey) {
+      onNotify('warning', 'Masukkan ElevenLabs API Key terlebih dahulu untuk memuat daftar suara & kuota.');
+      return;
+    }
+    setIsSyncingEleven(true);
+    try {
+      const info = await fetchElevenLabsAccountInfo(effectiveElevenKey);
+      setElevenVoices(info.voices);
+      if (info.voices.length > 0 && !info.voices.some((v) => v.id === selectedElevenVoice)) {
+        onUpdateVoiceSettings({ ...voiceSettings, elevenLabsVoiceId: info.voices[0].id });
+      }
+      const quotaStr =
+        typeof info.characterCount === 'number' && typeof info.characterLimit === 'number'
+          ? `Kuota tersisa: ${(info.characterLimit - info.characterCount).toLocaleString('id-ID')} / ${info.characterLimit.toLocaleString('id-ID')} karakter`
+          : `${info.voices.length} suara tersinkron`;
+      setElevenQuotaInfo(quotaStr);
+      onNotify('success', `Akun ElevenLabs terhubung! ${info.voices.length} suara siap dipilih (${quotaStr}).`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal memuat suara ElevenLabs.');
+    } finally {
+      setIsSyncingEleven(false);
+    }
+  };
+
+  const handleTestElevenSample = async () => {
+    if (!effectiveElevenKey) {
+      onNotify('warning', 'Masukkan ElevenLabs API Key terlebih dahulu.');
+      return;
+    }
+    setIsTestingElevenSample(true);
+    try {
+      const sampleText =
+        project.scenes[0]?.narration?.trim().slice(0, 140) ||
+        (project.language === 'English'
+          ? 'This is a live studio preview of ElevenLabs ultra-natural narration.'
+          : 'Ini adalah contoh suara narasi studio ElevenLabs yang jernih dan natural.');
+      const res = await synthesizeWithElevenLabs({
+        text: sampleText,
+        voiceId: selectedElevenVoice,
+        apiKey: effectiveElevenKey,
+        modelId: config.elevenLabsModel,
+        stability: elevenStability,
+        similarityBoost: elevenSimilarity,
+        style: elevenStyle,
+      });
+      const url = URL.createObjectURL(res.blob);
+      if (sampleAudioRef.current) {
+        sampleAudioRef.current.pause();
+      }
+      const audio = new Audio(url);
+      sampleAudioRef.current = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+      onNotify('success', 'Memutar pratinjau suara ElevenLabs Studio.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengetes suara ElevenLabs.');
+    } finally {
+      setIsTestingElevenSample(false);
+    }
   };
 
   const handleGenerateSingleEngineVoice = async (
@@ -646,30 +732,48 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
         {activeEngine === 'elevenlabs' && (
           <div className="space-y-4">
-            <p className="text-xs text-[#9AA4B2]">
-              ElevenLabs Multilingual v2 menghasilkan kualitas studio ultra-natural untuk Bahasa Indonesia &amp; Inggris. Masukkan API Key ElevenLabs Anda di bawah (tersimpan lokal di browser) atau gunakan variabel <code className="font-mono-tabular">ELEVENLABS_API_KEY</code> di server.
-            </p>
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label htmlFor="eleven-voice-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                  Pilih Suara Studio ElevenLabs
-                </label>
-                <select
-                  id="eleven-voice-select"
-                  value={selectedElevenVoice}
-                  onChange={(e) =>
-                    onUpdateVoiceSettings({ ...voiceSettings, elevenLabsVoiceId: e.target.value })
-                  }
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-[#9AA4B2] max-w-2xl">
+                ElevenLabs Multilingual v2 menghasilkan kualitas studio ultra-natural untuk Bahasa Indonesia &amp; Inggris. Key Anda tersimpan lokal di browser dan terpisah dari provider lain.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSyncingEleven || !effectiveElevenKey}
+                  onClick={handleSyncElevenLabsVoices}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap"
                 >
-                  {ELEVENLABS_VOICES.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
+                  {isSyncingEleven ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+                  )}
+                  Sinkron Suara &amp; Kuota
+                </button>
+                <button
+                  type="button"
+                  disabled={isTestingElevenSample || !effectiveElevenKey}
+                  onClick={handleTestElevenSample}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/40 bg-[#E5484D]/15 px-3 py-1.5 text-xs font-medium text-white hover:bg-[#E5484D]/25 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {isTestingElevenSample ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5 text-[#E5484D]" />
+                  )}
+                  Tes Suara Studio
+                </button>
               </div>
+            </div>
 
+            {elevenQuotaInfo && (
+              <div className="flex items-center gap-2 text-xs font-mono-tabular text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{elevenQuotaInfo}</span>
+              </div>
+            )}
+
+            <div className="grid gap-4 md:grid-cols-3">
               <div>
                 <label htmlFor="eleven-api-key" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
                   ElevenLabs API Key
@@ -678,12 +782,12 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   <input
                     id="eleven-api-key"
                     type={showElevenKey ? 'text' : 'password'}
-                    value={config.externalTtsApiKey}
+                    value={effectiveElevenKey}
                     onChange={(e) =>
                       onUpdateConfig?.((prev) => ({
                         ...prev,
                         ttsProvider: 'elevenlabs',
-                        externalTtsApiKey: e.target.value,
+                        elevenLabsApiKey: e.target.value,
                       }))
                     }
                     placeholder="sk_..."
@@ -699,6 +803,108 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                     {showElevenKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="eleven-voice-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Suara Studio ({elevenVoices.length} tersedia)
+                </label>
+                <select
+                  id="eleven-voice-select"
+                  value={selectedElevenVoice}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, elevenLabsVoiceId: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {elevenVoices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="eleven-model-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Model ElevenLabs
+                </label>
+                <select
+                  id="eleven-model-select"
+                  value={config.elevenLabsModel || 'eleven_multilingual_v2'}
+                  onChange={(e) =>
+                    onUpdateConfig?.((prev) => ({
+                      ...prev,
+                      elevenLabsModel: e.target.value as ElevenLabsModelId,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {ELEVENLABS_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3 pt-1">
+              <div>
+                <label htmlFor="eleven-stability" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                  <span>Stability (Konsistensi)</span>
+                  <span className="font-mono-tabular text-white">{elevenStability.toFixed(2)}</span>
+                </label>
+                <input
+                  id="eleven-stability"
+                  type="range"
+                  min={0.1}
+                  max={0.95}
+                  step={0.05}
+                  value={elevenStability}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, elevenLabsStability: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#E5484D]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="eleven-similarity" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                  <span>Similarity Boost (Kejelasan)</span>
+                  <span className="font-mono-tabular text-white">{elevenSimilarity.toFixed(2)}</span>
+                </label>
+                <input
+                  id="eleven-similarity"
+                  type="range"
+                  min={0.2}
+                  max={1.0}
+                  step={0.05}
+                  value={elevenSimilarity}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, elevenLabsSimilarity: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#E5484D]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="eleven-style" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                  <span>Style Exaggeration (Ekspresi)</span>
+                  <span className="font-mono-tabular text-white">{elevenStyle.toFixed(2)}</span>
+                </label>
+                <input
+                  id="eleven-style"
+                  type="range"
+                  min={0}
+                  max={0.85}
+                  step={0.05}
+                  value={elevenStyle}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, elevenLabsStyle: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#E5484D]"
+                />
               </div>
             </div>
           </div>

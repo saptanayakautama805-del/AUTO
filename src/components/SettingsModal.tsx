@@ -1,7 +1,19 @@
 import React, { useRef, useState } from 'react';
-import { Download, Eye, EyeOff, KeyRound, RotateCcw, ShieldAlert, Upload, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  RotateCcw,
+  ShieldAlert,
+  Upload,
+  X,
+} from 'lucide-react';
 import { FREE_TIER_GEMINI_MODELS } from '../services/geminiClient';
-import { StudioConfig } from '../types/studio';
+import { ELEVENLABS_MODELS, fetchElevenLabsAccountInfo } from '../services/ttsClient';
+import { ElevenLabsModelId, StudioConfig } from '../types/studio';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -22,12 +34,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<StudioConfig>(config);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showElevenKey, setShowElevenKey] = useState(false);
   const [showTtsKey, setShowTtsKey] = useState(false);
+  const [testingEleven, setTestingEleven] = useState(false);
+  const [elevenStatusMsg, setElevenStatusMsg] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     if (isOpen) {
       setDraft(config);
+      setElevenStatusMsg('');
     }
   }, [isOpen, config]);
 
@@ -39,11 +55,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...draft,
       geminiApiKey: draft.geminiApiKey.trim(),
       googleClientId: draft.googleClientId.trim(),
+      elevenLabsApiKey: draft.elevenLabsApiKey.trim(),
+      elevenLabsModel: draft.elevenLabsModel || 'eleven_multilingual_v2',
       externalTtsApiKey: draft.externalTtsApiKey.trim(),
       geminiModel: draft.geminiModel.trim() || 'gemini-4-hydrogen',
     });
-    onNotify('success', 'Konfigurasi Settings (Free Mode) disimpan ke localStorage browser.');
+    onNotify('success', 'Konfigurasi Settings disimpan ke localStorage browser.');
     onClose();
+  };
+
+  const handleTestElevenLabsKey = async () => {
+    const key = draft.elevenLabsApiKey.trim();
+    if (!key) {
+      onNotify('warning', 'Masukkan ElevenLabs API Key terlebih dahulu sebelum mengetes.');
+      return;
+    }
+    setTestingEleven(true);
+    setElevenStatusMsg('');
+    try {
+      const info = await fetchElevenLabsAccountInfo(key);
+      const quotaText =
+        typeof info.characterCount === 'number' && typeof info.characterLimit === 'number'
+          ? ` · Sisa kuota ${(info.characterLimit - info.characterCount).toLocaleString('id-ID')}/${info.characterLimit.toLocaleString('id-ID')} karakter`
+          : '';
+      const msg = `Terhubung (${info.voices.length} suara tersedia${quotaText})`;
+      setElevenStatusMsg(msg);
+      onNotify('success', `ElevenLabs API Key valid! ${msg}.`);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Gagal memverifikasi key ElevenLabs.';
+      setElevenStatusMsg(errMsg);
+      onNotify('error', errMsg);
+    } finally {
+      setTestingEleven(false);
+    }
   };
 
   const handleExportConfig = () => {
@@ -78,9 +122,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           imported.ttsProvider === 'elevenlabs' ||
           imported.ttsProvider === 'gemini-tts' ||
           imported.ttsProvider === 'voicerss' ||
-          imported.ttsProvider === 'huggingface'
+          imported.ttsProvider === 'huggingface' ||
+          imported.ttsProvider === 'webspeech'
             ? imported.ttsProvider
             : 'edge-tts',
+        elevenLabsApiKey: String(imported.elevenLabsApiKey ?? ''),
+        elevenLabsModel:
+          imported.elevenLabsModel === 'eleven_flash_v2_5' ||
+          imported.elevenLabsModel === 'eleven_turbo_v2_5'
+            ? imported.elevenLabsModel
+            : 'eleven_multilingual_v2',
         externalTtsApiKey: String(imported.externalTtsApiKey ?? ''),
       };
       setDraft(merged);
@@ -100,8 +151,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       geminiModel: 'gemini-4-hydrogen',
       googleClientId: '',
       ttsProvider: 'edge-tts',
+      elevenLabsApiKey: '',
+      elevenLabsModel: 'eleven_multilingual_v2',
       externalTtsApiKey: '',
     });
+    setElevenStatusMsg('');
     onNotify('info', 'Semua API Key & Client ID telah dihapus dari localStorage.');
   };
 
@@ -117,7 +171,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex items-center gap-2.5">
             <KeyRound className="h-5 w-5 text-[#E5484D]" aria-hidden="true" />
             <h2 id="settings-modal-title" className="text-lg font-semibold text-white">
-              Settings (Free Mode)
+              Settings (Free Mode &amp; API Keys)
             </h2>
           </div>
           <button
@@ -136,10 +190,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
               <div className="space-y-1">
                 <p className="font-medium text-amber-200">
-                  Prioritas Free Tier & Anti-Billing
+                  Prioritas Free Tier &amp; Zero Hardcoded Secrets
                 </p>
                 <p className="text-xs leading-relaxed text-amber-100/90">
-                  Semua kredensial hanya disimpan lokal di <code className="font-mono-tabular">localStorage</code> browser Anda (zero hardcoded secrets). Jangan aktifkan Cloud Billing pada proyek Google AI Studio / Google Cloud jika ingin tetap berada di batas gratis tanpa tagihan kartu kredit.
+                  Semua kredensial hanya disimpan lokal di <code className="font-mono-tabular">localStorage</code> browser Anda. Gunakan Gemini Free Tier + Edge TTS secara gratis, atau tambahkan ElevenLabs API Key untuk narasi suara ultra-natural kelas studio.
                 </p>
               </div>
             </div>
@@ -210,10 +264,88 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </p>
             </div>
 
+            {/* Dedicated ElevenLabs Studio Integration */}
+            <div className="border-t border-white/10 pt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    ElevenLabs API Key (Opsional · Suara Ultra-Natural)
+                  </h3>
+                  <p className="text-xs text-[#9AA4B2]">
+                    Dapatkan key gratis (10.000 karakter/bulan) dari elevenlabs.io untuk narasi manusia ultra-realistis langsung di browser maupun Autopilot.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={testingEleven || !draft.elevenLabsApiKey.trim()}
+                  onClick={handleTestElevenLabsKey}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {testingEleven ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                  )}
+                  Tes Key &amp; Cek Kuota
+                </button>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="elevenlabs-api-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                    ElevenLabs API Key
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="elevenlabs-api-key"
+                      type={showElevenKey ? 'text' : 'password'}
+                      value={draft.elevenLabsApiKey}
+                      onChange={(e) => setDraft({ ...draft, elevenLabsApiKey: e.target.value })}
+                      placeholder="sk_..."
+                      autoComplete="off"
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowElevenKey((v) => !v)}
+                      className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-3 text-[#9AA4B2] hover:text-white"
+                      aria-label={showElevenKey ? 'Sembunyikan ElevenLabs API Key' : 'Tampilkan ElevenLabs API Key'}
+                    >
+                      {showElevenKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="elevenlabs-model" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                    Model Suara ElevenLabs
+                  </label>
+                  <select
+                    id="elevenlabs-model"
+                    value={draft.elevenLabsModel}
+                    onChange={(e) =>
+                      setDraft({ ...draft, elevenLabsModel: e.target.value as ElevenLabsModelId })
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    {ELEVENLABS_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {elevenStatusMsg && (
+                <p className="text-xs font-mono-tabular text-emerald-300">{elevenStatusMsg}</p>
+              )}
+            </div>
+
             <div className="border-t border-white/10 pt-4 grid gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="tts-provider" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-                  Mesin TTS Eksternal (Opsional)
+                  Mesin TTS Default (Autopilot &amp; Voiceover)
                 </label>
                 <select
                   id="tts-provider"
@@ -240,7 +372,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div>
                 <label htmlFor="external-tts-key" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-                  API Key ElevenLabs / TTS Eksternal (Opsional)
+                  API Key VoiceRSS / Hugging Face (Opsional)
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -248,7 +380,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type={showTtsKey ? 'text' : 'password'}
                     value={draft.externalTtsApiKey}
                     onChange={(e) => setDraft({ ...draft, externalTtsApiKey: e.target.value })}
-                    placeholder="Kosongkan jika pakai Edge TTS / Web Speech"
+                    placeholder="Khusus VoiceRSS atau HuggingFace"
                     autoComplete="off"
                     className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                   />

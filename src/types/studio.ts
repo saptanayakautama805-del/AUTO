@@ -27,11 +27,24 @@ export type VisualStyle =
 
 export type PrivacyStatus = 'private' | 'unlisted' | 'public';
 
+export type ElevenLabsModelId =
+  | 'eleven_multilingual_v2'
+  | 'eleven_flash_v2_5'
+  | 'eleven_turbo_v2_5';
+
+export type ClipperFramingMode = 'auto-track' | 'fit-blur' | 'split-screen';
+
+export type ClipperCaptionStyle = 'hormozi' | 'karaoke-pill' | 'minimal' | 'off';
+
+export type ClipperDurationPreset = 'auto' | 'short' | 'medium' | 'long';
+
 export interface StudioConfig {
   geminiApiKey: string;
   geminiModel: string;
   googleClientId: string;
   ttsProvider: 'edge-tts' | 'elevenlabs' | 'webspeech' | 'gemini-tts' | 'voicerss' | 'huggingface';
+  elevenLabsApiKey: string;
+  elevenLabsModel: ElevenLabsModelId;
   externalTtsApiKey: string;
 }
 
@@ -116,6 +129,9 @@ export interface VoiceSettings {
   pitch: number;
   edgeVoice?: string;
   elevenLabsVoiceId?: string;
+  elevenLabsStability?: number;
+  elevenLabsSimilarity?: number;
+  elevenLabsStyle?: number;
 }
 
 export interface RenderOptions {
@@ -192,17 +208,28 @@ export interface FypAuditResult {
   checks: FypAuditCheck[];
 }
 
+export interface ClipViralityBreakdown {
+  hook: number;
+  flow: number;
+  engagement: number;
+  trend: number;
+}
+
 export interface ViralClipCandidate {
   id: string;
   rank: number;
   title: string;
   hookOverlay: string;
   reason: string;
+  transcript: string;
+  hashtags: string[];
   viralScore: number;
+  viralityBreakdown: ClipViralityBreakdown;
   startSec: number;
   endSec: number;
   energyPeakScore: number;
   motionScore: number;
+  framingMode?: ClipperFramingMode;
 }
 
 export interface RenderedClipResult {
@@ -210,6 +237,8 @@ export interface RenderedClipResult {
   rank: number;
   title: string;
   hookOverlay: string;
+  transcript?: string;
+  hashtags?: string[];
   viralScore: number;
   startSec: number;
   endSec: number;

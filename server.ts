@@ -306,7 +306,7 @@ async function startServer() {
         typeof req.headers['x-elevenlabs-api-key'] === 'string'
           ? req.headers['x-elevenlabs-api-key'].trim()
           : '';
-      const apiKey = process.env.ELEVENLABS_API_KEY?.trim() || headerKey;
+      const apiKey = headerKey || process.env.ELEVENLABS_API_KEY?.trim() || '';
       if (!apiKey) {
         res.status(400).json({
           error: 'API Key ElevenLabs belum diisi. Masukkan di panel ElevenLabs atau Settings.',
@@ -326,8 +326,19 @@ async function startServer() {
         ? requestedVoiceId
         : '21m00Tcm4TlvDq8ikWAM';
 
+      const requestedModel = typeof req.body?.modelId === 'string' ? req.body.modelId.trim() : '';
+      const allowedModels = new Set([
+        'eleven_multilingual_v2',
+        'eleven_flash_v2_5',
+        'eleven_turbo_v2_5',
+      ]);
+      const modelId = allowedModels.has(requestedModel) ? requestedModel : 'eleven_multilingual_v2';
+      const stability = clampNumber(req.body?.stability, 0, 1, 0.45);
+      const similarityBoost = clampNumber(req.body?.similarityBoost, 0, 1, 0.78);
+      const style = clampNumber(req.body?.style, 0, 1, 0.32);
+
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20000);
+      const timer = setTimeout(() => controller.abort(), 24000);
       try {
         const upstream = await fetch(
           `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
@@ -341,11 +352,11 @@ async function startServer() {
             },
             body: JSON.stringify({
               text: cleanText.slice(0, 2500),
-              model_id: 'eleven_multilingual_v2',
+              model_id: modelId,
               voice_settings: {
-                stability: 0.48,
-                similarity_boost: 0.78,
-                style: 0.25,
+                stability,
+                similarity_boost: similarityBoost,
+                style,
                 use_speaker_boost: true,
               },
             }),

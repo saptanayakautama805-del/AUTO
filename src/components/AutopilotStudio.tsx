@@ -341,6 +341,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           language: workingProject.language,
           geminiApiKey: config.geminiApiKey,
           ttsProvider: config.ttsProvider,
+          elevenLabsApiKey: config.elevenLabsApiKey,
+          elevenLabsModel: config.elevenLabsModel,
           externalTtsApiKey: config.externalTtsApiKey,
         });
         voicedScenes.push(nextScene);

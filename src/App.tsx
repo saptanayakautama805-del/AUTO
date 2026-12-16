@@ -60,6 +60,8 @@ const DEFAULT_CONFIG: StudioConfig = {
   geminiModel: 'gemini-4-hydrogen',
   googleClientId: '',
   ttsProvider: 'edge-tts',
+  elevenLabsApiKey: '',
+  elevenLabsModel: 'eleven_multilingual_v2',
   externalTtsApiKey: '',
 };
 
@@ -218,12 +220,24 @@ function loadInitialConfig(email?: string): StudioConfig {
     if (!raw) return { ...DEFAULT_CONFIG, googleClientId: knownClientId };
     const parsed = JSON.parse(raw) as Partial<StudioConfig> | null;
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_CONFIG, googleClientId: knownClientId };
+    const legacyExternal = String(parsed.externalTtsApiKey || '');
+    const migratedEleven =
+      String(parsed.elevenLabsApiKey || '') ||
+      (parsed.ttsProvider === 'elevenlabs' || legacyExternal.startsWith('sk_') ? legacyExternal : '');
+    const cleanExternal =
+      migratedEleven && legacyExternal === migratedEleven ? '' : legacyExternal;
+    const validModel =
+      parsed.elevenLabsModel === 'eleven_flash_v2_5' || parsed.elevenLabsModel === 'eleven_turbo_v2_5'
+        ? parsed.elevenLabsModel
+        : 'eleven_multilingual_v2';
     return {
       geminiApiKey: String(parsed.geminiApiKey || ''),
       geminiModel: normalizeFreeGeminiModel(String(parsed.geminiModel || DEFAULT_CONFIG.geminiModel)),
       googleClientId: String(parsed.googleClientId || knownClientId || ''),
       ttsProvider: parsed.ttsProvider || 'edge-tts',
-      externalTtsApiKey: String(parsed.externalTtsApiKey || ''),
+      elevenLabsApiKey: migratedEleven,
+      elevenLabsModel: validModel,
+      externalTtsApiKey: cleanExternal,
     };
   } catch {
     return { ...DEFAULT_CONFIG, googleClientId: knownClientId };
@@ -344,6 +358,9 @@ export default function App() {
     voiceURI: '',
     rate: 1.0,
     pitch: 1.0,
+    elevenLabsStability: 0.45,
+    elevenLabsSimilarity: 0.78,
+    elevenLabsStyle: 0.32,
   });
   const [renderResult, setRenderResult] = useState<RenderResult | null>(null);
   const [seo, setSeo] = useState<SeoPackage>({
@@ -602,6 +619,8 @@ export default function App() {
   };
 
   const handleSendClipToExport = (clip: RenderedClipResult) => {
+    const tagsFromHash =
+      clip.hashtags?.map((h) => h.replace(/^#/, '').toLowerCase()).filter(Boolean) || [];
     setRenderResult(clip.render);
     setProject((prev) => ({
       ...prev,
@@ -614,7 +633,9 @@ export default function App() {
         {
           id: `clip-${clip.clipId}`,
           title: clip.title,
-          narration: `Klip #${clip.rank} (Skor Viral ${clip.viralScore}/100): ${clip.hookOverlay}`,
+          narration:
+            clip.transcript?.trim() ||
+            `Klip #${clip.rank} (Skor Viral ${clip.viralScore}/100): ${clip.hookOverlay}`,
           visualPrompt: clip.hookOverlay,
           visualHint: clip.hookOverlay,
           durationSec: Math.round(clip.render.durationSec),
@@ -625,10 +646,13 @@ export default function App() {
     }));
     setSeo({
       title: clip.title.slice(0, 95),
-      description: `${clip.hookOverlay}\n\nPotongan momen viral #${clip.rank} (Skor FYP ${clip.viralScore}/100).\nSubscribe untuk potongan klip menarik berikutnya!`,
+      description: `${clip.hookOverlay}${clip.transcript ? `\n\n${clip.transcript}` : ''}\n\nPotongan momen viral #${clip.rank} (Skor FYP ${clip.viralScore}/100).\nSubscribe untuk potongan klip menarik berikutnya!`,
       timestampsText: '00:00 Momen Viral',
-      tags: ['shorts', 'fyp', 'viral clip', 'highlights', 'trending'],
-      hashtags: ['#Shorts', '#FYP', '#Viral', '#Highlights'],
+      tags: Array.from(new Set(['shorts', 'fyp', 'viral clip', 'highlights', ...tagsFromHash])),
+      hashtags:
+        clip.hashtags && clip.hashtags.length > 0
+          ? clip.hashtags
+          : ['#Shorts', '#FYP', '#Viral', '#Highlights'],
       thumbnailPrompt: `High-contrast YouTube thumbnail for "${clip.title}"`,
     });
     setViewMode('export');

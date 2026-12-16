@@ -1,11 +1,18 @@
 import { tryGeminiFreeTts } from './geminiClient';
-import { SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
+import { ElevenLabsModelId, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
 
 export interface TtsVoiceOption {
   id: string;
   label: string;
   lang: string;
+  category?: string;
 }
+
+export const ELEVENLABS_MODELS: Array<{ id: ElevenLabsModelId; label: string }> = [
+  { id: 'eleven_multilingual_v2', label: 'Multilingual v2 — Ultra-Natural Indonesia & Global' },
+  { id: 'eleven_flash_v2_5', label: 'Flash v2.5 — Super Cepat (75ms Latency)' },
+  { id: 'eleven_turbo_v2_5', label: 'Turbo v2.5 — Seimbang & Ekspresif' },
+];
 
 export const EDGE_TTS_VOICES: TtsVoiceOption[] = [
   { id: 'id-ID-GadisNeural', label: 'Gadis — Indonesia (Wanita Natural)', lang: 'id-ID' },
@@ -23,7 +30,17 @@ export const ELEVENLABS_VOICES: TtsVoiceOption[] = [
   { id: 'EXAVITQu4vr4xnSDxMaL', label: 'Bella — Ekspresif & Energik (Multilingual)', lang: 'multi' },
   { id: 'ErXwobaYiN019PkySvjV', label: 'Antoni — Jelas & Seimbang (Multilingual)', lang: 'multi' },
   { id: 'TX3LPaxmHKxFdv7VOQHJ', label: 'Liam — Dinamis Shorts/FYP (Multilingual)', lang: 'multi' },
+  { id: 'VR6AewLTigWG4xSOukaG', label: 'Arnold — Tegas & Dokumenter (Multilingual)', lang: 'multi' },
+  { id: 'MF3mGyEYCl7XYWbV9V6O', label: 'Elli — Cerah & Edukatif (Multilingual)', lang: 'multi' },
+  { id: 'TxGEqnHWrfWFTfGW9XjX', label: 'Josh — Deep Podcast Narator (Multilingual)', lang: 'multi' },
 ];
+
+export interface ElevenLabsAccountInfo {
+  voices: TtsVoiceOption[];
+  characterCount?: number;
+  characterLimit?: number;
+  tier?: string;
+}
 
 export function defaultEdgeVoiceForLanguage(language: ScriptProject['language']): string {
   return language === 'English' ? 'en-US-AndrewNeural' : 'id-ID-GadisNeural';
@@ -53,13 +70,86 @@ function measureAudioDuration(dataUrl: string): Promise<number> {
 let cachedBackendTtsAvailable: boolean | null =
   typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io') ? false : null;
 
+export async function fetchElevenLabsAccountInfo(apiKey: string): Promise<ElevenLabsAccountInfo> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) {
+    throw new Error('Masukkan ElevenLabs API Key terlebih dahulu.');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14000);
+  try {
+    const headers = { 'xi-api-key': cleanKey };
+    const [voicesRes, subRes] = await Promise.all([
+      fetch('https://api.elevenlabs.io/v1/voices', { headers, signal: controller.signal }),
+      fetch('https://api.elevenlabs.io/v1/user/subscription', { headers, signal: controller.signal }).catch(
+        () => null
+      ),
+    ]);
+
+    if (!voicesRes.ok) {
+      if (voicesRes.status === 401) {
+        throw new Error('API Key ElevenLabs tidak valid atau akses ditolak (HTTP 401).');
+      }
+      throw new Error(`Gagal memeriksa akun ElevenLabs (HTTP ${voicesRes.status}).`);
+    }
+
+    const voicesJson = (await voicesRes.json()) as {
+      voices?: Array<{ voice_id?: string; name?: string; category?: string }>;
+    };
+
+    const accountVoices: TtsVoiceOption[] = Array.isArray(voicesJson.voices)
+      ? voicesJson.voices
+          .filter((v) => v?.voice_id && v?.name)
+          .map((v) => ({
+            id: String(v.voice_id),
+            label: `${String(v.name)}${v.category && v.category !== 'premade' ? ` (${v.category})` : ''}`,
+            lang: 'multi',
+            category: v.category,
+          }))
+      : [];
+
+    // Merge user account voices first (preserving any custom cloned voices) + curated presets without duplicates
+    const seen = new Set<string>();
+    const merged: TtsVoiceOption[] = [];
+    for (const v of [...accountVoices, ...ELEVENLABS_VOICES]) {
+      if (!seen.has(v.id)) {
+        seen.add(v.id);
+        merged.push(v);
+      }
+    }
+
+    let characterCount: number | undefined;
+    let characterLimit: number | undefined;
+    let tier: string | undefined;
+    if (subRes && subRes.ok) {
+      const subJson = (await subRes.json()) as {
+        character_count?: number;
+        character_limit?: number;
+        tier?: string;
+      };
+      if (typeof subJson.character_count === 'number') characterCount = subJson.character_count;
+      if (typeof subJson.character_limit === 'number') characterLimit = subJson.character_limit;
+      if (typeof subJson.tier === 'string') tier = subJson.tier;
+    }
+
+    return { voices: merged, characterCount, characterLimit, tier };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function synthesizeElevenLabsDirect(params: {
   text: string;
   voiceId: string;
   apiKey: string;
+  modelId?: ElevenLabsModelId;
+  stability?: number;
+  similarityBoost?: number;
+  style?: number;
 }): Promise<{ blob: Blob; source: 'elevenlabs'; ext: string }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 22000);
+  const timer = setTimeout(() => controller.abort(), 24000);
   try {
     const res = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(params.voiceId)}`,
@@ -72,11 +162,11 @@ async function synthesizeElevenLabsDirect(params: {
         },
         body: JSON.stringify({
           text: params.text,
-          model_id: 'eleven_multilingual_v2',
+          model_id: params.modelId || 'eleven_multilingual_v2',
           voice_settings: {
-            stability: 0.45,
-            similarity_boost: 0.78,
-            style: 0.35,
+            stability: params.stability ?? 0.45,
+            similarity_boost: params.similarityBoost ?? 0.78,
+            style: params.style ?? 0.32,
             use_speaker_boost: true,
           },
         }),
@@ -171,29 +261,37 @@ export async function synthesizeWithElevenLabs(params: {
   text: string;
   voiceId?: string;
   apiKey?: string;
+  modelId?: ElevenLabsModelId;
+  stability?: number;
+  similarityBoost?: number;
+  style?: number;
 }): Promise<{ blob: Blob; source: 'elevenlabs'; ext: string }> {
   const cleanText = params.text.trim();
   if (!cleanText) throw new Error('Teks narasi kosong.');
 
-  const chosenVoiceId = params.voiceId || ELEVENLABS_VOICES[0].id;
+  const chosenVoiceId = params.voiceId?.trim() || ELEVENLABS_VOICES[0].id;
   const cleanKey = params.apiKey?.trim() || '';
 
   // Direct client-side call on static hosts (GitHub Pages) when API key is provided
   if (cachedBackendTtsAvailable === false) {
     if (!cleanKey) {
       throw new Error(
-        'Masukkan ElevenLabs API Key terlebih dahulu untuk menghasilkan suara studio pada situs statis GitHub Pages.'
+        'Masukkan ElevenLabs API Key di Settings atau panel ElevenLabs terlebih dahulu untuk menghasilkan suara studio.'
       );
     }
     return await synthesizeElevenLabsDirect({
       text: cleanText,
       voiceId: chosenVoiceId,
       apiKey: cleanKey,
+      modelId: params.modelId,
+      stability: params.stability,
+      similarityBoost: params.similarityBoost,
+      style: params.style,
     });
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 22000);
+  const timer = setTimeout(() => controller.abort(), 24000);
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (cleanKey) {
@@ -206,6 +304,10 @@ export async function synthesizeWithElevenLabs(params: {
       body: JSON.stringify({
         text: cleanText,
         voiceId: chosenVoiceId,
+        modelId: params.modelId || 'eleven_multilingual_v2',
+        stability: params.stability ?? 0.45,
+        similarityBoost: params.similarityBoost ?? 0.78,
+        style: params.style ?? 0.32,
       }),
       signal: controller.signal,
     });
@@ -217,10 +319,14 @@ export async function synthesizeWithElevenLabs(params: {
           text: cleanText,
           voiceId: chosenVoiceId,
           apiKey: cleanKey,
+          modelId: params.modelId,
+          stability: params.stability,
+          similarityBoost: params.similarityBoost,
+          style: params.style,
         });
       }
       throw new Error(
-        'Masukkan ElevenLabs API Key di bawah untuk memproses suara langsung dari browser pada GitHub Pages.'
+        'Masukkan ElevenLabs API Key untuk memproses suara ultra-natural langsung dari browser.'
       );
     }
 
@@ -251,22 +357,33 @@ export async function synthesizeFreeSpeechBlob(params: {
   language: ScriptProject['language'];
   geminiApiKey?: string;
   ttsProvider?: StudioConfig['ttsProvider'];
+  elevenLabsApiKey?: string;
+  elevenLabsModel?: ElevenLabsModelId;
   externalTtsApiKey?: string;
   edgeVoice?: string;
   elevenLabsVoiceId?: string;
+  elevenLabsStability?: number;
+  elevenLabsSimilarity?: number;
+  elevenLabsStyle?: number;
   rate?: number;
   pitch?: number;
 }): Promise<{ blob: Blob; source: SceneSegment['audioSource']; ext: string } | null> {
   const cleanText = params.text.trim();
   if (!cleanText) return null;
 
-  // 1. Honor explicit ElevenLabs selection if chosen
+  const resolvedElevenKey = (params.elevenLabsApiKey || params.externalTtsApiKey || '').trim();
+
+  // 1. Honor explicit ElevenLabs selection (or fallback when provider is elevenlabs)
   if (params.ttsProvider === 'elevenlabs') {
     try {
       return await synthesizeWithElevenLabs({
         text: cleanText,
         voiceId: params.elevenLabsVoiceId,
-        apiKey: params.externalTtsApiKey,
+        apiKey: resolvedElevenKey,
+        modelId: params.elevenLabsModel,
+        stability: params.elevenLabsStability,
+        similarityBoost: params.elevenLabsSimilarity,
+        style: params.elevenLabsStyle,
       });
     } catch {
       // Fall through so Autopilot still finds a working voice engine
@@ -382,7 +499,23 @@ export async function synthesizeFreeSpeechBlob(params: {
     }
   }
 
-  // 5. On static hosts (e.g. GitHub Pages without Node backend), auto-use Gemini Free TTS if Gemini key is set
+  // 5. On static hosts (e.g. GitHub Pages without Node backend), auto-use ElevenLabs (if key exists) or Gemini Free TTS
+  if (params.ttsProvider !== 'webspeech' && resolvedElevenKey && resolvedElevenKey.startsWith('sk_')) {
+    try {
+      return await synthesizeWithElevenLabs({
+        text: cleanText,
+        voiceId: params.elevenLabsVoiceId,
+        apiKey: resolvedElevenKey,
+        modelId: params.elevenLabsModel,
+        stability: params.elevenLabsStability,
+        similarityBoost: params.elevenLabsSimilarity,
+        style: params.elevenLabsStyle,
+      });
+    } catch {
+      // Fall through to Gemini TTS
+    }
+  }
+
   if (params.geminiApiKey?.trim() && params.ttsProvider !== 'webspeech') {
     try {
       const gemBlob = await tryGeminiFreeTts({
@@ -406,9 +539,14 @@ export async function generateVoiceoverForScene(params: {
   language: ScriptProject['language'];
   geminiApiKey?: string;
   ttsProvider?: StudioConfig['ttsProvider'];
+  elevenLabsApiKey?: string;
+  elevenLabsModel?: ElevenLabsModelId;
   externalTtsApiKey?: string;
   edgeVoice?: string;
   elevenLabsVoiceId?: string;
+  elevenLabsStability?: number;
+  elevenLabsSimilarity?: number;
+  elevenLabsStyle?: number;
   rate?: number;
   pitch?: number;
   forceRegenerate?: boolean;
@@ -425,9 +563,14 @@ export async function generateVoiceoverForScene(params: {
     language: params.language,
     geminiApiKey: params.geminiApiKey,
     ttsProvider: params.ttsProvider,
+    elevenLabsApiKey: params.elevenLabsApiKey,
+    elevenLabsModel: params.elevenLabsModel,
     externalTtsApiKey: params.externalTtsApiKey,
     edgeVoice: params.edgeVoice,
     elevenLabsVoiceId: params.elevenLabsVoiceId,
+    elevenLabsStability: params.elevenLabsStability,
+    elevenLabsSimilarity: params.elevenLabsSimilarity,
+    elevenLabsStyle: params.elevenLabsStyle,
     rate: params.rate,
     pitch: params.pitch,
   });
