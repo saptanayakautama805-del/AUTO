@@ -81,6 +81,11 @@ export interface KnowledgeReference {
   snippet?: string;
 }
 
+export type ReverbPreset = 'none' | 'studio' | 'room' | 'cinema';
+export type VoiceEqPreset = 'natural' | 'broadcast' | 'podcast';
+export type SubtitleStylePreset = 'karaoke-pill' | 'hormozi-bold' | 'cinema-clean';
+export type ColorGradePreset = 'natural' | 'cinema-teal' | 'warm-film' | 'vivid-shorts';
+
 export interface ScriptProject {
   id?: string;
   seriesName?: string;
@@ -101,6 +106,9 @@ export interface ScriptProject {
   visualStyle: VisualStyle;
   transitionStyle?: SceneTransitionStyle;
   transitionDurationSec?: number;
+  subtitleStyle?: SubtitleStylePreset;
+  colorGrade?: ColorGradePreset;
+  channelWatermark?: string;
   thumbnailDataUrl?: string;
   knowledgeSummary?: string;
   references?: KnowledgeReference[];
@@ -132,6 +140,13 @@ export interface VoiceSettings {
   elevenLabsStability?: number;
   elevenLabsSimilarity?: number;
   elevenLabsStyle?: number;
+  reverbPreset?: ReverbPreset;
+  reverbMix?: number;
+  autoDucking?: boolean;
+  duckingDepth?: number;
+  voiceEqPreset?: VoiceEqPreset;
+  bgmVolume?: number;
+  transitionSfx?: boolean;
 }
 
 export interface RenderOptions {
@@ -144,11 +159,24 @@ export interface RenderOptions {
   showSubtitles: boolean;
   subtitlePosition: 'bottom' | 'center';
   subtitleFontSize: 'sm' | 'md' | 'lg';
+  subtitleStyle?: SubtitleStylePreset;
+  colorGrade?: ColorGradePreset;
+  channelWatermark?: string;
+  showChapterIntro?: boolean;
   showHookBanner: boolean;
   showSubscribeCta: boolean;
   musicMood: MusicMood;
   hookHeadline: string;
   ctaText: string;
+  audioFx?: {
+    reverbPreset?: ReverbPreset;
+    reverbMix?: number;
+    autoDucking?: boolean;
+    duckingDepth?: number;
+    voiceEqPreset?: VoiceEqPreset;
+    bgmVolume?: number;
+    transitionSfx?: boolean;
+  };
 }
 
 export interface RenderResult {

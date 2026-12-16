@@ -86,7 +86,10 @@ const DEFAULT_PROJECT: ScriptProject = {
   musicMood: 'ambient',
   visualStyle: 'Cinematic',
   transitionStyle: 'fade',
-  transitionDurationSec: 0.45,
+  transitionDurationSec: 0.6,
+  subtitleStyle: 'karaoke-pill',
+  colorGrade: 'natural',
+  channelWatermark: '',
   scenes: [],
 };
 
@@ -191,7 +194,10 @@ function sanitizeProject(parsed: Partial<ScriptProject> | null | undefined): Scr
     visualStyle: parsed.visualStyle || 'Cinematic',
     musicMood: parsed.musicMood || 'ambient',
     transitionStyle: parsed.transitionStyle || 'fade',
-    transitionDurationSec: Number(parsed.transitionDurationSec) || 0.45,
+    transitionDurationSec: Number(parsed.transitionDurationSec) || 0.6,
+    subtitleStyle: parsed.subtitleStyle || 'karaoke-pill',
+    colorGrade: parsed.colorGrade || 'natural',
+    channelWatermark: parsed.channelWatermark ? String(parsed.channelWatermark) : '',
     knowledgeSummary: parsed.knowledgeSummary ? String(parsed.knowledgeSummary) : undefined,
     scenes: Array.isArray(parsed.scenes) ? parsed.scenes.filter(Boolean) : [],
     titleOptions: Array.isArray(parsed.titleOptions) ? parsed.titleOptions.map(String) : [],
@@ -368,6 +374,13 @@ export default function App() {
     elevenLabsStability: 0.45,
     elevenLabsSimilarity: 0.78,
     elevenLabsStyle: 0.32,
+    reverbPreset: 'studio',
+    reverbMix: 0.14,
+    autoDucking: true,
+    duckingDepth: 0.65,
+    voiceEqPreset: 'broadcast',
+    bgmVolume: 1.0,
+    transitionSfx: true,
   });
   const [renderResult, setRenderResult] = useState<RenderResult | null>(null);
   const [seo, setSeo] = useState<SeoPackage>({
@@ -1020,6 +1033,7 @@ export default function App() {
           <AutopilotStudio
             project={project}
             config={config}
+            voiceSettings={voiceSettings}
             recentProjects={projectHistory}
             onUpdateProject={setProject}
             onSetRenderResult={setRenderResult}

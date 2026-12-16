@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AudioLines,
   ArrowRight,
   CheckCircle2,
   Download,
@@ -9,6 +10,7 @@ import {
   Mic,
   Play,
   RefreshCw,
+  Sliders,
   Sparkles,
   Square,
   Trash2,
@@ -27,11 +29,14 @@ import {
   synthesizeWithElevenLabs,
   TtsVoiceOption,
 } from '../services/ttsClient';
+import { createVoiceMasteringChain } from '../services/videoRenderer';
 import {
   ElevenLabsModelId,
+  ReverbPreset,
   SceneSegment,
   ScriptProject,
   StudioConfig,
+  VoiceEqPreset,
   VoiceSettings,
 } from '../types/studio';
 
@@ -99,11 +104,13 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const [synthesizingSceneId, setSynthesizingSceneId] = useState<string | null>(null);
   const [isGeneratingAllVoice, setIsGeneratingAllVoice] = useState(false);
   const [batchProgressText, setBatchProgressText] = useState('');
+  const [isPreviewingFx, setIsPreviewingFx] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
   const previewAllAbortRef = useRef(false);
   const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fxAudioCtxRef = useRef<AudioContext | null>(null);
 
   const selectedEdgeVoice = voiceSettings.edgeVoice || defaultEdgeVoiceForLanguage(project.language);
   const selectedElevenVoice = voiceSettings.elevenLabsVoiceId || elevenVoices[0]?.id || ELEVENLABS_VOICES[0].id;
@@ -111,6 +118,14 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const elevenStability = voiceSettings.elevenLabsStability ?? 0.45;
   const elevenSimilarity = voiceSettings.elevenLabsSimilarity ?? 0.78;
   const elevenStyle = voiceSettings.elevenLabsStyle ?? 0.32;
+
+  const reverbPreset: ReverbPreset = voiceSettings.reverbPreset || 'none';
+  const reverbMix = voiceSettings.reverbMix ?? (reverbPreset === 'none' ? 0 : 0.22);
+  const autoDucking = voiceSettings.autoDucking ?? true;
+  const duckingDepth = voiceSettings.duckingDepth ?? 0.65;
+  const voiceEqPreset: VoiceEqPreset = voiceSettings.voiceEqPreset || 'broadcast';
+  const bgmVolume = voiceSettings.bgmVolume ?? 1.0;
+  const transitionSfx = voiceSettings.transitionSfx ?? true;
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -132,8 +147,69 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     return () => {
       window.speechSynthesis.onvoiceschanged = null;
       window.speechSynthesis.cancel();
+      if (fxAudioCtxRef.current && fxAudioCtxRef.current.state !== 'closed') {
+        void fxAudioCtxRef.current.close().catch(() => undefined);
+      }
     };
   }, []);
+
+  const handlePreviewAudioMastering = async () => {
+    if (isPreviewingFx && fxAudioCtxRef.current) {
+      try {
+        await fxAudioCtxRef.current.close();
+      } catch {
+        // Ignore
+      }
+      fxAudioCtxRef.current = null;
+      setIsPreviewingFx(false);
+      return;
+    }
+
+    const readyScene = project.scenes.find(
+      (s) => s.audioDataUrl && s.audioDataUrl !== 'clip-baked-audio'
+    );
+    if (!readyScene?.audioDataUrl) {
+      onNotify(
+        'info',
+        'Buat atau unggah minimal 1 audio narasi terlebih dahulu untuk mendengar pratinjau Reverb & Mastering.'
+      );
+      return;
+    }
+
+    setIsPreviewingFx(true);
+    try {
+      const ctx = new AudioContext();
+      fxAudioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') await ctx.resume();
+
+      const resp = await fetch(readyScene.audioDataUrl);
+      const arr = await resp.arrayBuffer();
+      const buffer = await ctx.decodeAudioData(arr);
+
+      const chain = createVoiceMasteringChain(ctx, ctx.destination, {
+        voiceEqPreset,
+        reverbPreset,
+        reverbMix,
+        outputGain: 1.18,
+      });
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(chain.input);
+      src.onended = () => {
+        chain.disconnect();
+        if (fxAudioCtxRef.current === ctx) {
+          fxAudioCtxRef.current = null;
+        }
+        void ctx.close().catch(() => undefined);
+        setIsPreviewingFx(false);
+      };
+      src.start();
+    } catch {
+      setIsPreviewingFx(false);
+      onNotify('warning', 'Gagal memutar pratinjau audio FX.');
+    }
+  };
 
   const handleSelectEngineTab = (tab: VoiceEngineTab) => {
     setActiveEngine(tab);
@@ -1146,6 +1222,185 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
             </div>
           </div>
         )}
+      </section>
+
+      {/* Studio Audio FX & Mastering Panel (Reverb, Auto-Ducking BGM, Voice EQ) */}
+      <section className="rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="flex items-start gap-3">
+            <Sliders className="h-5 w-5 text-[#E5484D] mt-0.5 shrink-0" />
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                Efek Suara &amp; Mastering Audio Studio (Reverb &amp; Auto-Ducking)
+              </h2>
+              <p className="mt-0.5 text-xs text-[#9AA4B2]">
+                Diterapkan otomatis saat render di Autopilot maupun Tahap 4 agar vokal jernih, bertenaga, dan musik latar otomatis mengecil saat narator berbicara.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePreviewAudioMastering}
+            className="inline-flex items-center gap-2 rounded-lg border border-[#E5484D]/45 bg-[#E5484D]/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#E5484D]/25 whitespace-nowrap shrink-0"
+          >
+            {isPreviewingFx ? (
+              <>
+                <Square className="h-3.5 w-3.5 text-[#E5484D]" />
+                Hentikan Tes FX
+              </>
+            ) : (
+              <>
+                <AudioLines className="h-3.5 w-3.5 text-[#E5484D]" />
+                Tes Mastering + Reverb
+              </>
+            )}
+          </button>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-3">
+          <div>
+            <label htmlFor="fx-reverb-preset" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+              Efek Reverb Ruangan
+            </label>
+            <select
+              id="fx-reverb-preset"
+              value={reverbPreset}
+              onChange={(e) => {
+                const nextPreset = e.target.value as ReverbPreset;
+                onUpdateVoiceSettings({
+                  ...voiceSettings,
+                  reverbPreset: nextPreset,
+                  reverbMix:
+                    nextPreset === 'none'
+                      ? 0
+                      : voiceSettings.reverbMix && voiceSettings.reverbMix > 0
+                      ? voiceSettings.reverbMix
+                      : 0.22,
+                });
+              }}
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            >
+              <option value="none">Tanpa Reverb (Dry / Studio Rapat)</option>
+              <option value="studio">Studio Booth (Gema Halus &amp; Jernih)</option>
+              <option value="room">Warm Room (Ruang Hangat Natural)</option>
+              <option value="cinema">Cinema Hall (Megah &amp; Epik)</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="fx-reverb-mix" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+              <span>Kedalaman Reverb (Mix)</span>
+              <span className="font-mono-tabular text-white">{Math.round(reverbMix * 100)}%</span>
+            </label>
+            <input
+              id="fx-reverb-mix"
+              type="range"
+              min={0}
+              max={0.6}
+              step={0.02}
+              disabled={reverbPreset === 'none'}
+              value={reverbPreset === 'none' ? 0 : reverbMix}
+              onChange={(e) =>
+                onUpdateVoiceSettings({ ...voiceSettings, reverbMix: Number(e.target.value) })
+              }
+              className="mt-2 w-full accent-[#E5484D] disabled:opacity-40"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="fx-voice-eq" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+              Karakter EQ &amp; Kompresor Vokal
+            </label>
+            <select
+              id="fx-voice-eq"
+              value={voiceEqPreset}
+              onChange={(e) =>
+                onUpdateVoiceSettings({
+                  ...voiceSettings,
+                  voiceEqPreset: e.target.value as VoiceEqPreset,
+                })
+              }
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+            >
+              <option value="broadcast">Broadcast Pro (Tajam &amp; Stabil)</option>
+              <option value="podcast">Podcast Warmth (Berat &amp; Dekat)</option>
+              <option value="natural">Natural Asli (Minim Proses)</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-3 border-t border-white/10 pt-4 items-center">
+          <label className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 cursor-pointer">
+            <div>
+              <span className="block text-xs font-semibold text-white">Auto-Ducking BGM Otomatis</span>
+              <span className="block text-[11px] text-[#9AA4B2]">
+                Musik latar mengecil otomatis saat suara masuk
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={autoDucking}
+              onChange={(e) =>
+                onUpdateVoiceSettings({ ...voiceSettings, autoDucking: e.target.checked })
+              }
+              className="h-4 w-4 accent-[#E5484D] shrink-0"
+            />
+          </label>
+
+          <div>
+            <label htmlFor="fx-ducking-depth" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+              <span>Kekuatan Ducking Musik</span>
+              <span className="font-mono-tabular text-white">{Math.round(duckingDepth * 100)}%</span>
+            </label>
+            <input
+              id="fx-ducking-depth"
+              type="range"
+              min={0.25}
+              max={0.9}
+              step={0.05}
+              disabled={!autoDucking}
+              value={duckingDepth}
+              onChange={(e) =>
+                onUpdateVoiceSettings({ ...voiceSettings, duckingDepth: Number(e.target.value) })
+              }
+              className="w-full accent-[#E5484D] disabled:opacity-40"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="fx-bgm-vol" className="mb-1.5 flex justify-between text-xs font-medium text-[#9AA4B2]">
+                <span>Level BGM</span>
+                <span className="font-mono-tabular text-white">{Math.round(bgmVolume * 100)}%</span>
+              </label>
+              <input
+                id="fx-bgm-vol"
+                type="range"
+                min={0.2}
+                max={1.3}
+                step={0.05}
+                value={bgmVolume}
+                onChange={(e) =>
+                  onUpdateVoiceSettings({ ...voiceSettings, bgmVolume: Number(e.target.value) })
+                }
+                className="w-full accent-[#E5484D]"
+              />
+            </div>
+
+            <label className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 cursor-pointer">
+              <span className="text-xs font-medium text-[#E6E9EF]">SFX Whoosh</span>
+              <input
+                type="checkbox"
+                checked={transitionSfx}
+                onChange={(e) =>
+                  onUpdateVoiceSettings({ ...voiceSettings, transitionSfx: e.target.checked })
+                }
+                className="h-4 w-4 accent-[#E5484D] shrink-0"
+              />
+            </label>
+          </div>
+        </div>
       </section>
 
       {/* Per-scene audio list */}

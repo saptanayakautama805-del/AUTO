@@ -1,8 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Download, Film, Loader2, Play, Square, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Captions, Download, Film, Loader2, Play, Square, Volume2, VolumeX } from 'lucide-react';
 import { generateVoiceoverForScene } from '../services/ttsClient';
-import { renderVideoInBrowser } from '../services/videoRenderer';
-import { RenderOptions, RenderResult, SceneTransitionStyle, ScriptProject, StudioConfig, VoiceSettings } from '../types/studio';
+import { generateSrtFromProject, renderVideoInBrowser } from '../services/videoRenderer';
+import {
+  ColorGradePreset,
+  RenderOptions,
+  RenderResult,
+  SceneTransitionStyle,
+  ScriptProject,
+  StudioConfig,
+  SubtitleStylePreset,
+  VoiceSettings,
+} from '../types/studio';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 
 interface Stage4AssemblyProps {
@@ -32,10 +41,14 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     enableKenBurns: true,
     enableCrossfade: (project.transitionStyle || 'fade') !== 'none',
     transitionStyle: project.transitionStyle || 'fade',
-    transitionDurationSec: project.transitionDurationSec ?? 0.45,
+    transitionDurationSec: project.transitionDurationSec ?? 0.6,
     showSubtitles: true,
     subtitlePosition: project.aspectRatio === '9:16' ? 'center' : 'bottom',
     subtitleFontSize: project.aspectRatio === '9:16' ? 'lg' : 'md',
+    subtitleStyle: project.subtitleStyle || 'karaoke-pill',
+    colorGrade: project.colorGrade || 'natural',
+    channelWatermark: project.channelWatermark || '',
+    showChapterIntro: true,
     showHookBanner: true,
     showSubscribeCta: true,
     musicMood: project.musicMood || 'ambient',
@@ -45,14 +58,23 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
 
   useEffect(() => {
     const style = project.transitionStyle || 'fade';
-    const dur = project.transitionDurationSec ?? 0.45;
+    const dur = project.transitionDurationSec ?? 0.6;
     setOptions((prev) => ({
       ...prev,
       transitionStyle: style,
       transitionDurationSec: dur,
       enableCrossfade: style !== 'none',
+      subtitleStyle: project.subtitleStyle || prev.subtitleStyle || 'karaoke-pill',
+      colorGrade: project.colorGrade || prev.colorGrade || 'natural',
+      channelWatermark: project.channelWatermark ?? prev.channelWatermark ?? '',
     }));
-  }, [project.transitionStyle, project.transitionDurationSec]);
+  }, [
+    project.transitionStyle,
+    project.transitionDurationSec,
+    project.subtitleStyle,
+    project.colorGrade,
+    project.channelWatermark,
+  ]);
 
   const [autoFillMissingVoice, setAutoFillMissingVoice] = useState(true);
   const [renderPhaseText, setRenderPhaseText] = useState('');
@@ -82,6 +104,9 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     language: project.language,
     videoUrl: renderResult?.url,
     isVideoMounted: !isRendering && Boolean(renderResult),
+    speechRate: voiceSettings?.rate,
+    speechPitch: voiceSettings?.pitch,
+    voiceURI: voiceSettings?.voiceURI,
   });
 
   const estimatedTotalSec = project.scenes.reduce(
@@ -170,6 +195,17 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           hookHeadline: project.hookHeadline,
           ctaText: project.ctaText,
           musicMood: project.musicMood,
+          audioFx: voiceSettings
+            ? {
+                reverbPreset: voiceSettings.reverbPreset,
+                reverbMix: voiceSettings.reverbMix,
+                autoDucking: voiceSettings.autoDucking,
+                duckingDepth: voiceSettings.duckingDepth,
+                voiceEqPreset: voiceSettings.voiceEqPreset,
+                bgmVolume: voiceSettings.bgmVolume,
+                transitionSfx: voiceSettings.transitionSfx,
+              }
+            : undefined,
         },
         canvasEl: canvasRef.current,
         audioContext: unlockedAudioCtx,
@@ -210,6 +246,22 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     a.href = renderResult.url;
     a.download = `${safeSlug || 'video-studio'}.${ext}`;
     a.click();
+  };
+
+  const handleDownloadSrt = () => {
+    const srt = generateSrtFromProject(project);
+    if (!srt.trim()) {
+      onNotify('warning', 'Belum ada teks narasi untuk diekspor ke file .srt.');
+      return;
+    }
+    const blob = new Blob([srt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'subtitles.srt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onNotify('success', 'File subtitle (.srt) berhasil diunduh.');
   };
 
   return (
@@ -345,13 +397,88 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               )}
             </div>
 
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="subtitle-style" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Gaya Subtitle Sinkron
+                </label>
+                <select
+                  id="subtitle-style"
+                  disabled={isRendering}
+                  value={options.subtitleStyle || 'karaoke-pill'}
+                  onChange={(e) => {
+                    const nextSub = e.target.value as SubtitleStylePreset;
+                    setOptions({ ...options, subtitleStyle: nextSub });
+                    onUpdateProject((prev) => ({ ...prev, subtitleStyle: nextSub }));
+                  }}
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  <option value="karaoke-pill">Karaoke Highlight (Modern Pill)</option>
+                  <option value="hormozi-bold">Hormozi Bold Pop (Viral Shorts)</option>
+                  <option value="cinema-clean">Cinema Clean (Dokumenter)</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="color-grade" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Color Grading Visual
+                </label>
+                <select
+                  id="color-grade"
+                  disabled={isRendering}
+                  value={options.colorGrade || 'natural'}
+                  onChange={(e) => {
+                    const nextGrade = e.target.value as ColorGradePreset;
+                    setOptions({ ...options, colorGrade: nextGrade });
+                    onUpdateProject((prev) => ({ ...prev, colorGrade: nextGrade }));
+                  }}
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  <option value="natural">Natural Studio + Vignet</option>
+                  <option value="cinema-teal">Cinema Teal &amp; Amber</option>
+                  <option value="warm-film">Warm Film Editorial</option>
+                  <option value="vivid-shorts">Vivid High-Contrast</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="channel-watermark" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Watermark Channel / @Handle (Opsional)
+              </label>
+              <input
+                id="channel-watermark"
+                type="text"
+                disabled={isRendering}
+                value={options.channelWatermark || ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setOptions({ ...options, channelWatermark: val });
+                  onUpdateProject((prev) => ({ ...prev, channelWatermark: val }));
+                }}
+                placeholder="Contoh: @ChannelKreator"
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+              />
+            </div>
+
             <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <span className="text-sm text-[#E6E9EF]">Tampilkan Subtitle di Layar</span>
+              <span className="text-sm text-[#E6E9EF]">Tampilkan Subtitle Sinkron di Layar</span>
               <input
                 type="checkbox"
                 checked={options.showSubtitles}
                 disabled={isRendering}
                 onChange={(e) => setOptions({ ...options, showSubtitles: e.target.checked })}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-sm text-[#E6E9EF]">Judul Bab Lower-Third Otomatis</span>
+              <input
+                type="checkbox"
+                checked={options.showChapterIntro ?? true}
+                disabled={isRendering}
+                onChange={(e) => setOptions({ ...options, showChapterIntro: e.target.checked })}
                 className="h-4 w-4 accent-[#E5484D]"
               />
             </label>
@@ -506,14 +633,24 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           {/* Action Buttons after render */}
           {renderResult && !isRendering && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-              <button
-                type="button"
-                onClick={handleDownloadVideo}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
-              >
-                <Download className="h-4 w-4" />
-                Download Video
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadVideo}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+                >
+                  <Download className="h-4 w-4" />
+                  Download Video
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadSrt}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-white/5 whitespace-nowrap shrink-0"
+                >
+                  <Captions className="h-4 w-4 text-[#E5484D]" />
+                  Unduh Subtitle (.srt)
+                </button>
+              </div>
 
               <button
                 type="button"

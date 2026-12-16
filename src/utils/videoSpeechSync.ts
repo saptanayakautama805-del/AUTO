@@ -15,7 +15,11 @@ export interface TimelineSegment {
 export function buildSceneTimeline(scenes: SceneSegment[]): TimelineSegment[] {
   let cursor = 0;
   return scenes.map((s, index) => {
-    const dur = Math.max(1.6, s.audioDurationSec || s.durationSec || 5);
+    const wordCount = (s.narration || '').trim().split(/\s+/).filter(Boolean).length;
+    const estVoiceSec = Math.max(1.8, Math.round((wordCount / 2.65 + 0.4) * 10) / 10);
+    const dur = s.audioDurationSec
+      ? Math.max(1.2, s.audioDurationSec)
+      : Math.max(1.8, Math.min(s.durationSec || estVoiceSec, estVoiceSec + 1.0));
     const seg: TimelineSegment = {
       index,
       startSec: cursor,
@@ -27,10 +31,15 @@ export function buildSceneTimeline(scenes: SceneSegment[]): TimelineSegment[] {
   });
 }
 
-function pickBestSpeechVoice(language: ScriptProject['language']): SpeechSynthesisVoice | null {
+function pickBestSpeechVoice(language: ScriptProject['language'], voiceURI?: string): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
+
+  if (voiceURI) {
+    const exact = voices.find((v) => v.voiceURI === voiceURI);
+    if (exact) return exact;
+  }
 
   const preferEnglish = language === 'English';
   const matchers = preferEnglish
@@ -55,8 +64,20 @@ export function useVideoSpeechSync(params: {
   language: ScriptProject['language'];
   videoUrl?: string;
   isVideoMounted?: boolean;
+  speechRate?: number;
+  speechPitch?: number;
+  voiceURI?: string;
 }) {
-  const { videoRef, scenes, language, videoUrl, isVideoMounted = true } = params;
+  const {
+    videoRef,
+    scenes,
+    language,
+    videoUrl,
+    isVideoMounted = true,
+    speechRate = 1.06,
+    speechPitch = 1.0,
+    voiceURI,
+  } = params;
   const hasBakedVoice = useMemo(() => hasEmbeddedVoiceTrack(scenes), [scenes]);
   const timeline = useMemo(() => buildSceneTimeline(scenes), [scenes]);
   const speechSupported =
@@ -117,10 +138,13 @@ export function useVideoSpeechSync(params: {
 
       const utterance = new SpeechSynthesisUtterance(seg.narration);
       utterance.lang = language === 'English' ? 'en-US' : 'id-ID';
-      const voice = pickBestSpeechVoice(language);
+      const voice = pickBestSpeechVoice(language, voiceURI);
       if (voice) utterance.voice = voice;
-      utterance.rate = 1.08;
-      utterance.pitch = 1.0;
+      const segDur = Math.max(1.5, seg.endSec - seg.startSec);
+      const wordCount = seg.narration.split(/\s+/).filter(Boolean).length;
+      const idealRate = wordCount > 0 ? Math.max(0.85, Math.min(1.35, (wordCount / 2.55) / segDur)) : speechRate;
+      utterance.rate = Math.max(0.8, Math.min(1.35, (speechRate + idealRate) / 2));
+      utterance.pitch = speechPitch;
       utterance.volume = 1.0;
       utterance.onstart = () => setIsSpeaking(true);
       utterance.onend = () => setIsSpeaking(false);
@@ -134,7 +158,7 @@ export function useVideoSpeechSync(params: {
         if (window.speechSynthesis.paused) {
           window.speechSynthesis.resume();
         }
-      }, 2500);
+      }, 2200);
 
       window.speechSynthesis.speak(utterance);
     };
@@ -198,6 +222,9 @@ export function useVideoSpeechSync(params: {
     speechSupported,
     videoUrl,
     isVideoMounted,
+    speechRate,
+    speechPitch,
+    voiceURI,
     stopSpeech,
   ]);
 
@@ -221,9 +248,10 @@ export function useVideoSpeechSync(params: {
         if (seg?.narration) {
           const u = new SpeechSynthesisUtterance(seg.narration);
           u.lang = language === 'English' ? 'en-US' : 'id-ID';
-          const v = pickBestSpeechVoice(language);
+          const v = pickBestSpeechVoice(language, voiceURI);
           if (v) u.voice = v;
-          u.rate = 1.08;
+          u.rate = speechRate;
+          u.pitch = speechPitch;
           window.speechSynthesis.cancel();
           window.speechSynthesis.speak(u);
         }

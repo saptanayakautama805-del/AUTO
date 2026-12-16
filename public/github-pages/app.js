@@ -1013,19 +1013,21 @@
   function computeWordTimingsStatic(narration, durationSec, audioBuffer) {
     const words = String(narration || '').trim().split(/\s+/).filter(Boolean);
     if (!words.length) return [];
-    const safeDur = Math.max(0.5, durationSec);
-    const weights = words.map(function (word) {
-      const cleanLen = word.replace(/[^a-zA-Z0-9\u00C0-\u024F]/g, '').length;
-      let pause = 0;
-      if (/[,;:]$/.test(word)) pause = 1.6;
-      else if (/[.!?]$/.test(word)) pause = 2.8;
-      return Math.max(1.15, cleanLen * 0.7 + 0.55) + pause;
+    const safeDur = Math.max(0.4, durationSec);
+    const spans = words.map(function (word) {
+      const clean = word.toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]/g, '');
+      const vowels = clean.match(/[aeiouy\u00C0-\u024F]+/g);
+      const syl = Math.max(1, vowels ? vowels.length : Math.ceil(clean.length / 3));
+      const speakW = Math.max(0.85, syl * 0.88 + clean.length * 0.14);
+      let pauseW = 0;
+      if (/[,;:]$/.test(word)) pauseW = 0.75;
+      else if (/[.!?]$/.test(word)) pauseW = 1.45;
+      return { speakW: speakW, pauseW: pauseW };
     });
-    const totalW = weights.reduce(function (a, b) { return a + b; }, 0) || words.length;
 
     if (audioBuffer && audioBuffer.duration > 0.25) {
-      const binsPerSec = 50;
-      const totalBins = Math.max(8, Math.ceil(audioBuffer.duration * binsPerSec));
+      const binsPerSec = 100;
+      const totalBins = Math.max(10, Math.ceil(audioBuffer.duration * binsPerSec));
       const ch = audioBuffer.getChannelData(0);
       const step = Math.max(1, Math.floor(ch.length / totalBins));
       const env = [];
@@ -1037,50 +1039,68 @@
         env.push(Math.min(1, Math.sqrt(sq / Math.max(1, e - s)) * 3.8));
       }
       const sorted = env.slice().sort(function (a, b) { return a - b; });
-      const peak = sorted[Math.floor(sorted.length * 0.92)] || 0.25;
-      const floor = sorted[Math.floor(sorted.length * 0.15)] || 0.02;
-      const thresh = Math.max(0.035, floor + (peak - floor) * 0.14);
-      const cdf = [0];
-      let acc = 0;
+      const peak = sorted[Math.floor(sorted.length * 0.93)] || 0.22;
+      const floor = sorted[Math.floor(sorted.length * 0.12)] || 0.012;
+      const thresh = Math.max(0.028, floor + (peak - floor) * 0.12);
+      let firstBin = 0;
+      let lastBin = env.length - 1;
       for (let i = 0; i < env.length; i++) {
-        acc += env[i] >= thresh ? 0.14 + env[i] : 0.04;
-        cdf.push(acc);
+        if (env[i] >= thresh) { firstBin = Math.max(0, i - 1); break; }
       }
-      if (acc > 0) {
-        const norm = cdf.map(function (v) { return v / acc; });
-        const binDur = safeDur / env.length;
-        const mapRatio = function (ratio) {
-          const r = Math.max(0, Math.min(1, ratio));
-          if (r <= 0) return 0;
-          if (r >= 1) return safeDur;
-          let lo = 0;
-          let hi = norm.length - 1;
-          while (lo < hi - 1) {
-            const mid = (lo + hi) >> 1;
-            if (norm[mid] <= r) lo = mid;
-            else hi = mid;
+      for (let i = env.length - 1; i >= 0; i--) {
+        if (env[i] >= thresh) { lastBin = Math.min(env.length - 1, i + 1); break; }
+      }
+      if (lastBin > firstBin + 4) {
+        const cdf = [0];
+        let acc = 0;
+        for (let i = 0; i < env.length; i++) {
+          let bw = 0;
+          if (i >= firstBin && i <= lastBin) {
+            bw = env[i] < thresh ? 0.004 : 0.22 + Math.pow(Math.min(1, env[i] / Math.max(0.08, peak)), 0.72) * 0.78;
           }
-          const span = Math.max(1e-6, norm[hi] - norm[lo]);
-          const frac = Math.max(0, Math.min(1, (r - norm[lo]) / span));
-          return (lo + frac) * binDur;
-        };
-        let curW = 0;
-        return words.map(function (word, idx) {
-          const sr = curW / totalW;
-          curW += weights[idx];
-          const er = curW / totalW;
-          const st = mapRatio(sr);
-          const en = Math.max(st + 0.08, mapRatio(er));
-          return { word: word, startSec: st, endSec: en };
-        });
+          acc += bw;
+          cdf.push(acc);
+        }
+        if (acc > 0) {
+          const norm = cdf.map(function (v) { return v / acc; });
+          const binDur = safeDur / env.length;
+          const mapRatio = function (ratio) {
+            const r = Math.max(0, Math.min(1, ratio));
+            if (r <= 0) return firstBin * binDur;
+            if (r >= 1) return (lastBin + 1) * binDur;
+            let lo = 0;
+            let hi = norm.length - 1;
+            while (lo < hi - 1) {
+              const mid = (lo + hi) >> 1;
+              if (norm[mid] <= r) lo = mid;
+              else hi = mid;
+            }
+            const span = Math.max(1e-6, norm[hi] - norm[lo]);
+            const frac = Math.max(0, Math.min(1, (r - norm[lo]) / span));
+            return (lo + frac) * binDur;
+          };
+          const totalW = spans.reduce(function (a, s) { return a + s.speakW + s.pauseW * 0.15; }, 0) || words.length;
+          let curW = 0;
+          return words.map(function (word, idx) {
+            const sr = curW / totalW;
+            curW += spans[idx].speakW;
+            const er = curW / totalW;
+            curW += spans[idx].pauseW * 0.15;
+            const st = mapRatio(sr);
+            const en = Math.max(st + 0.07, mapRatio(er));
+            return { word: word, startSec: st, endSec: en };
+          });
+        }
       }
     }
 
+    const totalW = spans.reduce(function (a, s) { return a + s.speakW + s.pauseW; }, 0) || words.length;
     let curW = 0;
     return words.map(function (word, idx) {
       const st = (curW / totalW) * safeDur;
-      curW += weights[idx];
-      const en = (curW / totalW) * safeDur;
+      curW += spans[idx].speakW;
+      const en = Math.max(st + 0.08, (curW / totalW) * safeDur);
+      curW += spans[idx].pauseW;
       return { word: word, startSec: st, endSec: en };
     });
   }
@@ -1238,7 +1258,7 @@
 
       function tick() {
         if (cancelled) return;
-        const elapsed = (performance.now() - startMs) / 1000;
+        const elapsed = Math.max(0, audioCtx.currentTime - orig);
         if (elapsed >= totalDur) {
           if (onProg) onProg(100, prepared.length - 1, prepared.length);
           if (rec.state !== 'inactive') rec.stop();
@@ -1250,7 +1270,7 @@
         const prevSc = idx > 0 ? prepared[idx - 1] : null;
         const scElapsed = Math.max(0, elapsed - cur.startSec);
         const prog = Math.min(1, scElapsed / Math.max(0.1, cur.durationSec));
-        const transSec = prevSc ? Math.min(0.55, Math.min(cur.durationSec, prevSc.durationSec) * 0.42) : 0;
+        const transSec = prevSc ? Math.min(0.6, Math.min(cur.durationSec, prevSc.durationSec) * 0.45) : 0;
         const isTrans = Boolean(prevSc) && scElapsed < transSec;
         let subAlpha = 1;
 
@@ -1259,9 +1279,8 @@
 
         if (isTrans && prevSc && prevCtx && currCtx && state.project.transitionStyle !== 'none') {
           const rawT = Math.min(1, Math.max(0, scElapsed / Math.max(0.01, transSec)));
-          const fadeEase = 0.5 - 0.5 * Math.cos(Math.PI * rawT);
-          const slideEase = rawT < 0.5 ? 8 * rawT * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 4) / 2;
-          subAlpha = Math.min(1, rawT * 1.65);
+          const smoothEase = rawT * rawT * rawT * (rawT * (rawT * 6 - 15) + 10);
+          subAlpha = Math.min(1, smoothEase * 1.35);
 
           drawItemTo(prevCtx, prevSc, 1 + scElapsed / Math.max(2, prevSc.durationSec));
           drawItemTo(currCtx, cur, prog);
@@ -1272,30 +1291,40 @@
             : chosenStyle;
 
           if (effStyle === 'slide-left') {
-            ctx.drawImage(prevBuf, -w * 0.28 * slideEase, 0);
-            ctx.fillStyle = 'rgba(11,14,20,' + (0.36 * slideEase).toFixed(3) + ')';
+            ctx.drawImage(prevBuf, -w * 0.22 * smoothEase, 0);
+            ctx.fillStyle = 'rgba(11,14,20,' + (0.32 * smoothEase).toFixed(3) + ')';
             ctx.fillRect(0, 0, w, h);
-            ctx.drawImage(currBuf, w * (1 - slideEase), 0);
+            ctx.save();
+            ctx.globalAlpha = 0.28 + 0.72 * smoothEase;
+            ctx.drawImage(currBuf, w * (1 - smoothEase), 0);
+            ctx.restore();
           } else if (effStyle === 'slide-up') {
-            ctx.drawImage(prevBuf, 0, -h * 0.25 * slideEase);
-            ctx.fillStyle = 'rgba(11,14,20,' + (0.35 * slideEase).toFixed(3) + ')';
+            ctx.drawImage(prevBuf, 0, -h * 0.18 * smoothEase);
+            ctx.fillStyle = 'rgba(11,14,20,' + (0.32 * smoothEase).toFixed(3) + ')';
             ctx.fillRect(0, 0, w, h);
-            ctx.drawImage(currBuf, 0, h * (1 - slideEase));
+            ctx.save();
+            ctx.globalAlpha = 0.28 + 0.72 * smoothEase;
+            ctx.drawImage(currBuf, 0, h * (1 - smoothEase));
+            ctx.restore();
           } else if (effStyle === 'wipe') {
             ctx.drawImage(prevBuf, 0, 0);
-            const wx = w * slideEase;
+            const wx = w * smoothEase;
             ctx.save();
             ctx.beginPath();
             ctx.rect(0, 0, wx, h);
             ctx.clip();
             ctx.drawImage(currBuf, 0, 0);
             ctx.restore();
-            ctx.fillStyle = '#E5484D';
-            ctx.fillRect(Math.max(0, wx - 2), 0, 4, h);
+            const wg = ctx.createLinearGradient(wx - 24, 0, wx + 24, 0);
+            wg.addColorStop(0, 'rgba(229,72,77,0)');
+            wg.addColorStop(0.5, 'rgba(229,72,77,0.75)');
+            wg.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = wg;
+            ctx.fillRect(wx - 24, 0, 48, h);
           } else {
             ctx.drawImage(prevBuf, 0, 0);
             ctx.save();
-            ctx.globalAlpha = fadeEase;
+            ctx.globalAlpha = smoothEase;
             ctx.drawImage(currBuf, 0, 0);
             ctx.restore();
           }

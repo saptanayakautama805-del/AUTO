@@ -28,19 +28,24 @@ import {
 } from '../services/videoRenderer';
 import {
   AspectRatio,
+  ColorGradePreset,
   MusicMood,
   RenderResult,
   SavedProjectRecord,
   SceneSegment,
+  SceneTransitionStyle,
   ScriptProject,
   SeoPackage,
   StudioConfig,
+  SubtitleStylePreset,
   VisualStyle,
+  VoiceSettings,
 } from '../types/studio';
 
 interface AutopilotStudioProps {
   project: ScriptProject;
   config: StudioConfig;
+  voiceSettings?: VoiceSettings;
   recentProjects?: SavedProjectRecord[];
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onSetRenderResult: (res: RenderResult | null) => void;
@@ -182,6 +187,7 @@ async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, styl
 export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   project,
   config,
+  voiceSettings,
   recentProjects = [],
   onUpdateProject,
   onSetRenderResult,
@@ -360,6 +366,13 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           elevenLabsApiKey: config.elevenLabsApiKey,
           elevenLabsModel: config.elevenLabsModel,
           externalTtsApiKey: config.externalTtsApiKey,
+          edgeVoice: voiceSettings?.edgeVoice,
+          elevenLabsVoiceId: voiceSettings?.elevenLabsVoiceId,
+          elevenLabsStability: voiceSettings?.elevenLabsStability,
+          elevenLabsSimilarity: voiceSettings?.elevenLabsSimilarity,
+          elevenLabsStyle: voiceSettings?.elevenLabsStyle,
+          rate: voiceSettings?.rate,
+          pitch: voiceSettings?.pitch,
         });
         voicedScenes.push(nextScene);
       }
@@ -509,15 +522,30 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           enableKenBurns: true,
           enableCrossfade: workingProject.transitionStyle !== 'none',
           transitionStyle: workingProject.transitionStyle || 'auto',
-          transitionDurationSec: workingProject.transitionDurationSec || 0.55,
+          transitionDurationSec: workingProject.transitionDurationSec || 0.6,
           showSubtitles: true,
           subtitlePosition: workingProject.aspectRatio === '9:16' ? 'center' : 'bottom',
           subtitleFontSize: workingProject.aspectRatio === '9:16' ? 'lg' : 'md',
+          subtitleStyle: workingProject.subtitleStyle || 'karaoke-pill',
+          colorGrade: workingProject.colorGrade || 'natural',
+          channelWatermark: workingProject.channelWatermark || '',
+          showChapterIntro: true,
           showHookBanner: true,
           showSubscribeCta: true,
           musicMood: workingProject.musicMood,
           hookHeadline: workingProject.hookHeadline,
           ctaText: workingProject.ctaText,
+          audioFx: voiceSettings
+            ? {
+                reverbPreset: voiceSettings.reverbPreset,
+                reverbMix: voiceSettings.reverbMix,
+                autoDucking: voiceSettings.autoDucking,
+                duckingDepth: voiceSettings.duckingDepth,
+                voiceEqPreset: voiceSettings.voiceEqPreset,
+                bgmVolume: voiceSettings.bgmVolume,
+                transitionSfx: voiceSettings.transitionSfx,
+              }
+            : undefined,
         },
         onProgress: (info) => {
           setRenderPercent(info.percent);
@@ -557,13 +585,13 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
         <div className="max-w-2xl">
           <p className="text-xs font-medium text-[#9AA4B2]">
-            AI Autopilot Pipeline · 100% Gratis &amp; Client-Side
+            Automated Video Production Suite · Riset, Mastering Audio &amp; Rendering
           </p>
           <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl text-balance">
-            Dari Ide ke Video Layak FYP dalam Satu Alur Otomatis
+            Produksi Video Profesional Otomatis Siap FYP dalam Satu Klik
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-[#9AA4B2]">
-            Siapkan seluruh ide, hook 3 detik, suara, visual, thumbnail high-CTR, dan render video terlebih dahulu — lalu pilih simpan ke perangkat atau langsung push ke YouTube.
+            Otomatis meriset fakta, menulis hook 3 detik, mengisi voiceover dengan Auto-Ducking BGM &amp; Reverb, menyinkronkan subtitle karaoke, color grading, hingga siap simpan atau upload YouTube.
           </p>
         </div>
 
@@ -921,6 +949,96 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                     <option value="English">English</option>
                     <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
                   </select>
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-sub-style" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Gaya Subtitle Sinkron
+                  </label>
+                  <select
+                    id="autopilot-sub-style"
+                    disabled={isRunning}
+                    value={project.subtitleStyle || 'karaoke-pill'}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        subtitleStyle: e.target.value as SubtitleStylePreset,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    <option value="karaoke-pill">Karaoke Highlight (Modern Pill)</option>
+                    <option value="hormozi-bold">Hormozi Bold Pop (Shorts Viral)</option>
+                    <option value="cinema-clean">Cinema Clean (Dokumenter Halus)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-color-grade" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Color Grading Visual
+                  </label>
+                  <select
+                    id="autopilot-color-grade"
+                    disabled={isRunning}
+                    value={project.colorGrade || 'natural'}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        colorGrade: e.target.value as ColorGradePreset,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    <option value="natural">Natural Studio (Asli + Vignet)</option>
+                    <option value="cinema-teal">Cinema Teal &amp; Amber</option>
+                    <option value="warm-film">Warm Film Editorial</option>
+                    <option value="vivid-shorts">Vivid High-Contrast Shorts</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-transition" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Transisi Antar Adegan
+                  </label>
+                  <select
+                    id="autopilot-transition"
+                    disabled={isRunning}
+                    value={project.transitionStyle || 'fade'}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        transitionStyle: e.target.value as SceneTransitionStyle,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    <option value="auto">Otomatis Dinamis (Fade, Slide, Zoom, Wipe)</option>
+                    <option value="fade">Smooth Cross-Dissolve</option>
+                    <option value="slide-left">Silky Slide Horizontal</option>
+                    <option value="slide-up">Silky Slide Vertikal</option>
+                    <option value="wipe">Feathered Wipe Halus</option>
+                    <option value="zoom-blur">Optical Zoom Dissolve</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="autopilot-watermark" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                    Watermark Channel / @Handle (Opsional)
+                  </label>
+                  <input
+                    id="autopilot-watermark"
+                    type="text"
+                    disabled={isRunning}
+                    value={project.channelWatermark || ''}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        channelWatermark: e.target.value,
+                      }))
+                    }
+                    placeholder="Contoh: @StudioKreator"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
                 </div>
               </div>
             )}

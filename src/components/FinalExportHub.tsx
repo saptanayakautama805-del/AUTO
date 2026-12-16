@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Captions,
   Check,
   CheckCircle2,
   Copy,
@@ -19,7 +20,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
-import { generateHighCtrThumbnail } from '../services/videoRenderer';
+import { generateHighCtrThumbnail, generateSrtFromProject } from '../services/videoRenderer';
 import { uploadThumbnailToYouTube, uploadVideoToYouTube } from '../services/youtubeClient';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 import {
@@ -121,6 +122,22 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
     a.download = 'youtube-thumbnail.jpg';
     a.click();
     onNotify('success', 'Thumbnail high-CTR berhasil diunduh.');
+  };
+
+  const handleDownloadSrt = () => {
+    const srt = generateSrtFromProject(project);
+    if (!srt.trim()) {
+      onNotify('warning', 'Belum ada teks narasi untuk diekspor menjadi file .srt.');
+      return;
+    }
+    const blob = new Blob([srt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'subtitles.srt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onNotify('success', 'Subtitle (.srt) siap diunggah ke YouTube Studio atau editor eksternal.');
   };
 
   const handleRegenerateThumbnail = async () => {
@@ -274,6 +291,15 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
             >
               <ImageIcon className="h-4 w-4" />
               Save Thumbnail
+            </button>
+            <button
+              type="button"
+              disabled={project.scenes.length === 0}
+              onClick={handleDownloadSrt}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Captions className="h-4 w-4 text-[#E5484D]" />
+              Save .SRT
             </button>
           </div>
         </div>
