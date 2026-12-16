@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { ArrowRight, Download, Film, Loader2, Play, Square } from 'lucide-react';
+import { ArrowRight, Download, Film, Loader2, Play, Square, Volume2, VolumeX } from 'lucide-react';
 import { renderVideoInBrowser } from '../services/videoRenderer';
 import { RenderOptions, RenderResult, ScriptProject } from '../types/studio';
+import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 
 interface Stage4AssemblyProps {
   project: ScriptProject;
@@ -43,7 +44,15 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
   });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const { hasBakedVoice, speechSupported, speakerEnabled, isSpeaking, toggleSpeaker } = useVideoSpeechSync({
+    videoRef,
+    scenes: project.scenes,
+    language: project.language,
+    videoUrl: renderResult?.url,
+  });
 
   const estimatedTotalSec = project.scenes.reduce(
     (sum, s) => sum + (s.audioDurationSec || s.durationSec || 6),
@@ -55,6 +64,16 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     if (project.scenes.length === 0) {
       onNotify('warning', 'Belum ada segmen adegan untuk dirender.');
       return;
+    }
+
+    let unlockedAudioCtx: AudioContext | undefined;
+    try {
+      unlockedAudioCtx = new AudioContext();
+      if (unlockedAudioCtx.state === 'suspended') {
+        void unlockedAudioCtx.resume();
+      }
+    } catch {
+      unlockedAudioCtx = undefined;
     }
 
     const controller = new AbortController();
@@ -79,6 +98,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           musicMood: project.musicMood,
         },
         canvasEl: canvasRef.current,
+        audioContext: unlockedAudioCtx,
         signal: controller.signal,
         onProgress: (info) => setProgress(info),
       });
@@ -284,13 +304,39 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
 
             {!isRendering && renderResult && (
               <video
+                ref={videoRef}
                 key={renderResult.url}
                 src={renderResult.url}
                 controls
+                playsInline
                 className="h-full w-full object-contain bg-black"
               />
             )}
           </div>
+
+          {!isRendering && renderResult && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
+              <span className="text-[#9AA4B2]">
+                {hasBakedVoice
+                  ? 'Audio narasi & BGM tertanam langsung di dalam video.'
+                  : isSpeaking
+                  ? 'Speaker browser sedang membacakan narasi...'
+                  : speakerEnabled
+                  ? 'Speaker narasi sinkron aktif otomatis saat video diputar.'
+                  : 'Speaker narasi browser dibisukan (hanya BGM).'}
+              </span>
+              {!hasBakedVoice && speechSupported && (
+                <button
+                  type="button"
+                  onClick={toggleSpeaker}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                >
+                  {speakerEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> : <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />}
+                  {speakerEnabled ? 'Speaker Narasi Aktif' : 'Aktifkan Speaker'}
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Render Progress Bar */}
           {isRendering && (

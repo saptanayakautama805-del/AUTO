@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -10,10 +10,13 @@ import {
   Loader2,
   RefreshCw,
   UploadCloud,
+  Volume2,
+  VolumeX,
   Youtube,
 } from 'lucide-react';
 import { generateHighCtrThumbnail } from '../services/videoRenderer';
 import { uploadVideoToYouTube } from '../services/youtubeClient';
+import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 import {
   PrivacyStatus,
   RenderResult,
@@ -59,6 +62,14 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
   const [isRegenThumb, setIsRegenThumb] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const { hasBakedVoice, speechSupported, speakerEnabled, isSpeaking, toggleSpeaker } = useVideoSpeechSync({
+    videoRef,
+    scenes: project.scenes,
+    language: project.language,
+    videoUrl: renderResult?.url,
+  });
 
   const handleDownloadVideo = () => {
     if (!renderResult) {
@@ -279,13 +290,41 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
               }`}
             >
               {renderResult ? (
-                <video src={renderResult.url} controls className="h-full w-full object-contain" />
+                <video ref={videoRef} src={renderResult.url} controls playsInline className="h-full w-full object-contain" />
               ) : (
                 <div className="flex h-full items-center justify-center p-6 text-center text-xs text-[#6C7687]">
                   Belum ada hasil render. Jalankan Autopilot terlebih dahulu.
                 </div>
               )}
             </div>
+
+            {renderResult && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
+                <span className="text-[#9AA4B2]">
+                  {hasBakedVoice
+                    ? 'Audio suara narator & BGM tertanam langsung di video.'
+                    : isSpeaking
+                    ? 'Speaker browser sedang membacakan narasi...'
+                    : speakerEnabled
+                    ? 'Speaker narasi otomatis berbunyi saat video diputar.'
+                    : 'Speaker narasi dibisukan (hanya musik latar).'}
+                </span>
+                {!hasBakedVoice && speechSupported && (
+                  <button
+                    type="button"
+                    onClick={toggleSpeaker}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                  >
+                    {speakerEnabled ? (
+                      <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />
+                    )}
+                    {speakerEnabled ? 'Speaker Aktif' : 'Nyalakan Speaker'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* High-CTR Thumbnail Editor */}

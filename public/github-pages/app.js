@@ -151,6 +151,8 @@
     renderResult: null,
     youtubeToken: null,
     youtubeChannel: null,
+    speakerEnabled: true,
+    speakerLastSceneIdx: -1,
   };
 
   function loadConfig(email) {
@@ -378,6 +380,42 @@
     const facts = [].concat(language === 'English' ? enW.facts : idW.facts, ddgFacts, language === 'English' ? idW.facts : enW.facts).slice(0, 6);
     const refs = [].concat(idW.refs, enW.refs, ddg && ddg.AbstractURL ? [{ title: ddg.Heading || clean, source: 'DuckDuckGo', url: ddg.AbstractURL }] : []).slice(0, 5);
     return { facts: facts, refs: refs };
+  }
+
+  async function fetchWikiRealImages(topic) {
+    const clean = String(topic || '').trim();
+    if (!clean) return [];
+    const eps = [
+      'https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=' + encodeURIComponent(clean) + '&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*',
+      'https://id.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=' + encodeURIComponent(clean) + '&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*',
+    ];
+    const urls = [];
+    for (let i = 0; i < eps.length && urls.length < 5; i++) {
+      const data = await fetchJsonSafe(eps[i]);
+      const pages = Object.values((data && data.query && data.query.pages) || {});
+      pages.forEach(function (p) {
+        const src = p && p.thumbnail && p.thumbnail.source;
+        if (src && /\.(jpe?g|png|webp)(\?|$)/i.test(src) && urls.indexOf(src) === -1) urls.push(src);
+      });
+    }
+    const out = [];
+    await Promise.all(
+      urls.slice(0, 5).map(async function (u) {
+        try {
+          const ctrl = new AbortController();
+          setTimeout(function () { ctrl.abort(); }, 5500);
+          const r = await fetch(u, { signal: ctrl.signal });
+          if (r.ok) {
+            const b = await r.blob();
+            if (b.type.startsWith('image/')) {
+              const d = await blobToDataUrl(b);
+              if (d) out.push(d);
+            }
+          }
+        } catch {}
+      })
+    );
+    return out;
   }
 
   async function callGemini(prompt, useSearch) {
@@ -671,18 +709,19 @@
     return c.toDataURL('image/jpeg', 0.92);
   }
 
-  function scheduleMusicBed(audioCtx, audioDest, mood, totalDur, hasVoice) {
-    if (mood === 'none') return;
+  function scheduleMusicBed(audioCtx, audioDest, mood, totalDur, hasVoice, sceneStarts) {
+    if (mood === 'none' && hasVoice) return;
+    const effMood = mood === 'none' ? 'ambient' : mood;
     const master = audioCtx.createGain();
-    const lvl = hasVoice ? 0.06 : 0.14;
+    const lvl = hasVoice ? 0.1 : 0.28;
     master.gain.setValueAtTime(0.001, audioCtx.currentTime);
-    master.gain.linearRampToValueAtTime(lvl, audioCtx.currentTime + 0.5);
-    master.gain.setValueAtTime(lvl, Math.max(audioCtx.currentTime + 0.5, audioCtx.currentTime + totalDur - 0.6));
+    master.gain.linearRampToValueAtTime(lvl, audioCtx.currentTime + 0.4);
+    master.gain.setValueAtTime(lvl, Math.max(audioCtx.currentTime + 0.4, audioCtx.currentTime + totalDur - 0.6));
     master.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + totalDur);
 
     const filter = audioCtx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = mood === 'upbeat' ? 1400 : 850;
+    filter.frequency.value = effMood === 'upbeat' ? 2200 : 1550;
     master.connect(filter);
     filter.connect(audioDest);
 
@@ -692,7 +731,7 @@
       [87.31, 130.81, 174.61, 207.65],
       [98.0, 146.83, 196.0, 233.08],
     ];
-    const step = mood === 'upbeat' ? 2.0 : 4.0;
+    const step = effMood === 'upbeat' ? 2.0 : 4.0;
     const orig = audioCtx.currentTime + 0.05;
     for (let t = 0, ci = 0; t < totalDur; t += step, ci++) {
       const ch = chords[ci % chords.length];
@@ -700,10 +739,10 @@
       ch.forEach(function (f) {
         const osc = audioCtx.createOscillator();
         const g = audioCtx.createGain();
-        osc.type = mood === 'upbeat' ? 'triangle' : 'sine';
+        osc.type = effMood === 'upbeat' ? 'triangle' : 'sine';
         osc.frequency.value = f;
         g.gain.setValueAtTime(0.001, orig + t);
-        g.gain.linearRampToValueAtTime(0.22, orig + t + 0.15);
+        g.gain.linearRampToValueAtTime(0.24, orig + t + 0.15);
         g.gain.exponentialRampToValueAtTime(0.001, orig + t + d);
         osc.connect(g);
         g.connect(master);
@@ -711,9 +750,102 @@
         osc.stop(orig + t + d + 0.05);
       });
     }
+    (sceneStarts || []).forEach(function (st, idx) {
+      if (idx === 0) return;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(523.25, orig + st);
+      osc.frequency.exponentialRampToValueAtTime(659.25, orig + st + 0.14);
+      g.gain.setValueAtTime(0.001, orig + st);
+      g.gain.linearRampToValueAtTime(hasVoice ? 0.08 : 0.18, orig + st + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, orig + st + 0.25);
+      osc.connect(g);
+      g.connect(master);
+      osc.start(orig + st);
+      osc.stop(orig + st + 0.28);
+    });
   }
 
-  async function renderVideoCanvas(canvasEl, onProg) {
+  function drawProceduralScene(ctx, scene, idx, w, h, prog) {
+    const pals = [
+      ['#10192D', '#243B6B', '#E5484D', '#F59E0B'],
+      ['#18132B', '#31235E', '#38BDF8', '#A855F7'],
+      ['#0E2228', '#164552', '#10B981', '#FBBF24'],
+      ['#241118', '#4A1D2B', '#F97316', '#E5484D'],
+    ];
+    const p = pals[idx % pals.length];
+    const g = ctx.createLinearGradient(0, 0, w * 0.85, h);
+    g.addColorStop(0, p[0]);
+    g.addColorStop(0.55, p[1]);
+    g.addColorStop(1, '#090D16');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    const gx1 = w * (0.25 + prog * 0.45);
+    const gy1 = h * (0.28 + Math.sin(prog * Math.PI) * 0.08);
+    const rad1 = ctx.createRadialGradient(gx1, gy1, w * 0.03, gx1, gy1, w * 0.58);
+    rad1.addColorStop(0, p[2] + '55');
+    rad1.addColorStop(1, 'transparent');
+    ctx.fillStyle = rad1;
+    ctx.fillRect(0, 0, w, h);
+
+    const gx2 = w * (0.78 - prog * 0.35);
+    const rad2 = ctx.createRadialGradient(gx2, h * 0.62, w * 0.02, gx2, h * 0.62, w * 0.5);
+    rad2.addColorStop(0, p[3] + '42');
+    rad2.addColorStop(1, 'transparent');
+    ctx.fillStyle = rad2;
+    ctx.fillRect(0, 0, w, h);
+
+    for (let wi = 0; wi < 4; wi++) {
+      ctx.beginPath();
+      const baseY = h * (0.48 + wi * 0.075);
+      const amp = Math.min(w, h) * (0.035 + wi * 0.008);
+      const phase = prog * Math.PI * 2 + wi * 1.1 + idx;
+      ctx.moveTo(0, h);
+      for (let x = 0; x <= w; x += Math.max(16, Math.round(w / 32))) {
+        ctx.lineTo(x, baseY + Math.sin((x / w) * Math.PI * 2.5 + phase) * amp);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fillStyle = wi % 2 === 0 ? p[2] + '18' : p[3] + '14';
+      ctx.fill();
+      ctx.strokeStyle = wi === 0 ? p[2] + '66' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = wi === 0 ? 2 : 1;
+      ctx.stroke();
+    }
+
+    const cx = w * 0.5;
+    const cy = h * 0.36;
+    const br = Math.min(w, h) * 0.16;
+    for (let ri = 0; ri < 3; ri++) {
+      const r = br * (0.72 + ri * 0.42 + Math.sin(prog * Math.PI * 2 + ri) * 0.06);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, prog * 1.4 + ri, prog * 1.4 + ri + Math.PI * 1.45);
+      ctx.strokeStyle = ri === 0 ? p[2] : ri === 1 ? p[3] : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 3 - ri * 0.6;
+      ctx.stroke();
+    }
+
+    for (let pt = 0; pt < 16; pt++) {
+      const px = (pt * 173 + idx * 89 + prog * 190) % w;
+      const py = (pt * 241 + idx * 53 - prog * 140 + h * 2) % (h * 0.85);
+      ctx.beginPath();
+      ctx.arc(px, py, 2 + (pt % 4) * 1.4, 0, Math.PI * 2);
+      ctx.fillStyle = pt % 2 === 0 ? 'rgba(255,255,255,0.38)' : p[3] + '77';
+      ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    const ts = Math.round(Math.min(w, h) * 0.045);
+    ctx.font = '700 ' + ts + 'px sans-serif';
+    ctx.textAlign = 'center';
+    wrapLines(ctx, (scene && scene.title) || 'Adegan ' + (idx + 1), w * 0.78).slice(0, 2).forEach(function (ln, i) {
+      ctx.fillText(ln, w / 2, cy + i * (ts * 1.2));
+    });
+  }
+
+  async function renderVideoCanvas(canvasEl, onProg, unlockedCtx) {
     const ratio = state.project.aspectRatio;
     const w = ratio === '16:9' ? 1280 : 720;
     const h = ratio === '16:9' ? 720 : 1280;
@@ -721,7 +853,7 @@
     canvasEl.height = h;
     const ctx = canvasEl.getContext('2d');
 
-    const audioCtx = new AudioContext();
+    const audioCtx = unlockedCtx && unlockedCtx.state !== 'closed' ? unlockedCtx : new AudioContext();
     const audioDest = audioCtx.createMediaStreamDestination();
     const prepared = [];
     let cursor = 0;
@@ -730,7 +862,7 @@
     for (let i = 0; i < state.project.scenes.length; i++) {
       const s = state.project.scenes[i];
       let img = null;
-      if (s.imageDataUrl) {
+      if (s.imageDataUrl && s.imageSource !== 'canvas-card') {
         img = await new Promise(function (res) {
           const im = new Image();
           im.onload = function () { res(im); };
@@ -757,7 +889,7 @@
       ...audioDest.stream.getAudioTracks(),
     ]);
     const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm';
-    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2800000 });
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2800000, audioBitsPerSecond: 128000 });
     const chunks = [];
     rec.ondataavailable = function (ev) {
       if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -769,11 +901,21 @@
       if (p.ab) {
         const src = audioCtx.createBufferSource();
         src.buffer = p.ab;
-        src.connect(audioDest);
+        const vg = audioCtx.createGain();
+        vg.gain.value = 1.15;
+        src.connect(vg);
+        vg.connect(audioDest);
         src.start(orig + p.startSec);
       }
     });
-    scheduleMusicBed(audioCtx, audioDest, state.project.musicMood || 'ambient', totalDur, hasVoice);
+    scheduleMusicBed(
+      audioCtx,
+      audioDest,
+      state.project.musicMood || 'ambient',
+      totalDur,
+      hasVoice,
+      prepared.map(function (p) { return p.startSec; })
+    );
 
     return await new Promise(function (resolve, reject) {
       let cancelled = false;
@@ -802,6 +944,7 @@
           mimeType: mime,
           durationSec: totalDur,
           sizeBytes: blob.size,
+          hasBakedVoice: hasVoice,
         });
       };
 
@@ -815,12 +958,13 @@
           const bh = ir > cr ? h : w / ir;
           const sc = 1 + prog * 0.08;
           ctx.drawImage(it.img, (w - bw * sc) / 2, (h - bh * sc) / 2, bw * sc, bh * sc);
+          const bs = ctx.createLinearGradient(0, h * 0.68, 0, h);
+          bs.addColorStop(0, 'rgba(11,14,20,0)');
+          bs.addColorStop(1, 'rgba(11,14,20,0.55)');
+          ctx.fillStyle = bs;
+          ctx.fillRect(0, h * 0.68, w, h * 0.32);
         } else {
-          const g = ctx.createLinearGradient(0, 0, w, h);
-          g.addColorStop(0, '#0D111A');
-          g.addColorStop(1, '#1A2234');
-          ctx.fillStyle = g;
-          ctx.fillRect(0, 0, w, h);
+          drawProceduralScene(ctx, it.scene, it.index, w, h, prog);
         }
       }
 
@@ -841,6 +985,19 @@
         ctx.fillStyle = '#0B0E14';
         ctx.fillRect(0, 0, w, h);
         drawItem(cur, prog);
+
+        // Corner scene badge
+        ctx.save();
+        const tagFs = Math.max(12, Math.round(Math.min(w, h) * 0.022));
+        ctx.font = '600 ' + tagFs + 'px monospace';
+        const tagTxt = String(idx + 1).padStart(2, '0') + '/' + String(prepared.length).padStart(2, '0') + ' · ' + String(cur.scene.title || 'ADEGAN').slice(0, 22).toUpperCase();
+        const tw = ctx.measureText(tagTxt).width;
+        ctx.fillStyle = 'rgba(11,14,20,0.72)';
+        ctx.fillRect(w * 0.045, h * 0.032, Math.min(w * 0.7, tw + tagFs * 1.6), tagFs * 1.9);
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.textAlign = 'left';
+        ctx.fillText(tagTxt, w * 0.045 + tagFs * 0.8, h * 0.032 + tagFs * 1.3);
+        ctx.restore();
 
         // Hook 3 detik pertama
         if (elapsed <= 3.5 && state.project.hookHeadline) {
@@ -969,6 +1126,14 @@
       showNotice('warning', 'Masukkan topik atau ide video terlebih dahulu.');
       return;
     }
+    let unlockedCtx = null;
+    try {
+      unlockedCtx = new AudioContext();
+      if (unlockedCtx.state === 'suspended') unlockedCtx.resume();
+    } catch {
+      unlockedCtx = null;
+    }
+
     state.project.topic = topic;
     state.isRunningAutopilot = true;
     $('btn-run-autopilot').classList.add('hidden');
@@ -981,8 +1146,11 @@
     setStepBadge('render', 'idle');
 
     try {
-      $('auto-log').textContent = '00. Meriset fakta & referensi web...';
-      const knowledge = await researchKnowledge(topic, state.project.language);
+      $('auto-log').textContent = '00. Meriset fakta, foto & referensi web...';
+      const [knowledge, wikiPhotos] = await Promise.all([
+        researchKnowledge(topic, state.project.language),
+        fetchWikiRealImages(topic),
+      ]);
       setStepBadge('research', 'done');
       setStepBadge('script', 'running');
 
@@ -1052,31 +1220,42 @@
 
       setStepBadge('voice', 'done');
       setStepBadge('visual', 'running');
-      $('auto-log').textContent = '03. Membuat visual adegan & Thumbnail High-CTR...';
+      $('auto-log').textContent = '03. Membuat visual adegan secara paralel & Thumbnail High-CTR...';
 
-      for (let i = 0; i < state.project.scenes.length; i++) {
-        const sc = state.project.scenes[i];
-        const w = state.project.aspectRatio === '16:9' ? 1280 : 720;
-        const h = state.project.aspectRatio === '16:9' ? 720 : 1280;
-        const pTxt = sc.visualPrompt || state.project.visualStyle + ' scene of ' + sc.title;
-        const enc = encodeURIComponent(pTxt + ', ' + state.project.visualStyle + ', no text');
-        const imgUrls = [
-          'https://gen.pollinations.ai/image/' + enc + '?model=flux&width=' + w + '&height=' + h + '&nologo=true',
-          'https://image.pollinations.ai/prompt/' + enc + '?width=' + w + '&height=' + h + '&nologo=true',
-        ];
-        for (let uIdx = 0; uIdx < imgUrls.length && !sc.imageDataUrl; uIdx++) {
-          try {
-            const ctrl = new AbortController();
-            setTimeout(function () { ctrl.abort(); }, 12000);
-            const imgRes = await fetch(imgUrls[uIdx], { signal: ctrl.signal });
-            if (imgRes.ok) {
-              const b = await imgRes.blob();
-              if (b.type.startsWith('image/')) sc.imageDataUrl = await blobToDataUrl(b);
-            }
-          } catch {}
-        }
-        if (!sc.imageDataUrl) sc.imageDataUrl = createOfflineCard(sc, i, state.project.aspectRatio);
-      }
+      await Promise.all(
+        state.project.scenes.map(async function (sc, i) {
+          const w = state.project.aspectRatio === '16:9' ? 1280 : 720;
+          const h = state.project.aspectRatio === '16:9' ? 720 : 1280;
+          const pTxt = String(sc.visualPrompt || state.project.visualStyle + ' cinematic scene representing ' + topic + ', ' + sc.title).slice(0, 220);
+          const enc = encodeURIComponent(pTxt + ', ' + state.project.visualStyle + ', vivid lighting, no text');
+          for (let att = 0; att < 2 && !sc.imageDataUrl; att++) {
+            const seed = Math.floor(Math.random() * 999999) + att * 55;
+            try {
+              const ctrl = new AbortController();
+              setTimeout(function () { ctrl.abort(); }, 22000);
+              const imgRes = await fetch(
+                'https://image.pollinations.ai/prompt/' + enc + '?width=' + w + '&height=' + h + '&seed=' + seed + '&nologo=true&enhance=true',
+                { signal: ctrl.signal }
+              );
+              if (imgRes.ok) {
+                const b = await imgRes.blob();
+                if (b.type.startsWith('image/') && b.size > 1200) {
+                  sc.imageDataUrl = await blobToDataUrl(b);
+                  sc.imageSource = 'pollinations';
+                }
+              }
+            } catch {}
+          }
+          if (!sc.imageDataUrl && wikiPhotos.length > 0) {
+            sc.imageDataUrl = wikiPhotos[i % wikiPhotos.length];
+            sc.imageSource = 'pollinations';
+          }
+          if (!sc.imageDataUrl) {
+            sc.imageDataUrl = createOfflineCard(sc, i, state.project.aspectRatio);
+            sc.imageSource = 'canvas-card';
+          }
+        })
+      );
 
       state.project.thumbnailDataUrl = await buildHighCtrThumbnail();
       saveProject();
@@ -1107,10 +1286,14 @@
       setStepBadge('render', 'running');
       $('auto-log').textContent = '04. Merender video final...';
 
-      state.renderResult = await renderVideoCanvas($('auto-canvas'), function (pct, idx, tot) {
-        $('auto-pct').textContent = pct + '%';
-        $('auto-log').textContent = '04. Merender adegan ' + (idx + 1) + '/' + tot + ' (' + pct + '%)';
-      });
+      state.renderResult = await renderVideoCanvas(
+        $('auto-canvas'),
+        function (pct, idx, tot) {
+          $('auto-pct').textContent = pct + '%';
+          $('auto-log').textContent = '04. Merender adegan ' + (idx + 1) + '/' + tot + ' (' + pct + '%)';
+        },
+        unlockedCtx
+      );
 
       setStepBadge('render', 'done');
       showNotice('success', 'Selesai! Pilih Simpan ke Perangkat atau Langsung Push ke YouTube.');
@@ -1192,16 +1375,102 @@
         const sc = state.project.scenes.find(function (x) { return x.id === inp.getAttribute('data-ed-img'); });
         if (sc) {
           sc.imageDataUrl = await blobToDataUrl(file);
+          sc.imageSource = 'uploaded';
+          saveProject();
           renderEditor();
         }
       };
     });
   }
 
+  function attachExportSpeechSync() {
+    const vid = $('export-video-player');
+    if (!vid) return;
+    vid.muted = false;
+    vid.volume = 1;
+
+    const hasBaked = state.project.scenes.some(function (s) { return Boolean(s.audioDataUrl); });
+    const bar = $('export-speaker-bar');
+    const statusEl = $('export-speaker-status');
+    const toggleBtn = $('btn-toggle-speaker');
+    if (bar && statusEl && toggleBtn) {
+      bar.classList.remove('hidden');
+      bar.classList.add('flex');
+      if (hasBaked) {
+        statusEl.textContent = 'Audio narasi & BGM tertanam langsung di video.';
+        toggleBtn.classList.add('hidden');
+      } else {
+        toggleBtn.classList.remove('hidden');
+        statusEl.textContent = state.speakerEnabled
+          ? 'Speaker narasi otomatis berbunyi saat video diputar.'
+          : 'Speaker narasi dibisukan (hanya musik latar).';
+        toggleBtn.textContent = state.speakerEnabled ? 'Speaker Aktif' : 'Nyalakan Speaker';
+        toggleBtn.onclick = function () {
+          state.speakerEnabled = !state.speakerEnabled;
+          if (!state.speakerEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+          attachExportSpeechSync();
+        };
+      }
+    }
+
+    if (!('speechSynthesis' in window) || hasBaked) return;
+    let cursor = 0;
+    const tl = state.project.scenes.map(function (s, idx) {
+      const dur = Math.max(2, s.audioDurationSec || s.durationSec || 5);
+      const item = { idx: idx, start: cursor, end: cursor + dur, text: String(s.narration || '').trim() };
+      cursor += dur;
+      return item;
+    });
+
+    function speakIdx(i) {
+      const item = tl[i];
+      if (!item || !item.text || state.speakerLastSceneIdx === i) return;
+      state.speakerLastSceneIdx = i;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(item.text);
+      const isEn = state.project.language === 'English';
+      u.lang = isEn ? 'en-US' : 'id-ID';
+      const voices = window.speechSynthesis.getVoices();
+      const match = voices.find(function (v) { return v.lang.toLowerCase().startsWith(isEn ? 'en' : 'id'); });
+      if (match) u.voice = match;
+      u.rate = 1.02;
+      u.volume = 1.0;
+      window.speechSynthesis.speak(u);
+    }
+
+    function idxAt(t) {
+      const hit = tl.findIndex(function (x) { return t >= x.start && t < x.end; });
+      return hit !== -1 ? hit : Math.max(0, tl.length - 1);
+    }
+
+    vid.onplay = function () {
+      vid.muted = false;
+      if (!state.speakerEnabled) return;
+      state.speakerLastSceneIdx = -1;
+      speakIdx(idxAt(vid.currentTime));
+    };
+    vid.ontimeupdate = function () {
+      if (!state.speakerEnabled || vid.paused) return;
+      const i = idxAt(vid.currentTime);
+      if (i !== state.speakerLastSceneIdx) speakIdx(i);
+    };
+    vid.onseeked = function () {
+      state.speakerLastSceneIdx = -1;
+      if (!vid.paused && state.speakerEnabled) speakIdx(idxAt(vid.currentTime));
+      else window.speechSynthesis.cancel();
+    };
+    vid.onpause = function () {
+      state.speakerLastSceneIdx = -1;
+      window.speechSynthesis.cancel();
+    };
+    vid.onended = vid.onpause;
+  }
+
   function renderExportView() {
     if (state.renderResult) {
       $('export-video-player').src = state.renderResult.url;
       $('export-video-meta').textContent = Math.round(state.renderResult.durationSec) + 's · ' + (state.renderResult.sizeBytes / (1024 * 1024)).toFixed(2) + ' MB';
+      attachExportSpeechSync();
     }
     $('export-video-box').className =
       'overflow-hidden rounded-lg border border-white/10 bg-black ' +
@@ -1928,8 +2197,13 @@
       renderEditor();
     };
     $('btn-rerender-manual').onclick = async function () {
+      let unlockedCtx;
+      try {
+        unlockedCtx = new AudioContext();
+        if (unlockedCtx.state === 'suspended') unlockedCtx.resume().catch(function () {});
+      } catch {}
       state.project.thumbnailDataUrl = await buildHighCtrThumbnail();
-      state.renderResult = await renderVideoCanvas($('manual-render-canvas'));
+      state.renderResult = await renderVideoCanvas($('manual-render-canvas'), undefined, unlockedCtx);
       setView('export');
     };
 

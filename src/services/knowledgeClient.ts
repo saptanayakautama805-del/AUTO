@@ -200,3 +200,59 @@ export async function researchTopicKnowledge(topic: string, language: string): P
     references,
   };
 }
+
+export async function fetchTopicRealImages(topic: string): Promise<string[]> {
+  const clean = normalizeQuery(topic) || topic.trim();
+  if (!clean) return [];
+
+  const endpoints = [
+    `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+      clean
+    )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
+    `https://id.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+      clean
+    )}&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
+  ];
+
+  const urls: string[] = [];
+  for (const ep of endpoints) {
+    const data = (await fetchJsonWithTimeout(ep, 4500)) as {
+      query?: { pages?: Record<string, { thumbnail?: { source?: string } }> };
+    } | null;
+    const pages = Object.values(data?.query?.pages ?? {});
+    for (const p of pages) {
+      const src = p?.thumbnail?.source;
+      if (src && /\.(jpe?g|png|webp)(\?|$)/i.test(src) && !urls.includes(src)) {
+        urls.push(src);
+      }
+    }
+    if (urls.length >= 5) break;
+  }
+
+  const dataUrls: string[] = [];
+  await Promise.all(
+    urls.slice(0, 5).map(async (imgUrl) => {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5500);
+        const res = await fetch(imgUrl, { signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!res.ok) return;
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/')) return;
+        const dUrl = await new Promise<string>((resolve) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result));
+          r.onerror = () => resolve('');
+          r.readAsDataURL(blob);
+        });
+        if (dUrl) dataUrls.push(dUrl);
+      } catch {
+        // Ignore single image failure
+      }
+    })
+  );
+
+  return dataUrls;
+}
+

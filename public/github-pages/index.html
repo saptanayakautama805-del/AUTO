@@ -618,7 +618,11 @@
                 <span id="export-video-meta" class="font-mono text-xs text-[#9AA4B2]"></span>
               </div>
               <div id="export-video-box" class="overflow-hidden rounded-lg border border-white/10 bg-black aspect-[9/16] max-h-[420px] mx-auto">
-                <video id="export-video-player" controls class="h-full w-full object-contain"></video>
+                <video id="export-video-player" controls playsinline class="h-full w-full object-contain"></video>
+              </div>
+              <div id="export-speaker-bar" class="hidden flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs">
+                <span id="export-speaker-status" class="text-[#9AA4B2]"></span>
+                <button type="button" id="btn-toggle-speaker" class="rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap">Speaker Aktif</button>
               </div>
             </div>
 

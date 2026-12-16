@@ -18,7 +18,7 @@ import {
   generateYouTubeSeoWithGemini,
   tryGeminiFreeTts,
 } from '../services/geminiClient';
-import { KnowledgeBrief, researchTopicKnowledge } from '../services/knowledgeClient';
+import { fetchTopicRealImages, KnowledgeBrief, researchTopicKnowledge } from '../services/knowledgeClient';
 import {
   generateHighCtrThumbnail,
   generateOfflineCanvasCard,
@@ -133,27 +133,25 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, style: VisualStyle): Promise<string | null> {
   const w = aspectRatio === '16:9' ? 1280 : 720;
   const h = aspectRatio === '16:9' ? 720 : 1280;
-  const seed = Math.floor(Math.random() * 999999);
+  const cleanPrompt = prompt.trim().slice(0, 220);
   const encodedPrompt = encodeURIComponent(
-    `${prompt}, ${style}, dramatic lighting, high contrast, no text, no watermark`
+    `${cleanPrompt}, ${style}, cinematic composition, vivid lighting, sharp detail, no text, no watermark`
   );
-  const candidates = [
-    `https://gen.pollinations.ai/image/${encodedPrompt}?model=flux&width=${w}&height=${h}&seed=${seed}&nologo=true`,
-    `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`,
-  ];
 
-  for (const url of candidates) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const seed = Math.floor(Math.random() * 999999) + attempt * 77;
+    const url = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true&enhance=true`;
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 14000);
+      const timer = setTimeout(() => controller.abort(), 24000);
       const res = await fetch(url, { signal: controller.signal });
       clearTimeout(timer);
       if (!res.ok) continue;
       const blob = await res.blob();
-      if (!blob.type.startsWith('image/')) continue;
+      if (!blob.type.startsWith('image/') || blob.size < 1200) continue;
       return await blobToDataUrl(blob);
     } catch {
-      // Try next free endpoint
+      // Retry once
     }
   }
   return null;
@@ -200,6 +198,17 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       return;
     }
 
+    // Pre-unlock AudioContext synchronously inside user click handler so browser never mutes audio track
+    let unlockedAudioCtx: AudioContext | undefined;
+    try {
+      unlockedAudioCtx = new AudioContext();
+      if (unlockedAudioCtx.state === 'suspended') {
+        void unlockedAudioCtx.resume();
+      }
+    } catch {
+      unlockedAudioCtx = undefined;
+    }
+
     const controller = new AbortController();
     abortRef.current = controller;
     setIsRunning(true);
@@ -208,10 +217,16 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
     try {
       // STEP 0: LIVE KNOWLEDGE & WEB RESEARCH (WIKIPEDIA + DUCKDUCKGO + GOOGLE SEARCH)
-      setActiveLog('Mencari referensi pengetahuan & fakta terverifikasi dari ensiklopedia web...');
+      setActiveLog('Mencari referensi pengetahuan, foto & fakta terverifikasi dari web...');
       let knowledge: KnowledgeBrief | undefined;
+      let wikiImages: string[] = [];
       try {
-        knowledge = await researchTopicKnowledge(cleanTopic, project.language);
+        const [kb, imgs] = await Promise.all([
+          researchTopicKnowledge(cleanTopic, project.language),
+          fetchTopicRealImages(cleanTopic),
+        ]);
+        knowledge = kb;
+        wikiImages = imgs;
       } catch {
         knowledge = undefined;
       }
@@ -362,40 +377,46 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         }
       }
 
-      const visualScenes: SceneSegment[] = [];
-      for (let i = 0; i < workingProject.scenes.length; i++) {
-        if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
-        const sc = workingProject.scenes[i];
-        if (sc.imageDataUrl) {
-          visualScenes.push(sc);
-          continue;
-        }
-        setActiveLog(`Membuat visual adegan ${i + 1}/${workingProject.scenes.length}...`);
-        const promptText =
-          sc.visualPrompt ||
-          `${workingProject.visualStyle} scene of ${sc.title}, ${sc.visualHint || sc.narration.slice(0, 90)}`;
-        const openImg = await fetchFreeOpenImage(
-          promptText,
-          workingProject.aspectRatio,
-          workingProject.visualStyle
-        );
-        if (openImg) {
-          visualScenes.push({
-            ...sc,
-            visualPrompt: promptText,
-            imageDataUrl: openImg,
-            imageSource: 'pollinations',
-          });
-        } else {
+      setActiveLog(`Menghasilkan visual AI untuk ${workingProject.scenes.length} adegan secara paralel...`);
+      const visualScenes: SceneSegment[] = await Promise.all(
+        workingProject.scenes.map(async (sc, i) => {
+          if (sc.imageDataUrl && sc.imageSource !== 'canvas-card') {
+            return sc;
+          }
+          const promptText =
+            sc.visualPrompt ||
+            `${workingProject.visualStyle} cinematic scene representing ${cleanTopic}, ${sc.visualHint || sc.title}`;
+          const openImg = await fetchFreeOpenImage(
+            promptText,
+            workingProject.aspectRatio,
+            workingProject.visualStyle
+          );
+          if (openImg) {
+            return {
+              ...sc,
+              visualPrompt: promptText,
+              imageDataUrl: openImg,
+              imageSource: 'pollinations' as const,
+            };
+          }
+          if (wikiImages.length > 0) {
+            const wikiPhoto = wikiImages[i % wikiImages.length];
+            return {
+              ...sc,
+              visualPrompt: promptText,
+              imageDataUrl: wikiPhoto,
+              imageSource: 'pollinations' as const,
+            };
+          }
           const offlineCard = generateOfflineCanvasCard(sc, i, workingProject.aspectRatio);
-          visualScenes.push({
+          return {
             ...sc,
             visualPrompt: promptText,
             imageDataUrl: offlineCard,
-            imageSource: 'canvas-card',
-          });
-        }
-      }
+            imageSource: 'canvas-card' as const,
+          };
+        })
+      );
 
       // Generate High-CTR Thumbnail from Scene 1 + bold thumbnailText
       setActiveLog('Merancang Thumbnail high-CTR...');
@@ -457,6 +478,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         scenes: workingProject.scenes,
         aspectRatio: workingProject.aspectRatio,
         canvasEl: canvasRef.current,
+        audioContext: unlockedAudioCtx,
         signal: controller.signal,
         options: {
           fps: 30,

@@ -127,59 +127,123 @@ function drawFallbackSceneCard(
   enableKenBurns: boolean
 ) {
   const palettes = [
-    ['#0D111A', '#1A2234', '#E5484D'],
-    ['#0F141D', '#1B2538', '#F59E0B'],
-    ['#11131E', '#20263D', '#3B82F6'],
-    ['#0C161B', '#152B33', '#10B981'],
+    ['#10192D', '#243B6B', '#E5484D', '#F59E0B'],
+    ['#18132B', '#31235E', '#38BDF8', '#A855F7'],
+    ['#0E2228', '#164552', '#10B981', '#FBBF24'],
+    ['#241118', '#4A1D2B', '#F97316', '#E5484D'],
   ];
-  const [c1, c2, accent] = palettes[sceneIndex % palettes.length];
-  const grad = ctx.createLinearGradient(0, 0, width, height);
+  const [c1, c2, accentA, accentB] = palettes[sceneIndex % palettes.length];
+  const motion = enableKenBurns ? progress : 0.35;
+
+  // Rich atmospheric gradient sky/backdrop
+  const grad = ctx.createLinearGradient(0, 0, width * 0.85, height);
   grad.addColorStop(0, c1);
-  grad.addColorStop(1, c2);
+  grad.addColorStop(0.55, c2);
+  grad.addColorStop(1, '#090D16');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle ambient glow
-  const glow = ctx.createRadialGradient(
-    width * 0.5,
-    height * 0.36,
-    width * 0.04,
-    width * 0.5,
-    height * 0.36,
-    width * 0.55
-  );
-  glow.addColorStop(0, `${accent}26`);
-  glow.addColorStop(1, 'transparent');
-  ctx.fillStyle = glow;
+  // Moving dual aurora glows
+  const glow1X = width * (0.25 + motion * 0.45);
+  const glow1Y = height * (0.28 + Math.sin(motion * Math.PI) * 0.08);
+  const g1 = ctx.createRadialGradient(glow1X, glow1Y, width * 0.03, glow1X, glow1Y, width * 0.58);
+  g1.addColorStop(0, `${accentA}55`);
+  g1.addColorStop(1, 'transparent');
+  ctx.fillStyle = g1;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle architectural grid lines
-  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-  ctx.lineWidth = 1;
-  const step = Math.round(width / 10);
-  const drift = enableKenBurns ? progress * 20 : 0;
-  for (let gx = -step; gx < width + step; gx += step) {
+  const glow2X = width * (0.78 - motion * 0.35);
+  const glow2Y = height * 0.62;
+  const g2 = ctx.createRadialGradient(glow2X, glow2Y, width * 0.02, glow2X, glow2Y, width * 0.5);
+  g2.addColorStop(0, `${accentB}42`);
+  g2.addColorStop(1, 'transparent');
+  ctx.fillStyle = g2;
+  ctx.fillRect(0, 0, width, height);
+
+  // Perspective dynamic horizon / motion waves
+  ctx.save();
+  for (let wIdx = 0; wIdx < 4; wIdx++) {
     ctx.beginPath();
-    ctx.moveTo(gx + drift, 0);
-    ctx.lineTo(gx + drift, height);
+    const baseY = height * (0.48 + wIdx * 0.075);
+    const amp = Math.min(width, height) * (0.035 + wIdx * 0.008);
+    const phase = motion * Math.PI * 2 + wIdx * 1.1 + sceneIndex;
+    ctx.moveTo(0, height);
+    for (let x = 0; x <= width; x += Math.max(16, Math.round(width / 32))) {
+      const y = baseY + Math.sin((x / width) * Math.PI * 2.5 + phase) * amp;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(width, height);
+    ctx.closePath();
+    ctx.fillStyle = wIdx % 2 === 0 ? `${accentA}18` : `${accentB}14`;
+    ctx.fill();
+    ctx.strokeStyle = wIdx === 0 ? `${accentA}66` : 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = wIdx === 0 ? 2 : 1;
     ctx.stroke();
   }
 
-  ctx.save();
-  const centerY = height * 0.38;
-  ctx.fillStyle = accent;
-  const badgeFont = Math.round(Math.min(width, height) * 0.032);
-  ctx.font = `600 ${badgeFont}px "JetBrains Mono", monospace`;
-  ctx.textAlign = 'center';
-  ctx.fillText(`ADEGAN ${String(sceneIndex + 1).padStart(2, '0')}`, width / 2, centerY - badgeFont * 1.9);
+  // Animated focal emblem rings in upper visual zone
+  const cx = width * 0.5;
+  const cy = height * 0.36;
+  const baseR = Math.min(width, height) * 0.16;
+  for (let rIdx = 0; rIdx < 3; rIdx++) {
+    const r = baseR * (0.72 + rIdx * 0.42 + Math.sin(motion * Math.PI * 2 + rIdx) * 0.06);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, motion * 1.4 + rIdx, motion * 1.4 + rIdx + Math.PI * 1.45);
+    ctx.strokeStyle = rIdx === 0 ? accentA : rIdx === 1 ? accentB : 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 3 - rIdx * 0.6;
+    ctx.stroke();
+  }
 
-  ctx.fillStyle = '#F8FAFC';
-  const titleSize = Math.round(Math.min(width, height) * 0.055);
+  // Drifting ambient light particles
+  for (let p = 0; p < 18; p++) {
+    const px = ((p * 173 + sceneIndex * 89 + motion * 190) % width);
+    const py = ((p * 241 + sceneIndex * 53 - motion * 140 + height * 2) % (height * 0.85));
+    const pr = 2 + (p % 4) * 1.4;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fillStyle = p % 2 === 0 ? 'rgba(255,255,255,0.38)' : `${accentB}77`;
+    ctx.fill();
+  }
+
+  // Scene topic visual headline subtly anchored above center
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  const titleSize = Math.round(Math.min(width, height) * 0.045);
   ctx.font = `700 ${titleSize}px "Plus Jakarta Sans", sans-serif`;
-  const titleLines = wrapTextLines(ctx, scene.title || `Scene ${sceneIndex + 1}`, width * 0.8).slice(0, 2);
+  ctx.textAlign = 'center';
+  const titleLines = wrapTextLines(ctx, scene.title || `Adegan ${sceneIndex + 1}`, width * 0.78).slice(0, 2);
   titleLines.forEach((line, idx) => {
-    ctx.fillText(line, width / 2, centerY + idx * (titleSize * 1.25));
+    ctx.fillText(line, width / 2, cy - ((titleLines.length - 1) * titleSize * 0.55) + idx * (titleSize * 1.2));
   });
+  ctx.restore();
+}
+
+function drawSceneCornerTag(
+  ctx: CanvasRenderingContext2D,
+  sceneIndex: number,
+  totalScenes: number,
+  sceneTitle: string,
+  width: number,
+  height: number
+) {
+  ctx.save();
+  const fontSize = Math.max(12, Math.round(Math.min(width, height) * 0.022));
+  ctx.font = `600 ${fontSize}px "JetBrains Mono", monospace`;
+  const tagText = `${String(sceneIndex + 1).padStart(2, '0')}/${String(totalScenes).padStart(2, '0')} · ${String(sceneTitle || 'ADEGAN').slice(0, 24).toUpperCase()}`;
+  const tw = ctx.measureText(tagText).width;
+  const padX = Math.round(fontSize * 0.85);
+  const boxW = Math.min(width * 0.7, tw + padX * 2);
+  const boxH = Math.round(fontSize * 1.9);
+  const x = Math.round(width * 0.045);
+  const y = Math.round(height * 0.032);
+
+  ctx.fillStyle = 'rgba(11, 14, 20, 0.72)';
+  drawRoundedRect(ctx, x, y, boxW, boxH, 6);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tagText, x + padX, y + boxH / 2);
   ctx.restore();
 }
 
@@ -330,24 +394,26 @@ function scheduleBackgroundMusicBed(
   audioDest: MediaStreamAudioDestinationNode,
   mood: MusicMood,
   totalDurationSec: number,
-  hasVoiceAudio: boolean
+  hasVoiceAudio: boolean,
+  sceneStartsSec: number[] = []
 ): AudioNode[] {
-  if (mood === 'none') return [];
-
   const createdNodes: AudioNode[] = [];
+  if (mood === 'none' && hasVoiceAudio) return createdNodes;
+
+  const effectiveMood: Exclude<MusicMood, 'none'> = mood === 'none' ? 'ambient' : mood;
   const masterGain = audioCtx.createGain();
-  const baseLevel = hasVoiceAudio ? 0.06 : 0.14;
+  const baseLevel = hasVoiceAudio ? 0.1 : 0.28;
   masterGain.gain.setValueAtTime(0.001, audioCtx.currentTime);
-  masterGain.gain.linearRampToValueAtTime(baseLevel, audioCtx.currentTime + 0.6);
+  masterGain.gain.linearRampToValueAtTime(baseLevel, audioCtx.currentTime + 0.4);
   masterGain.gain.setValueAtTime(
     baseLevel,
-    Math.max(audioCtx.currentTime + 0.6, audioCtx.currentTime + totalDurationSec - 0.8)
+    Math.max(audioCtx.currentTime + 0.4, audioCtx.currentTime + totalDurationSec - 0.6)
   );
   masterGain.gain.linearRampToValueAtTime(0.001, audioCtx.currentTime + totalDurationSec);
 
   const filter = audioCtx.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.frequency.value = mood === 'upbeat' ? 1400 : mood === 'lofi' ? 950 : 720;
+  filter.frequency.value = effectiveMood === 'upbeat' ? 2200 : effectiveMood === 'lofi' ? 1650 : 1450;
 
   masterGain.connect(filter);
   filter.connect(audioDest);
@@ -375,8 +441,8 @@ function scheduleBackgroundMusicBed(
     ],
   };
 
-  const chords = progressions[mood];
-  const stepSec = mood === 'upbeat' ? 2.0 : 4.0;
+  const chords = progressions[effectiveMood];
+  const stepSec = effectiveMood === 'upbeat' ? 2.0 : 4.0;
   const origin = audioCtx.currentTime + 0.05;
 
   for (let t = 0, chordIdx = 0; t < totalDurationSec; t += stepSec, chordIdx++) {
@@ -386,11 +452,11 @@ function scheduleBackgroundMusicBed(
     chord.forEach((freq) => {
       const osc = audioCtx.createOscillator();
       const noteGain = audioCtx.createGain();
-      osc.type = mood === 'upbeat' ? 'triangle' : 'sine';
+      osc.type = effectiveMood === 'upbeat' ? 'triangle' : 'sine';
       osc.frequency.value = freq;
 
       noteGain.gain.setValueAtTime(0.001, origin + t);
-      noteGain.gain.linearRampToValueAtTime(0.22, origin + t + 0.15);
+      noteGain.gain.linearRampToValueAtTime(0.24, origin + t + 0.15);
       noteGain.gain.exponentialRampToValueAtTime(0.001, origin + t + dur);
 
       osc.connect(noteGain);
@@ -400,6 +466,24 @@ function scheduleBackgroundMusicBed(
       createdNodes.push(osc, noteGain);
     });
   }
+
+  // Subtle audible transition chime at each scene change so viewers hear pacing clearly
+  sceneStartsSec.forEach((startSec, idx) => {
+    if (idx === 0) return;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(523.25, origin + startSec);
+    osc.frequency.exponentialRampToValueAtTime(659.25, origin + startSec + 0.14);
+    g.gain.setValueAtTime(0.001, origin + startSec);
+    g.gain.linearRampToValueAtTime(hasVoiceAudio ? 0.08 : 0.18, origin + startSec + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, origin + startSec + 0.25);
+    osc.connect(g);
+    g.connect(masterGain);
+    osc.start(origin + startSec);
+    osc.stop(origin + startSec + 0.28);
+    createdNodes.push(osc, g);
+  });
 
   return createdNodes;
 }
@@ -499,6 +583,7 @@ export async function renderVideoInBrowser(params: {
   aspectRatio: AspectRatio;
   options: RenderOptions;
   canvasEl: HTMLCanvasElement;
+  audioContext?: AudioContext;
   signal?: AbortSignal;
   onProgress?: (info: {
     percent: number;
@@ -530,7 +615,9 @@ export async function renderVideoInBrowser(params: {
     throw new Error('Konteks 2D Canvas gagal diinisialisasi.');
   }
 
-  const audioCtx = new AudioContext();
+  const audioCtx = params.audioContext && params.audioContext.state !== 'closed'
+    ? params.audioContext
+    : new AudioContext();
   const audioDest = audioCtx.createMediaStreamDestination();
 
   interface PreparedScene {
@@ -598,6 +685,7 @@ export async function renderVideoInBrowser(params: {
   const recorder = new MediaRecorder(combinedStream, {
     mimeType,
     videoBitsPerSecond: params.options.resolution === '1080p' ? 5_000_000 : 2_800_000,
+    audioBitsPerSecond: 128_000,
   });
 
   const chunks: BlobPart[] = [];
@@ -617,23 +705,27 @@ export async function renderVideoInBrowser(params: {
     if (item.audioBuffer) {
       const source = audioCtx.createBufferSource();
       source.buffer = item.audioBuffer;
-      source.connect(audioDest);
+      const voiceGain = audioCtx.createGain();
+      voiceGain.gain.value = 1.15;
+      source.connect(voiceGain);
+      voiceGain.connect(audioDest);
       source.start(audioStartOrigin + item.startSec);
       scheduledSources.push(source);
     }
   }
 
-  // Schedule procedural free background music bed
+  // Schedule procedural free background music bed + subtle transition cues
   scheduleBackgroundMusicBed(
     audioCtx,
     audioDest,
     params.options.musicMood || 'ambient',
     totalDurationSec,
-    hasVoiceAudio
+    hasVoiceAudio,
+    prepared.map((p) => p.startSec)
   );
 
   const drawSingleScene = (item: PreparedScene, progress: number) => {
-    if (item.image) {
+    if (item.image && item.scene.imageSource !== 'canvas-card') {
       drawCoverImage(
         ctx,
         item.image,
@@ -643,6 +735,12 @@ export async function renderVideoInBrowser(params: {
         item.index,
         params.options.enableKenBurns
       );
+      // Light bottom scrim for subtitle readability without darkening the scene imagery
+      const bottomScrim = ctx.createLinearGradient(0, height * 0.68, 0, height);
+      bottomScrim.addColorStop(0, 'rgba(11, 14, 20, 0)');
+      bottomScrim.addColorStop(1, 'rgba(11, 14, 20, 0.55)');
+      ctx.fillStyle = bottomScrim;
+      ctx.fillRect(0, height * 0.68, width, height * 0.32);
     } else {
       drawFallbackSceneCard(
         ctx,
@@ -765,6 +863,9 @@ export async function renderVideoInBrowser(params: {
       } else {
         drawSingleScene(current, sceneProgress);
       }
+
+      // Subtle corner scene indicator
+      drawSceneCornerTag(ctx, activeIdx, prepared.length, current.scene.title, width, height);
 
       // 3-second viral hook banner at start of video
       if (params.options.showHookBanner) {
