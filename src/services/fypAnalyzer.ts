@@ -1,3 +1,4 @@
+import { buildAutoTimestamps } from './geminiClient';
 import {
   FypAuditCheck,
   FypAuditResult,
@@ -143,20 +144,38 @@ export function analyzeFypReadiness(project: ScriptProject, seo?: SeoPackage): F
 export function optimizeProjectLocallyForFyp(
   project: ScriptProject,
   seo?: SeoPackage
-): { project: ScriptProject; seo: SeoPackage } {
+): { project: ScriptProject; seo: SeoPackage; changesSummary: string[] } {
   const topic = (project.topic || project.selectedTitle || 'Topik Menarik').trim();
   const isEnglish = project.language === 'English';
+  const changesSummary: string[] = [];
 
   // Tighten every scene to eliminate dead pauses and remove filler phrases
   const optimizedScenes: SceneSegment[] = project.scenes.map((sc, idx) => {
     let narration = (sc.narration || '').trim();
-    narration = narration
-      .replace(/^(selamat datang di video kali ini|halo semuanya|pada video kali ini kita akan membahas)\s*[.,!]?\s*/i, '')
-      .replace(/^(welcome back to the channel|hello everyone|in today's video we will discuss)\s*[.,!]?\s*/i, '')
+    const cleaned = narration
+      .replace(/^(selamat datang di video kali ini|halo semuanya|hai guys|pada video kali ini kita akan membahas|kali ini kita bahas|di video ini kita akan)\s*[.,!:-]?\s*/i, '')
+      .replace(/^(welcome back to the channel|hello everyone|hey guys|in today'?s video we will discuss|in this video we'?ll look at)\s*[.,!:-]?\s*/i, '')
       .trim();
+    if (cleaned.length >= 12) {
+      narration = cleaned;
+    }
 
-    if (idx === 0 && narration && !/[!?]$/.test(narration)) {
-      narration = narration.replace(/\.$/, '!');
+    // Ensure Scene 1 hook fits comfortably in 3-4 seconds (<= 21 words)
+    if (idx === 0) {
+      const wordsArr = narration.split(/\s+/).filter(Boolean);
+      if (wordsArr.length > 21) {
+        const firstSentence = narration.split(/(?<=[.!?])\s+/)[0]?.trim() || '';
+        const firstWords = firstSentence.split(/\s+/).filter(Boolean);
+        if (firstWords.length >= 6 && firstWords.length <= 21) {
+          narration = firstSentence;
+        } else {
+          narration = `${wordsArr.slice(0, 19).join(' ').replace(/[,:;]+$/, '')}!`;
+        }
+        changesSummary.push('Hook Scene 1 diringkas menjadi 3 detik tajam');
+      }
+      if (narration && !/[!?]$/.test(narration)) {
+        narration = narration.replace(/\.$/, '') + '!';
+      }
     }
 
     const words = narration.split(/\s+/).filter(Boolean).length;
@@ -172,18 +191,27 @@ export function optimizeProjectLocallyForFyp(
     };
   });
 
+  if (optimizedScenes.some((sc, i) => sc.durationSec !== project.scenes[i]?.durationSec)) {
+    changesSummary.push('Jeda kosong antar segmen dirapatkan');
+  }
+
   const baseTitle = (seo?.title || project.selectedTitle || topic).trim();
   const hasTrigger =
     CURIOSITY_WORDS.some((w) => baseTitle.toLowerCase().includes(w)) || /\d/.test(baseTitle);
   const optimizedTitle = hasTrigger
     ? baseTitle.slice(0, 72)
     : isEnglish
-    ? `Why ${baseTitle} Changes Everything (Must Watch)`.slice(0, 72)
-    : `Fakta Mengejutkan ${baseTitle} yang Jarang Dibahas!`.slice(0, 72);
+    ? `Why ${baseTitle} Changes Everything in 2026`.slice(0, 72)
+    : `Fakta Mengejutkan ${baseTitle} yang Wajib Kamu Tahu!`.slice(0, 72);
 
+  if (optimizedTitle !== project.selectedTitle) {
+    changesSummary.push('Judul ditingkatkan dengan pemicu CTR tinggi');
+  }
+
+  const currentHookWords = (project.hookHeadline || '').trim().split(/\s+/).filter(Boolean);
   const hookHeadline =
-    project.hookHeadline && project.hookHeadline.split(/\s+/).length <= 5
-      ? project.hookHeadline.toUpperCase()
+    currentHookWords.length > 0 && currentHookWords.length <= 5
+      ? project.hookHeadline!.trim().toUpperCase()
       : isEnglish
       ? 'STOP! DO NOT MISS THIS'
       : 'JARANG ORANG TAHU INI!';
@@ -194,20 +222,36 @@ export function optimizeProjectLocallyForFyp(
 
   const isShorts = project.aspectRatio === '9:16';
   const defaultHashtags = isShorts
-    ? ['#Shorts', '#YouTubeShorts', '#FYP', '#Viral', '#Edukasi']
-    : ['#Trending', '#FYP', '#Edukasi', '#WajibTahu', '#YouTubeIndonesia'];
+    ? ['#Shorts', '#YouTubeShorts', '#FYP', '#Trending2026', '#Edukasi']
+    : ['#Trending2026', '#FYP', '#Edukasi', '#WajibTahu', '#YouTubeIndonesia'];
+
+  const mergedHashtags = Array.from(
+    new Set([...(isShorts ? ['#Shorts'] : []), ...(seo?.hashtags || []), ...defaultHashtags])
+  ).slice(0, 6);
+
+  const nextTimestamps = buildAutoTimestamps(optimizedScenes);
+  const existingDesc = (seo?.description || '').trim();
+  const updatedDesc = existingDesc
+    ? existingDesc.includes('Chapters:')
+      ? existingDesc.replace(/Chapters:\s*[\s\S]*$/i, `Chapters:\n${nextTimestamps}`)
+      : `${existingDesc}\n\nChapters:\n${nextTimestamps}`
+    : `${optimizedScenes[0]?.narration || topic}\n\nTulis pendapat Anda di komentar dan Subscribe untuk pembahasan berikutnya.\n\nChapters:\n${nextTimestamps}`;
+
+  const ctaText =
+    project.ctaText?.trim() ||
+    (isEnglish ? 'Comment & Subscribe for Part 2!' : 'Komen & Subscribe untuk Part 2!');
+
+  changesSummary.push('Timestamp bab & hashtag FYP disinkronkan');
 
   const nextSeo: SeoPackage = {
     title: optimizedTitle,
-    description:
-      seo?.description?.trim() ||
-      `${optimizedScenes[0]?.narration || topic}\n\nTulis pendapat Anda di komentar dan Subscribe untuk pembahasan berikutnya.`,
-    timestampsText: seo?.timestampsText || '',
+    description: updatedDesc,
+    timestampsText: nextTimestamps,
     tags:
       seo?.tags && seo.tags.length >= 4
         ? seo.tags
-        : [topic, 'fyp', 'trending', isShorts ? 'youtube shorts' : 'video viral', 'edukasi'],
-    hashtags: Array.from(new Set([...(seo?.hashtags || []), ...defaultHashtags])).slice(0, 6),
+        : [topic, 'fyp', 'trending 2026', isShorts ? 'youtube shorts' : 'video viral', 'edukasi'],
+    hashtags: mergedHashtags,
     thumbnailPrompt:
       seo?.thumbnailPrompt ||
       `High-contrast viral YouTube thumbnail for "${optimizedTitle}", dramatic lighting, bold focal point`,
@@ -219,9 +263,10 @@ export function optimizeProjectLocallyForFyp(
       selectedTitle: optimizedTitle,
       hookHeadline,
       thumbnailText,
-      ctaText: project.ctaText?.trim() || (isEnglish ? 'Comment & Subscribe for Part 2!' : 'Komen & Subscribe untuk Part 2!'),
+      ctaText,
       scenes: optimizedScenes,
     },
     seo: nextSeo,
+    changesSummary,
   };
 }

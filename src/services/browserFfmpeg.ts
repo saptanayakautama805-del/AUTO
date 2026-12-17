@@ -181,3 +181,48 @@ export async function convertVideoBlobToMp4InBrowser(
     ]);
   }
 }
+
+export async function convertVideoBlobToMp4Best(
+  sourceBlob: Blob,
+  onProgress?: (percent: number) => void
+): Promise<Blob> {
+  if (sourceBlob.type.includes('mp4')) {
+    onProgress?.(100);
+    return sourceBlob;
+  }
+
+  const isStaticHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
+  const serverMaxBytes = 95 * 1024 * 1024;
+
+  // Prefer fast native server FFmpeg transcode when running with Express backend
+  if (!isStaticHost && sourceBlob.size > 512 && sourceBlob.size <= serverMaxBytes) {
+    try {
+      onProgress?.(18);
+      const extHint = sourceBlob.type.includes('quicktime') ? 'mov' : 'webm';
+      const resp = await fetch('/api/video/transcode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': sourceBlob.type || 'video/webm',
+          'X-File-Ext': extHint,
+        },
+        body: sourceBlob,
+      });
+      if (resp.ok) {
+        onProgress?.(82);
+        const mp4Blob = await resp.blob();
+        if (mp4Blob.size >= 512) {
+          onProgress?.(100);
+          return mp4Blob.type.includes('mp4')
+            ? mp4Blob
+            : new Blob([mp4Blob], { type: 'video/mp4' });
+        }
+      }
+    } catch {
+      // Fallback transparently to browser FFmpeg.wasm below
+    }
+  }
+
+  return convertVideoBlobToMp4InBrowser(sourceBlob, onProgress);
+}

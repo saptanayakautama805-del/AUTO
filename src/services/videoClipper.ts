@@ -1,11 +1,14 @@
 import { transcodeExoticVideoInBrowser } from './browserFfmpeg';
 import { normalizeFreeGeminiModel } from './geminiClient';
+import { researchTopicKnowledge } from './knowledgeClient';
 import {
   AspectRatio,
+  ClipObservationMetrics,
   ClipperCaptionStyle,
   ClipperDurationPreset,
   ClipperFramingMode,
   ClipViralityBreakdown,
+  KnowledgeReference,
   RenderResult,
   ViralClipCandidate,
 } from '../types/studio';
@@ -690,6 +693,51 @@ export async function analyzeUploadedVideoForViralClips(params: {
     (topicContext || metadata.fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')).trim() ||
     'Momen Video';
 
+  onProgress?.('Mencocokkan topik video ke berbagai search engine global untuk skor tren akurat...');
+  const topicResearch = await researchTopicKnowledge(cleanTopic, 'Bahasa Indonesia', geminiApiKey).catch(
+    () => null
+  );
+  const trendSources: KnowledgeReference[] = (topicResearch?.references ?? []).slice(0, 4);
+  const trendMatchHits = topicResearch?.references?.length ?? 0;
+  const globalTrendBoost = Math.min(12, trendMatchHits * 2);
+
+  const computeClipObservation = (
+    startSec: number,
+    endSec: number,
+    motionScore: number
+  ): ClipObservationMetrics => {
+    const start10 = Math.max(0, Math.floor(startSec * 10));
+    const end10 = Math.min(audioProfile.rms10Hz.length - 1, Math.ceil(endSec * 10));
+    let activeBins = 0;
+    let totalBins = 0;
+    let sumSq = 0;
+    let peakVal = 0;
+    for (let i = start10; i <= end10; i++) {
+      const val = audioProfile.rms10Hz[i] ?? 0.2;
+      totalBins++;
+      if (val >= audioProfile.speechThreshold) activeBins++;
+      sumSq += val * val;
+      if (val > peakVal) peakVal = val;
+    }
+    const voicedRatioPct = Math.round((activeBins / Math.max(1, totalBins)) * 100);
+    const rmsSeg = Math.sqrt(sumSq / Math.max(1, totalBins));
+    const crestFactorDb =
+      rmsSeg > 0.001
+        ? Math.round(Math.max(1.5, Math.min(24, 20 * Math.log10(peakVal / rmsSeg))) * 10) / 10
+        : 6.0;
+
+    return {
+      voicedRatioPct,
+      crestFactorDb,
+      motionVarianceScore: motionScore,
+      trendMatchHits,
+      trendSources,
+      selectionBasis: `Vokal aktif ${voicedRatioPct}% · Dinamika ${crestFactorDb} dB · Gerak ${motionScore}/100${
+        trendMatchHits > 0 ? ` · ${trendMatchHits} referensi web global` : ''
+      }`,
+    };
+  };
+
   // Phase A: Try Gemini Multimodal Audio Transcription & Opus-Grade Curation when Gemini API key is available
   let geminiClips: Array<{
     startSec: number;
@@ -715,7 +763,7 @@ export async function analyzeUploadedVideoForViralClips(params: {
       );
       const preferred = normalizeFreeGeminiModel(geminiModel);
       const multimodalModels = Array.from(
-        new Set([preferred, 'gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'])
+        new Set([preferred, 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'])
       );
 
       const prompt = `Anda adalah mesin kurator AI Video Clipper sekelas Opus Clip Pro.
@@ -866,11 +914,12 @@ Kembalikan HANYA JSON valid:
           cntM++;
         }
         const motionScore = Math.round((sumM / Math.max(1, cntM)) * 100);
+        const adjustedTrend = Math.min(99, Math.max(item.trendScore, 74 + globalTrendBoost));
         const breakdown: ClipViralityBreakdown = {
           hook: item.hookScore,
           flow: item.flowScore,
           engagement: item.engagementScore,
-          trend: item.trendScore,
+          trend: adjustedTrend,
         };
         const overall = Math.round(
           breakdown.hook * 0.32 +
@@ -893,6 +942,7 @@ Kembalikan HANYA JSON valid:
           energyPeakScore,
           motionScore,
           framingMode,
+          observationData: computeClipObservation(item.startSec, item.endSec, motionScore),
         };
       })
       .sort((a, b) => b.viralScore - a.viralScore)
@@ -965,7 +1015,10 @@ Kembalikan HANYA JSON valid:
     const hook = Math.min(99, Math.max(66, Math.round(hookAvg * 65 + motionScore * 0.22 + positionBonus + 18)));
     const flow = Math.min(98, Math.max(68, Math.round(avgE * 52 + 44)));
     const engagement = Math.min(99, Math.max(67, Math.round(energyPeakScore * 0.55 + motionScore * 0.35 + 16)));
-    const trend = Math.min(97, Math.max(68, Math.round(70 + (targetRatio === '9:16' ? 12 : 8) + positionBonus)));
+    const trend = Math.min(
+      98,
+      Math.max(68, Math.round(68 + (targetRatio === '9:16' ? 10 : 6) + positionBonus + globalTrendBoost))
+    );
     const combined = Math.min(99, Math.round(hook * 0.32 + flow * 0.24 + engagement * 0.24 + trend * 0.2));
 
     const zoneLabel =
@@ -1038,7 +1091,9 @@ Kembalikan HANYA JSON valid:
     rank: idx + 1,
     title: `Klip Viral #${idx + 1}: ${seg.zoneLabel} (${cleanTopic.slice(0, 32)})`,
     hookOverlay: hookTemplates[idx % hookTemplates.length],
-    reason: `${seg.zoneLabel} · Hook 3s (${seg.breakdown.hook}/100), lonjakan energi audio (${seg.energyPeakScore}/100), & gerak visual (${seg.motionScore}/100) di ${formatClipTime(seg.startSec)}–${formatClipTime(seg.endSec)}.`,
+    reason: `${seg.zoneLabel} · Hook 3s (${seg.breakdown.hook}/100), lonjakan energi audio (${seg.energyPeakScore}/100), gerak visual (${seg.motionScore}/100)${
+      trendMatchHits > 0 ? `, & ${trendMatchHits} sumber web relevan` : ''
+    } di ${formatClipTime(seg.startSec)}–${formatClipTime(seg.endSec)}.`,
     transcript: '',
     hashtags: targetRatio === '9:16' ? ['#Shorts', '#FYP', '#ViralClips'] : ['#Highlights', '#FYP', '#Trending'],
     viralScore: seg.score,
@@ -1048,6 +1103,7 @@ Kembalikan HANYA JSON valid:
     energyPeakScore: seg.energyPeakScore,
     motionScore: seg.motionScore,
     framingMode,
+    observationData: computeClipObservation(seg.startSec, seg.endSec, seg.motionScore),
   }));
 
   // If Gemini key is present (e.g., >220MB huge file where audio WAV was skipped), still enrich titles/hooks/hashtags via text prompt

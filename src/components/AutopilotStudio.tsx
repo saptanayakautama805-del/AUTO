@@ -4,7 +4,9 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  Download,
   Globe,
+  ListChecks,
   Loader2,
   Mic,
   Music,
@@ -16,15 +18,24 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { convertVideoBlobToMp4Best } from '../services/browserFfmpeg';
 import {
   buildLocalSeoFallback,
+  buildLocalVisualPromptsFallback,
   buildViralTemplateFallback,
   generateScriptWithGemini,
   generateVisualPromptsWithGemini,
   generateYouTubeSeoWithGemini,
 } from '../services/geminiClient';
 import { optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
-import { fetchTopicRealImages, KnowledgeBrief, researchTopicKnowledge } from '../services/knowledgeClient';
+import {
+  AccurateMediaItem,
+  downloadMediaItemForCanvas,
+  fetchTopicRealImages,
+  KnowledgeBrief,
+  researchTopicKnowledge,
+  searchAccurateMediaForScene,
+} from '../services/knowledgeClient';
 import { extractTextFromDocumentFile, extractTextFromUrl } from '../services/sourceExtractor';
 import { generateVoiceoverForScene } from '../services/ttsClient';
 import {
@@ -124,6 +135,65 @@ const VISUAL_STYLES: VisualStyle[] = [
   'Cyberpunk Neon',
 ];
 
+type VisualSourceMode = 'hybrid' | 'factual-media';
+type BatchPresetId = 'shorts-fyp' | 'youtube-edu' | 'doc-research' | 'podcast-duo';
+
+interface BatchQueueItem {
+  id: string;
+  input: string;
+  status: 'pending' | 'running' | 'done' | 'error';
+  title?: string;
+  downloadUrl?: string;
+  fileName?: string;
+  error?: string;
+  sourcesCount?: number;
+}
+
+const BATCH_PRESETS: Record<
+  BatchPresetId,
+  {
+    label: string;
+    aspectRatio: AspectRatio;
+    durationSec: number;
+    tone: string;
+    visualStyle: VisualStyle;
+    dialogueMode: boolean;
+  }
+> = {
+  'shorts-fyp': {
+    label: 'Shorts FYP Pro (9:16 · 45s)',
+    aspectRatio: '9:16',
+    durationSec: 45,
+    tone: 'Edukatif & Jelas',
+    visualStyle: 'Cinematic',
+    dialogueMode: false,
+  },
+  'youtube-edu': {
+    label: 'YouTube Edukasi Akurat (16:9 · 90s)',
+    aspectRatio: '16:9',
+    durationSec: 90,
+    tone: 'Edukatif & Jelas',
+    visualStyle: 'Documentary',
+    dialogueMode: false,
+  },
+  'doc-research': {
+    label: 'Dokumenter Multi-Search (16:9 · 120s)',
+    aspectRatio: '16:9',
+    durationSec: 120,
+    tone: 'Dokumenter Profesional',
+    visualStyle: 'Realistic Photography',
+    dialogueMode: false,
+  },
+  'podcast-duo': {
+    label: 'Podcast 2 Host (9:16 · 60s)',
+    aspectRatio: '9:16',
+    durationSec: 60,
+    tone: 'Santai & Komunikatif',
+    visualStyle: 'Cinematic',
+    dialogueMode: true,
+  },
+};
+
 function measureAudioDuration(dataUrl: string): Promise<number> {
   return new Promise((resolve) => {
     const audio = new Audio();
@@ -209,6 +279,12 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 }) => {
   const [isRunning, setIsRunning] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showBatchQueue, setShowBatchQueue] = useState(false);
+  const [visualSourceMode, setVisualSourceMode] = useState<VisualSourceMode>('hybrid');
+  const [batchTextInput, setBatchTextInput] = useState('');
+  const [batchPreset, setBatchPreset] = useState<BatchPresetId>('shorts-fyp');
+  const [batchAutoDownload, setBatchAutoDownload] = useState(false);
+  const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
   const [stepStatus, setStepStatus] = useState<Record<PipelineStepKey, StepStatus>>({
     research: 'idle',
     script: 'idle',
@@ -298,6 +374,446 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     }
   };
 
+  const executeSingleAutopilotRun = async (params: {
+    baseProject: ScriptProject;
+    controller: AbortController;
+    unlockedAudioCtx?: AudioContext;
+  }): Promise<{ project: ScriptProject; render: RenderResult; seo: SeoPackage }> => {
+    const { baseProject, controller, unlockedAudioCtx } = params;
+    let workingProject: ScriptProject = { ...baseProject };
+    let cleanTopic = workingProject.topic.trim();
+
+    if (/^https?:\/\//i.test(cleanTopic) && !workingProject.sourceTextContext?.trim()) {
+      setActiveLog('Mengekstrak artikel dari URL secara otomatis...');
+      try {
+        const doc = await extractTextFromUrl(cleanTopic);
+        cleanTopic = doc.title || cleanTopic;
+        workingProject = {
+          ...workingProject,
+          topic: cleanTopic,
+          sourceUrl: doc.sourceUrl || cleanTopic,
+          sourceTextContext: doc.text,
+        };
+      } catch {
+        // Proceed with topic search if URL fetch fails
+      }
+    }
+
+    if (!cleanTopic) {
+      cleanTopic = workingProject.sourceTextContext ? 'Ringkasan Artikel & Dokumen' : 'Video Edukasi';
+    }
+
+    setStepStatus({ research: 'running', script: 'idle', voice: 'idle', visual: 'idle', render: 'idle' });
+    setActiveLog('Mengobservasi fakta & referensi dari Google, Bing, DuckDuckGo, Wikipedia & jurnal...');
+    let knowledge: KnowledgeBrief | undefined;
+    let wikiImages: string[] = [];
+    let accurateMediaPool: AccurateMediaItem[] = [];
+    try {
+      const [kb, imgs, mediaMatches] = await Promise.all([
+        workingProject.sourceTextContext?.trim()
+          ? Promise.resolve(undefined)
+          : researchTopicKnowledge(cleanTopic, workingProject.language, config.geminiApiKey),
+        fetchTopicRealImages(cleanTopic),
+        searchAccurateMediaForScene(cleanTopic, workingProject.aspectRatio, true).catch(() => []),
+      ]);
+      knowledge = kb;
+      wikiImages = imgs;
+      accurateMediaPool = mediaMatches;
+    } catch {
+      knowledge = undefined;
+    }
+    if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
+
+    setStepStatus({ research: 'done', script: 'running', voice: 'idle', visual: 'idle', render: 'idle' });
+    setActiveLog('Menyusun naskah berbasis fakta + hook 3 detik, judul high-CTR, dan CTA...');
+
+    const seriesContext = workingProject.seriesName?.trim()
+      ? {
+          seriesName: workingProject.seriesName.trim(),
+          episodeNumber: workingProject.episodeNumber || 1,
+          previousEpisodeSummary: workingProject.previousEpisodeSummary,
+        }
+      : undefined;
+
+    const sourceContent = workingProject.sourceTextContext?.trim()
+      ? {
+          title: cleanTopic,
+          text: workingProject.sourceTextContext,
+          url: workingProject.sourceUrl,
+        }
+      : undefined;
+
+    if (config.geminiApiKey.trim()) {
+      try {
+        const generated = await generateScriptWithGemini({
+          apiKey: config.geminiApiKey,
+          model: config.geminiModel,
+          topic: cleanTopic,
+          aspectRatio: workingProject.aspectRatio,
+          targetDurationSec: workingProject.targetDurationSec,
+          tone: workingProject.tone,
+          language: workingProject.language,
+          knowledge,
+          seriesContext,
+          dialogueMode: Boolean(workingProject.dialogueMode),
+          sourceContent,
+        });
+        workingProject = {
+          ...workingProject,
+          titleOptions: generated.titleOptions,
+          selectedTitle: generated.titleOptions[0] || cleanTopic,
+          hookHeadline: generated.hookHeadline,
+          thumbnailText: generated.thumbnailText,
+          ctaText: generated.ctaText,
+          knowledgeSummary: generated.knowledgeSummary,
+          references: generated.references,
+          researchObservation: generated.researchObservation || knowledge?.observation,
+          scenes: generated.scenes,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gemini gagal';
+        onNotify('warning', `${msg} — memakai generator riset lokal gratis.`);
+        const fallback = buildViralTemplateFallback({
+          topic: cleanTopic,
+          aspectRatio: workingProject.aspectRatio,
+          targetDurationSec: workingProject.targetDurationSec,
+          language: workingProject.language,
+          knowledge,
+          seriesContext,
+          dialogueMode: Boolean(workingProject.dialogueMode),
+          sourceContent,
+        });
+        workingProject = {
+          ...workingProject,
+          titleOptions: fallback.titleOptions,
+          selectedTitle: fallback.titleOptions[0] || cleanTopic,
+          hookHeadline: fallback.hookHeadline,
+          thumbnailText: fallback.thumbnailText,
+          ctaText: fallback.ctaText,
+          knowledgeSummary: fallback.knowledgeSummary,
+          references: fallback.references,
+          researchObservation: fallback.researchObservation || knowledge?.observation,
+          scenes: fallback.scenes,
+        };
+      }
+    } else {
+      const fallback = buildViralTemplateFallback({
+        topic: cleanTopic,
+        aspectRatio: workingProject.aspectRatio,
+        targetDurationSec: workingProject.targetDurationSec,
+        language: workingProject.language,
+        knowledge,
+        seriesContext,
+        dialogueMode: Boolean(workingProject.dialogueMode),
+        sourceContent,
+      });
+      workingProject = {
+        ...workingProject,
+        titleOptions: fallback.titleOptions,
+        selectedTitle: fallback.titleOptions[0] || cleanTopic,
+        hookHeadline: fallback.hookHeadline,
+        thumbnailText: fallback.thumbnailText,
+        ctaText: fallback.ctaText,
+        knowledgeSummary: fallback.knowledgeSummary,
+        references: fallback.references,
+        researchObservation: fallback.researchObservation || knowledge?.observation,
+        scenes: fallback.scenes,
+      };
+    }
+
+    if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
+    const fypTight = optimizeProjectLocallyForFyp(workingProject);
+    workingProject = fypTight.project;
+    onUpdateProject(() => workingProject);
+    setStepStatus({ research: 'done', script: 'done', voice: 'running', visual: 'idle', render: 'idle' });
+
+    // STEP 2: AI VOICEOVER
+    setActiveLog('Menghasilkan suara narator AI gratis & memangkas jeda kosong...');
+    const voicedScenes: SceneSegment[] = [];
+    for (let i = 0; i < workingProject.scenes.length; i++) {
+      if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
+      const sc = workingProject.scenes[i];
+      const isHostB = Boolean(workingProject.dialogueMode) && sc.speakerRole === 'B';
+      const hostB = voiceSettings?.dialogueHostB;
+      setActiveLog(
+        `Menghasilkan suara ${
+          workingProject.dialogueMode ? (isHostB ? 'Host B' : 'Host A') : 'narasi'
+        } segmen ${i + 1}/${workingProject.scenes.length}...`
+      );
+      const nextScene = await generateVoiceoverForScene({
+        scene: sc,
+        index: i,
+        language: workingProject.language,
+        geminiApiKey: config.geminiApiKey,
+        geminiVoice: isHostB ? hostB?.geminiVoice || 'Puck' : voiceSettings?.geminiVoice,
+        ttsProvider: config.ttsProvider,
+        elevenLabsApiKey: config.elevenLabsApiKey,
+        elevenLabsModel: config.elevenLabsModel,
+        externalTtsApiKey: config.externalTtsApiKey,
+        edgeVoice: isHostB ? hostB?.edgeVoice || 'id-ID-ArdiNeural' : voiceSettings?.edgeVoice,
+        elevenLabsVoiceId: isHostB ? hostB?.elevenLabsVoiceId || voiceSettings?.elevenLabsVoiceId : voiceSettings?.elevenLabsVoiceId,
+        elevenLabsStability: voiceSettings?.elevenLabsStability,
+        elevenLabsSimilarity: voiceSettings?.elevenLabsSimilarity,
+        elevenLabsStyle: voiceSettings?.elevenLabsStyle,
+        rate: isHostB ? hostB?.rate ?? voiceSettings?.rate : voiceSettings?.rate,
+        pitch: isHostB ? hostB?.pitch ?? voiceSettings?.pitch : voiceSettings?.pitch,
+        requireBakeableAudio: true,
+      });
+      voicedScenes.push(nextScene);
+    }
+
+    workingProject = { ...workingProject, scenes: voicedScenes };
+    onUpdateProject(() => workingProject);
+    setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'running', render: 'idle' });
+
+    // STEP 3: VISUAL PROMPTS, DATA-DRIVEN MEDIA & HIGH-CTR THUMBNAIL
+    setActiveLog('Membuat prompt visual & mencocokkan media adegan akurat...');
+    if (config.geminiApiKey.trim()) {
+      try {
+        const prompts = await generateVisualPromptsWithGemini({
+          apiKey: config.geminiApiKey,
+          model: config.geminiModel,
+          topic: cleanTopic,
+          aspectRatio: workingProject.aspectRatio,
+          visualStyle: workingProject.visualStyle,
+          scenes: workingProject.scenes,
+        });
+        workingProject = {
+          ...workingProject,
+          scenes: workingProject.scenes.map((s, idx) => {
+            const hit = prompts.find((p) => p.id === s.id) ?? prompts[idx];
+            return hit?.visualPrompt ? { ...s, visualPrompt: hit.visualPrompt } : s;
+          }),
+        };
+      } catch {
+        // Fallback below
+      }
+    }
+    if (workingProject.scenes.some((s) => !s.visualPrompt?.trim())) {
+      const localPrompts = buildLocalVisualPromptsFallback({
+        topic: cleanTopic,
+        aspectRatio: workingProject.aspectRatio,
+        visualStyle: workingProject.visualStyle,
+        scenes: workingProject.scenes,
+      });
+      workingProject = {
+        ...workingProject,
+        scenes: workingProject.scenes.map((s, idx) => {
+          if (s.visualPrompt?.trim()) return s;
+          const hit = localPrompts.find((p) => p.id === s.id) ?? localPrompts[idx];
+          return hit?.visualPrompt ? { ...s, visualPrompt: hit.visualPrompt } : s;
+        }),
+      };
+    }
+
+    setActiveLog(`Menyiapkan visual & footage nyata untuk ${workingProject.scenes.length} adegan...`);
+    const visualScenes: SceneSegment[] = [...workingProject.scenes];
+    for (let i = 0; i < visualScenes.length; i += 2) {
+      if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
+      const batchIndices = [i, i + 1].filter((idx) => idx < visualScenes.length);
+      await Promise.all(
+        batchIndices.map(async (idx) => {
+          const sc = visualScenes[idx];
+          if (sc.videoDataUrl || (sc.imageDataUrl && sc.imageSource !== 'canvas-card')) {
+            return;
+          }
+          const promptText =
+            sc.visualPrompt ||
+            `${workingProject.visualStyle} cinematic scene representing ${cleanTopic}, ${sc.visualHint || sc.title}`;
+
+          const preferRealMedia =
+            visualSourceMode === 'factual-media' ||
+            (accurateMediaPool.length > 0 && idx % 2 === 1);
+
+          if (preferRealMedia && accurateMediaPool.length > 0) {
+            const candidate = accurateMediaPool[idx % accurateMediaPool.length];
+            const downloaded = await downloadMediaItemForCanvas(candidate).catch(() => null);
+            if (downloaded?.dataUrl) {
+              if (downloaded.mediaType === 'video') {
+                visualScenes[idx] = {
+                  ...sc,
+                  visualPrompt: promptText,
+                  videoDataUrl: downloaded.dataUrl,
+                  videoBlob: downloaded.blob,
+                  videoFileName: `${candidate.source}: ${candidate.title}`,
+                  imageSource: 'uploaded',
+                };
+              } else {
+                visualScenes[idx] = {
+                  ...sc,
+                  visualPrompt: promptText,
+                  imageDataUrl: downloaded.dataUrl,
+                  imageSource: 'uploaded',
+                };
+              }
+              return;
+            }
+          }
+
+          const openImg = await fetchFreeOpenImage(
+            promptText,
+            workingProject.aspectRatio,
+            workingProject.visualStyle
+          );
+          if (openImg) {
+            visualScenes[idx] = {
+              ...sc,
+              visualPrompt: promptText,
+              imageDataUrl: openImg,
+              imageSource: 'pollinations',
+            };
+            return;
+          }
+          if (wikiImages.length > 0) {
+            const wikiPhoto = wikiImages[idx % wikiImages.length];
+            visualScenes[idx] = {
+              ...sc,
+              visualPrompt: promptText,
+              imageDataUrl: wikiPhoto,
+              imageSource: 'pollinations',
+            };
+            return;
+          }
+          const offlineCard = generateOfflineCanvasCard(sc, idx, workingProject.aspectRatio);
+          visualScenes[idx] = {
+            ...sc,
+            visualPrompt: promptText,
+            imageDataUrl: offlineCard,
+            imageSource: 'canvas-card',
+          };
+        })
+      );
+    }
+
+    setActiveLog('Merancang Thumbnail high-CTR...');
+    const thumbUrl = await generateHighCtrThumbnail({
+      aspectRatio: workingProject.aspectRatio,
+      thumbnailText: workingProject.thumbnailText,
+      title: workingProject.selectedTitle,
+      backgroundImageUrl: visualScenes[0]?.imageDataUrl,
+    });
+
+    workingProject = {
+      ...workingProject,
+      scenes: visualScenes,
+      thumbnailDataUrl: thumbUrl,
+    };
+    onUpdateProject(() => workingProject);
+
+    let seoPkg: SeoPackage;
+    if (config.geminiApiKey.trim()) {
+      try {
+        seoPkg = await generateYouTubeSeoWithGemini({
+          apiKey: config.geminiApiKey,
+          model: config.geminiModel,
+          topic: cleanTopic,
+          selectedTitle: workingProject.selectedTitle,
+          aspectRatio: workingProject.aspectRatio,
+          language: workingProject.language,
+          scenes: workingProject.scenes,
+        });
+      } catch {
+        seoPkg = buildLocalSeoFallback({
+          topic: cleanTopic,
+          selectedTitle: workingProject.selectedTitle,
+          aspectRatio: workingProject.aspectRatio,
+          language: workingProject.language,
+          scenes: workingProject.scenes,
+          references: workingProject.references,
+        });
+      }
+    } else {
+      seoPkg = buildLocalSeoFallback({
+        topic: cleanTopic,
+        selectedTitle: workingProject.selectedTitle,
+        aspectRatio: workingProject.aspectRatio,
+        language: workingProject.language,
+        scenes: workingProject.scenes,
+        references: workingProject.references,
+      });
+    }
+    onUpdateSeo(seoPkg);
+
+    setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'done', render: 'running' });
+
+    if (!canvasRef.current) throw new Error('Canvas render tidak siap.');
+    setActiveLog('Merender video lengkap (Audio -14 LUFS · Subtitle · Sitasi Sumber · CTA)...');
+    const rendered = await renderVideoInBrowser({
+      scenes: workingProject.scenes,
+      aspectRatio: workingProject.aspectRatio,
+      canvasEl: canvasRef.current,
+      audioContext: unlockedAudioCtx,
+      signal: controller.signal,
+      options: {
+        fps: 30,
+        resolution: '720p',
+        enableKenBurns: true,
+        enableCrossfade: workingProject.transitionStyle !== 'none',
+        transitionStyle: workingProject.transitionStyle || 'auto',
+        transitionDurationSec: workingProject.transitionDurationSec || 0.6,
+        showSubtitles: true,
+        subtitlePosition: workingProject.aspectRatio === '9:16' ? 'center' : 'bottom',
+        subtitleFontSize: workingProject.aspectRatio === '9:16' ? 'lg' : 'md',
+        subtitleStyle: workingProject.subtitleStyle || 'karaoke-pill',
+        colorGrade: workingProject.colorGrade || 'vivid-shorts',
+        channelWatermark: workingProject.channelWatermark || '',
+        showChapterIntro: true,
+        showSourceCitations: true,
+        normalizeLoudness: true,
+        references: workingProject.references,
+        showHookBanner: true,
+        showSubscribeCta: true,
+        musicMood: workingProject.musicMood,
+        customBgmDataUrl: workingProject.customBgmDataUrl,
+        customBgmName: workingProject.customBgmName,
+        hookHeadline: workingProject.hookHeadline,
+        ctaText: workingProject.ctaText,
+        audioFx: voiceSettings
+          ? {
+              reverbPreset: voiceSettings.reverbPreset,
+              reverbMix: voiceSettings.reverbMix,
+              autoDucking: voiceSettings.autoDucking,
+              duckingDepth: voiceSettings.duckingDepth,
+              voiceEqPreset: voiceSettings.voiceEqPreset,
+              bgmVolume: voiceSettings.bgmVolume,
+              transitionSfx: voiceSettings.transitionSfx,
+            }
+          : undefined,
+      },
+      onProgress: (info) => {
+        setRenderPercent(info.percent);
+        setActiveLog(
+          `Merender adegan ${info.currentSceneIndex + 1}/${info.totalScenes} (${info.elapsedSec.toFixed(1)}s / ${info.totalSec.toFixed(1)}s)`
+        );
+      },
+    });
+
+    let finalRendered = rendered;
+    if (!rendered.mimeType.includes('mp4')) {
+      try {
+        setActiveLog('Mengemas 1 file MP4 terpadu (Suara Narator + Subtitle + BGM + SFX)...');
+        const mp4Blob = await convertVideoBlobToMp4Best(rendered.blob, (pct) => {
+          setActiveLog(`Mengemas 1 file MP4 terpadu (${pct}%)...`);
+        });
+        const mp4Url = URL.createObjectURL(mp4Blob);
+        URL.revokeObjectURL(rendered.url);
+        finalRendered = {
+          ...rendered,
+          blob: mp4Blob,
+          url: mp4Url,
+          mimeType: 'video/mp4',
+          sizeBytes: mp4Blob.size,
+        };
+      } catch {
+        // Keep WebM cleanly if server/wasm transcoding unavailable
+      }
+    }
+
+    onSetRenderResult(finalRendered);
+    setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'done', render: 'done' });
+    return { project: workingProject, render: finalRendered, seo: seoPkg };
+  };
+
   const handleRunAutopilot = async () => {
     const cleanTopic = project.topic.trim() || (project.sourceTextContext ? 'Ringkasan Artikel & Dokumen' : '');
     if (!cleanTopic) {
@@ -305,7 +821,6 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       return;
     }
 
-    // Pre-unlock AudioContext synchronously inside user click handler so browser never mutes audio track
     let unlockedAudioCtx: AudioContext | undefined;
     try {
       unlockedAudioCtx = new AudioContext();
@@ -320,348 +835,15 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     abortRef.current = controller;
     setIsRunning(true);
     setRenderPercent(0);
-    setStepStatus({ research: 'running', script: 'idle', voice: 'idle', visual: 'idle', render: 'idle' });
 
     try {
-      // STEP 0: LIVE KNOWLEDGE & WEB RESEARCH (WIKIPEDIA + DUCKDUCKGO + GOOGLE SEARCH)
-      setActiveLog('Mencari referensi pengetahuan, foto & fakta terverifikasi dari web...');
-      let knowledge: KnowledgeBrief | undefined;
-      let wikiImages: string[] = [];
-      try {
-        const [kb, imgs] = await Promise.all([
-          project.sourceTextContext?.trim()
-            ? Promise.resolve(undefined)
-            : researchTopicKnowledge(cleanTopic, project.language),
-          fetchTopicRealImages(cleanTopic),
-        ]);
-        knowledge = kb;
-        wikiImages = imgs;
-      } catch {
-        knowledge = undefined;
-      }
-      if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
-
-      setStepStatus({ research: 'done', script: 'running', voice: 'idle', visual: 'idle', render: 'idle' });
-
-      // STEP 1: IDEATION, HOOK & VIRAL SCRIPT
-      setActiveLog('Menyusun naskah faktual + hook 3 detik, judul high-CTR, dan CTA...');
-      let workingProject: ScriptProject = { ...project, topic: cleanTopic };
-
-      const seriesContext = project.seriesName?.trim()
-        ? {
-            seriesName: project.seriesName.trim(),
-            episodeNumber: project.episodeNumber || 1,
-            previousEpisodeSummary: project.previousEpisodeSummary,
-          }
-        : undefined;
-
-      const sourceContent = project.sourceTextContext?.trim()
-        ? {
-            title: cleanTopic,
-            text: project.sourceTextContext,
-            url: project.sourceUrl,
-          }
-        : undefined;
-
-      if (config.geminiApiKey.trim()) {
-        try {
-          const generated = await generateScriptWithGemini({
-            apiKey: config.geminiApiKey,
-            model: config.geminiModel,
-            topic: cleanTopic,
-            aspectRatio: project.aspectRatio,
-            targetDurationSec: project.targetDurationSec,
-            tone: project.tone,
-            language: project.language,
-            knowledge,
-            seriesContext,
-            dialogueMode: Boolean(project.dialogueMode),
-            sourceContent,
-          });
-          workingProject = {
-            ...workingProject,
-            titleOptions: generated.titleOptions,
-            selectedTitle: generated.titleOptions[0] || cleanTopic,
-            hookHeadline: generated.hookHeadline,
-            thumbnailText: generated.thumbnailText,
-            ctaText: generated.ctaText,
-            knowledgeSummary: generated.knowledgeSummary,
-            references: generated.references,
-            scenes: generated.scenes,
-          };
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Gemini gagal';
-          onNotify('warning', `${msg} — memakai generator riset lokal gratis.`);
-          const fallback = buildViralTemplateFallback({
-            topic: cleanTopic,
-            aspectRatio: project.aspectRatio,
-            targetDurationSec: project.targetDurationSec,
-            language: project.language,
-            knowledge,
-            seriesContext,
-            dialogueMode: Boolean(project.dialogueMode),
-            sourceContent,
-          });
-          workingProject = {
-            ...workingProject,
-            titleOptions: fallback.titleOptions,
-            selectedTitle: fallback.titleOptions[0] || cleanTopic,
-            hookHeadline: fallback.hookHeadline,
-            thumbnailText: fallback.thumbnailText,
-            ctaText: fallback.ctaText,
-            knowledgeSummary: fallback.knowledgeSummary,
-            references: fallback.references,
-            scenes: fallback.scenes,
-          };
-        }
-      } else {
-        const fallback = buildViralTemplateFallback({
-          topic: cleanTopic,
-          aspectRatio: project.aspectRatio,
-          targetDurationSec: project.targetDurationSec,
-          language: project.language,
-          knowledge,
-          seriesContext,
-          dialogueMode: Boolean(project.dialogueMode),
-          sourceContent,
-        });
-        workingProject = {
-          ...workingProject,
-          titleOptions: fallback.titleOptions,
-          selectedTitle: fallback.titleOptions[0] || cleanTopic,
-          hookHeadline: fallback.hookHeadline,
-          thumbnailText: fallback.thumbnailText,
-          ctaText: fallback.ctaText,
-          knowledgeSummary: fallback.knowledgeSummary,
-          references: fallback.references,
-          scenes: fallback.scenes,
-        };
-      }
-
-      if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
-      const fypTight = optimizeProjectLocallyForFyp(workingProject);
-      workingProject = fypTight.project;
-      onUpdateProject(() => workingProject);
-      setStepStatus({ research: 'done', script: 'done', voice: 'running', visual: 'idle', render: 'idle' });
-
-      // STEP 2: AI VOICEOVER (FREE GEMINI TTS OR SERVER FREE TTS -> BAKED INTO VIDEO)
-      setActiveLog('Menghasilkan suara narator AI gratis & memangkas jeda kosong...');
-      const voicedScenes: SceneSegment[] = [];
-      for (let i = 0; i < workingProject.scenes.length; i++) {
-        if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
-        const sc = workingProject.scenes[i];
-        const isHostB = Boolean(workingProject.dialogueMode) && sc.speakerRole === 'B';
-        const hostB = voiceSettings?.dialogueHostB;
-        setActiveLog(
-          `Menghasilkan suara ${
-            workingProject.dialogueMode ? (isHostB ? 'Host B' : 'Host A') : 'narasi'
-          } segmen ${i + 1}/${workingProject.scenes.length}...`
-        );
-        const nextScene = await generateVoiceoverForScene({
-          scene: sc,
-          index: i,
-          language: workingProject.language,
-          geminiApiKey: config.geminiApiKey,
-          geminiVoice: isHostB ? hostB?.geminiVoice || 'Puck' : voiceSettings?.geminiVoice,
-          ttsProvider: config.ttsProvider,
-          elevenLabsApiKey: config.elevenLabsApiKey,
-          elevenLabsModel: config.elevenLabsModel,
-          externalTtsApiKey: config.externalTtsApiKey,
-          edgeVoice: isHostB ? hostB?.edgeVoice || 'id-ID-ArdiNeural' : voiceSettings?.edgeVoice,
-          elevenLabsVoiceId: isHostB ? hostB?.elevenLabsVoiceId || voiceSettings?.elevenLabsVoiceId : voiceSettings?.elevenLabsVoiceId,
-          elevenLabsStability: voiceSettings?.elevenLabsStability,
-          elevenLabsSimilarity: voiceSettings?.elevenLabsSimilarity,
-          elevenLabsStyle: voiceSettings?.elevenLabsStyle,
-          rate: isHostB ? hostB?.rate ?? voiceSettings?.rate : voiceSettings?.rate,
-          pitch: isHostB ? hostB?.pitch ?? voiceSettings?.pitch : voiceSettings?.pitch,
-          requireBakeableAudio: true,
-        });
-        voicedScenes.push(nextScene);
-      }
-
-      workingProject = { ...workingProject, scenes: voicedScenes };
-      onUpdateProject(() => workingProject);
-      setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'running', render: 'idle' });
-
-      // STEP 3: VISUAL PROMPTS, AI SCENE IMAGES & HIGH-CTR THUMBNAIL
-      setActiveLog('Membuat prompt visual & menghasilkan gambar setiap adegan...');
-      if (config.geminiApiKey.trim()) {
-        try {
-          const prompts = await generateVisualPromptsWithGemini({
-            apiKey: config.geminiApiKey,
-            model: config.geminiModel,
-            topic: cleanTopic,
-            aspectRatio: workingProject.aspectRatio,
-            visualStyle: workingProject.visualStyle,
-            scenes: workingProject.scenes,
-          });
-          workingProject = {
-            ...workingProject,
-            scenes: workingProject.scenes.map((s, idx) => {
-              const hit = prompts.find((p) => p.id === s.id) ?? prompts[idx];
-              return hit?.visualPrompt ? { ...s, visualPrompt: hit.visualPrompt } : s;
-            }),
-          };
-        } catch {
-          // Keep existing visualPrompt / visualHint
-        }
-      }
-
-      setActiveLog(`Menyiapkan visual penuh untuk ${workingProject.scenes.length} adegan...`);
-      const visualScenes: SceneSegment[] = [...workingProject.scenes];
-      for (let i = 0; i < visualScenes.length; i += 2) {
-        if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
-        const batchIndices = [i, i + 1].filter((idx) => idx < visualScenes.length);
-        await Promise.all(
-          batchIndices.map(async (idx) => {
-            const sc = visualScenes[idx];
-            if (sc.videoDataUrl || (sc.imageDataUrl && sc.imageSource !== 'canvas-card')) {
-              return;
-            }
-            const promptText =
-              sc.visualPrompt ||
-              `${workingProject.visualStyle} cinematic scene representing ${cleanTopic}, ${sc.visualHint || sc.title}`;
-            const openImg = await fetchFreeOpenImage(
-              promptText,
-              workingProject.aspectRatio,
-              workingProject.visualStyle
-            );
-            if (openImg) {
-              visualScenes[idx] = {
-                ...sc,
-                visualPrompt: promptText,
-                imageDataUrl: openImg,
-                imageSource: 'pollinations',
-              };
-              return;
-            }
-            if (wikiImages.length > 0) {
-              const wikiPhoto = wikiImages[idx % wikiImages.length];
-              visualScenes[idx] = {
-                ...sc,
-                visualPrompt: promptText,
-                imageDataUrl: wikiPhoto,
-                imageSource: 'pollinations',
-              };
-              return;
-            }
-            const offlineCard = generateOfflineCanvasCard(sc, idx, workingProject.aspectRatio);
-            visualScenes[idx] = {
-              ...sc,
-              visualPrompt: promptText,
-              imageDataUrl: offlineCard,
-              imageSource: 'canvas-card',
-            };
-          })
-        );
-      }
-
-      // Generate High-CTR Thumbnail from Scene 1 + bold thumbnailText
-      setActiveLog('Merancang Thumbnail high-CTR...');
-      const thumbUrl = await generateHighCtrThumbnail({
-        aspectRatio: workingProject.aspectRatio,
-        thumbnailText: workingProject.thumbnailText,
-        title: workingProject.selectedTitle,
-        backgroundImageUrl: visualScenes[0]?.imageDataUrl,
+      const { render: finalRendered } = await executeSingleAutopilotRun({
+        baseProject: { ...project, topic: cleanTopic },
+        controller,
+        unlockedAudioCtx,
       });
 
-      workingProject = {
-        ...workingProject,
-        scenes: visualScenes,
-        thumbnailDataUrl: thumbUrl,
-      };
-      onUpdateProject(() => workingProject);
-
-      // Prepare SEO Package in parallel before render completes
-      let seoPkg: SeoPackage;
-      if (config.geminiApiKey.trim()) {
-        try {
-          seoPkg = await generateYouTubeSeoWithGemini({
-            apiKey: config.geminiApiKey,
-            model: config.geminiModel,
-            topic: cleanTopic,
-            selectedTitle: workingProject.selectedTitle,
-            aspectRatio: workingProject.aspectRatio,
-            language: workingProject.language,
-            scenes: workingProject.scenes,
-          });
-        } catch {
-          seoPkg = buildLocalSeoFallback({
-            topic: cleanTopic,
-            selectedTitle: workingProject.selectedTitle,
-            aspectRatio: workingProject.aspectRatio,
-            language: workingProject.language,
-            scenes: workingProject.scenes,
-            references: workingProject.references,
-          });
-        }
-      } else {
-        seoPkg = buildLocalSeoFallback({
-          topic: cleanTopic,
-          selectedTitle: workingProject.selectedTitle,
-          aspectRatio: workingProject.aspectRatio,
-          language: workingProject.language,
-          scenes: workingProject.scenes,
-          references: workingProject.references,
-        });
-      }
-      onUpdateSeo(seoPkg);
-
-      setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'done', render: 'running' });
-
-      // STEP 4: RENDER VIDEO ON CANVAS + MEDIARECORDER
-      if (!canvasRef.current) throw new Error('Canvas render tidak siap.');
-      setActiveLog('Merender video lengkap (Hook 3s · Subtitles FYP · CTA Subscribe · Audio)...');
-      const rendered = await renderVideoInBrowser({
-        scenes: workingProject.scenes,
-        aspectRatio: workingProject.aspectRatio,
-        canvasEl: canvasRef.current,
-        audioContext: unlockedAudioCtx,
-        signal: controller.signal,
-        options: {
-          fps: 30,
-          resolution: '720p',
-          enableKenBurns: true,
-          enableCrossfade: workingProject.transitionStyle !== 'none',
-          transitionStyle: workingProject.transitionStyle || 'auto',
-          transitionDurationSec: workingProject.transitionDurationSec || 0.6,
-          showSubtitles: true,
-          subtitlePosition: workingProject.aspectRatio === '9:16' ? 'center' : 'bottom',
-          subtitleFontSize: workingProject.aspectRatio === '9:16' ? 'lg' : 'md',
-          subtitleStyle: workingProject.subtitleStyle || 'karaoke-pill',
-          colorGrade: workingProject.colorGrade || 'vivid-shorts',
-          channelWatermark: workingProject.channelWatermark || '',
-          showChapterIntro: true,
-          showHookBanner: true,
-          showSubscribeCta: true,
-          musicMood: workingProject.musicMood,
-          customBgmDataUrl: workingProject.customBgmDataUrl,
-          customBgmName: workingProject.customBgmName,
-          hookHeadline: workingProject.hookHeadline,
-          ctaText: workingProject.ctaText,
-          audioFx: voiceSettings
-            ? {
-                reverbPreset: voiceSettings.reverbPreset,
-                reverbMix: voiceSettings.reverbMix,
-                autoDucking: voiceSettings.autoDucking,
-                duckingDepth: voiceSettings.duckingDepth,
-                voiceEqPreset: voiceSettings.voiceEqPreset,
-                bgmVolume: voiceSettings.bgmVolume,
-                transitionSfx: voiceSettings.transitionSfx,
-              }
-            : undefined,
-        },
-        onProgress: (info) => {
-          setRenderPercent(info.percent);
-          setActiveLog(
-            `Merender adegan ${info.currentSceneIndex + 1}/${info.totalScenes} (${info.elapsedSec.toFixed(1)}s / ${info.totalSec.toFixed(1)}s)`
-          );
-        },
-      });
-
-      onSetRenderResult(rendered);
-      setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'done', render: 'done' });
-      if (rendered.hasBakedVoice === false) {
+      if (finalRendered.hasBakedVoice === false) {
         onNotify(
           'warning',
           'Video selesai dirender dengan musik latar & subtitle, tetapi suara narasi belum tertanam karena engine TTS tidak aktif di host ini. Isi Gemini/ElevenLabs Key di Layanan & Key atau rekam/unggah suara di Tahap 2 agar file unduhan bersuara.'
@@ -669,7 +851,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       } else {
         onNotify(
           'success',
-          'Semua tahap selesai! Video lengkap dengan suara narasi, efek visual & subtitle siap disimpan atau di-push ke YouTube.'
+          `Semua tahap selesai! 1 file ${finalRendered.mimeType.includes('mp4') ? '.MP4' : '.WebM'} terpadu siap disimpan (${finalRendered.verifiedSourceCount || 0} sumber terverifikasi)!`
         );
       }
       onCompleteToExport();
@@ -682,12 +864,136 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     }
   };
 
+  const handleRunBatchQueue = async () => {
+    const lines = batchTextInput
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length >= 3)
+      .slice(0, 10);
+
+    if (lines.length === 0) {
+      onNotify('warning', 'Masukkan minimal 1 topik atau URL artikel per baris pada Antrean Batch.');
+      return;
+    }
+
+    const preset = BATCH_PRESETS[batchPreset];
+    const initialQueue: BatchQueueItem[] = lines.map((line, i) => ({
+      id: `batch-${Date.now()}-${i}`,
+      input: line,
+      status: 'pending',
+    }));
+    setBatchItems(initialQueue);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsRunning(true);
+    setRenderPercent(0);
+
+    let doneCount = 0;
+    try {
+      for (let i = 0; i < initialQueue.length; i++) {
+        if (controller.signal.aborted) break;
+        const item = initialQueue[i];
+        setBatchItems((prev) =>
+          prev.map((q) => (q.id === item.id ? { ...q, status: 'running', error: undefined } : q))
+        );
+
+        let unlockedAudioCtx: AudioContext | undefined;
+        try {
+          unlockedAudioCtx = new AudioContext();
+          if (unlockedAudioCtx.state === 'suspended') void unlockedAudioCtx.resume();
+        } catch {
+          unlockedAudioCtx = undefined;
+        }
+
+        const batchProject: ScriptProject = {
+          ...project,
+          id: `batch-${Date.now()}-${i}`,
+          topic: item.input,
+          sourceUrl: /^https?:\/\//i.test(item.input) ? item.input : undefined,
+          sourceTextContext: undefined,
+          aspectRatio: preset.aspectRatio,
+          targetDurationSec: preset.durationSec,
+          tone: preset.tone,
+          visualStyle: preset.visualStyle,
+          dialogueMode: preset.dialogueMode,
+          scenes: [],
+          titleOptions: [],
+          selectedTitle: '',
+          references: [],
+          researchObservation: undefined,
+          thumbnailDataUrl: undefined,
+        };
+
+        try {
+          const result = await executeSingleAutopilotRun({
+            baseProject: batchProject,
+            controller,
+            unlockedAudioCtx,
+          });
+          doneCount += 1;
+          const ext = result.render.mimeType.includes('mp4') ? 'mp4' : 'webm';
+          const safeSlug = (result.project.selectedTitle || item.input)
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .slice(0, 42);
+          const fileName = `${safeSlug || `batch-video-${i + 1}`}.${ext}`;
+
+          if (batchAutoDownload) {
+            const a = document.createElement('a');
+            a.href = result.render.url;
+            a.download = fileName;
+            a.click();
+          }
+
+          setBatchItems((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    status: 'done',
+                    title: result.project.selectedTitle || item.input,
+                    downloadUrl: result.render.url,
+                    fileName,
+                    sourcesCount: result.render.verifiedSourceCount || 0,
+                  }
+                : q
+            )
+          );
+        } catch (err) {
+          if (controller.signal.aborted) break;
+          setBatchItems((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    status: 'error',
+                    error: err instanceof Error ? err.message : 'Gagal memproduksi video.',
+                  }
+                : q
+            )
+          );
+        }
+      }
+
+      if (doneCount > 0) {
+        onNotify(
+          'success',
+          `Antrean Otomatisasi selesai: ${doneCount}/${initialQueue.length} video terpadu berhasil dibuat dan tersimpan ke Riwayat!`
+        );
+      }
+    } finally {
+      setIsRunning(false);
+      abortRef.current = null;
+    }
+  };
+
   const pipelineSteps: Array<{ key: PipelineStepKey; title: string; subtitle: string }> = [
-    { key: 'research', title: '00. Riset Referensi & Fakta Web', subtitle: 'Google Grounding + Wikipedia + Knowledge Graph' },
-    { key: 'script', title: '01. Ide, Hook 3s & Naskah FYP', subtitle: 'Judul high-CTR & alur retensi' },
-    { key: 'voice', title: '02. Suara Narasi Gratis', subtitle: 'AI TTS & sinkronisasi waktu' },
-    { key: 'visual', title: '03. Visual Adegan & Thumbnail', subtitle: 'Storyboard + Thumbnail kontras tinggi' },
-    { key: 'render', title: '04. Render Video Siap Tayang', subtitle: 'Subtitles dinamis + CTA Subscribe' },
+    { key: 'research', title: '00. Observasi Multi-Search Dunia', subtitle: 'Google, Bing, DuckDuckGo, Wikipedia & Jurnal Ilmiah' },
+    { key: 'script', title: '01. Ide, Hook 3s & Naskah Akurat', subtitle: 'Fakta terverifikasi + judul high-CTR' },
+    { key: 'voice', title: '02. Voiceover Neural Gratis', subtitle: 'Edge Neural / Gemini 3.8 TTS & pangkas jeda' },
+    { key: 'visual', title: '03. Visual Adegan & Media Nyata', subtitle: 'Footage NASA/Wikimedia + Visual AI + Thumbnail' },
+    { key: 'render', title: '04. Render .MP4 Broadcast -14 LUFS', subtitle: 'Suara + subtitle + sitasi sumber + BGM menyatu' },
   ];
 
   return (
@@ -696,13 +1002,13 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
         <div className="max-w-2xl">
           <p className="text-xs font-medium text-[#9AA4B2]">
-            Automated Video Production Suite · Riset, Mastering Audio &amp; Rendering
+            AI Video Suite 2026 · Riset, Voiceover Neural, Mastering Audio &amp; Auto-MP4
           </p>
           <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl text-balance">
-            Produksi Video Profesional Otomatis Siap FYP dalam Satu Klik
+            Produksi Video FYP Lengkap dalam 1 Klik &amp; 1 File .MP4 Siap Tayang
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-[#9AA4B2]">
-            Otomatis meriset fakta, menulis hook 3 detik, mengisi voiceover dengan Auto-Ducking BGM &amp; Reverb, menyinkronkan subtitle karaoke, color grading, hingga siap simpan atau upload YouTube.
+            Otomatis meriset fakta terbaru, menulis hook 3 detik, mengisi suara narator dengan Auto-Ducking BGM &amp; SFX, menyematkan subtitle karaoke, lalu mengemas semuanya menjadi 1 file .MP4 siap simpan atau push ke YouTube.
           </p>
         </div>
 
@@ -994,17 +1300,65 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                 );
               })}
             </div>
+            <div className="mt-4">
+              <span className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                Strategi Pemilihan Visual &amp; Footage Otomatis
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => setVisualSourceMode('hybrid')}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                    visualSourceMode === 'hybrid'
+                      ? 'border-[#E5484D] bg-[#181E2C] text-white'
+                      : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                  }`}
+                >
+                  <span className="block font-semibold text-white">Hibrid Cerdas (AI + Media Nyata)</span>
+                  <span className="block text-[11px] text-[#9AA4B2]">
+                    Gabungan visual AI &amp; foto/video NASA/Wikimedia terverifikasi.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => setVisualSourceMode('factual-media')}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                    visualSourceMode === 'factual-media'
+                      ? 'border-[#E5484D] bg-[#181E2C] text-white'
+                      : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                  }`}
+                >
+                  <span className="block font-semibold text-white">Prioritas Footage &amp; Foto Nyata</span>
+                  <span className="block text-[11px] text-[#9AA4B2]">
+                    Mengutamakan klip video MP4 &amp; arsip foto faktual berbasis kata kunci.
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="border-t border-white/10 pt-4">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9AA4B2] hover:text-white"
-            >
-              {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-              {showAdvanced ? 'Sembunyikan Pengaturan Lanjutan' : 'Pengaturan Lanjutan (Gaya Visual, Musik, Bahasa)'}
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9AA4B2] hover:text-white"
+              >
+                {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                {showAdvanced ? 'Sembunyikan Pengaturan Lanjutan' : 'Pengaturan Lanjutan (Gaya Visual, Musik, Bahasa)'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowBatchQueue((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 hover:text-sky-200"
+              >
+                <ListChecks className="h-4 w-4" />
+                {showBatchQueue ? 'Tutup Antrean Batch' : 'Antrean Otomatisasi Batch (Multi-Topik Pro)'}
+              </button>
+            </div>
 
             {showAdvanced && (
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -1401,6 +1755,131 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           )}
         </section>
       </div>
+
+      {/* Multi-Topic Batch Automation Queue */}
+      {showBatchQueue && (
+        <section className="rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                Antrean Otomatisasi Batch (Produksi Multi-Video Beruntun)
+              </h2>
+              <p className="mt-0.5 text-xs text-[#9AA4B2]">
+                Masukkan beberapa topik atau tautan artikel (1 baris = 1 video). Setiap video otomatis diriset lintas search engine, dirender dengan audio -14 LUFS &amp; sitasi sumber, lalu masuk ke Riwayat.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-12">
+            <div className="lg:col-span-7 space-y-3">
+              <label htmlFor="batch-topics-input" className="block text-xs font-medium text-[#E6E9EF]">
+                Daftar Topik / URL Artikel (maksimal 10 baris per sesi)
+              </label>
+              <textarea
+                id="batch-topics-input"
+                rows={5}
+                disabled={isRunning}
+                value={batchTextInput}
+                onChange={(e) => setBatchTextInput(e.target.value)}
+                placeholder={`Bagaimana teknologi baterai solid-state mengubah mobil listrik\nFakta teleskop James Webb tentang galaksi awal alam semesta\nhttps://id.wikipedia.org/wiki/Kecerdasan_buatan`}
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+              />
+            </div>
+
+            <div className="lg:col-span-5 space-y-4">
+              <div>
+                <label htmlFor="batch-preset" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                  Preset Otomatisasi Pro
+                </label>
+                <select
+                  id="batch-preset"
+                  disabled={isRunning}
+                  value={batchPreset}
+                  onChange={(e) => setBatchPreset(e.target.value as BatchPresetId)}
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {(Object.keys(BATCH_PRESETS) as BatchPresetId[]).map((pid) => (
+                    <option key={pid} value={pid}>
+                      {BATCH_PRESETS[pid].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 cursor-pointer">
+                <span className="text-xs text-[#E6E9EF]">
+                  Unduh otomatis setiap file .MP4 setelah selesai render
+                </span>
+                <input
+                  type="checkbox"
+                  disabled={isRunning}
+                  checked={batchAutoDownload}
+                  onChange={(e) => setBatchAutoDownload(e.target.checked)}
+                  className="h-4 w-4 accent-[#E5484D]"
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                {isRunning ? (
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-4 py-2.5 text-xs font-semibold text-red-200 hover:bg-red-500/25 whitespace-nowrap"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    Hentikan Antrean
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleRunBatchQueue}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap"
+                  >
+                    <ListChecks className="h-4 w-4" />
+                    Jalankan Antrean Batch
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {batchItems.length > 0 && (
+            <div className="border-t border-white/10 pt-4 space-y-2">
+              <p className="text-xs font-semibold text-white">Progress Antrean Batch ({batchItems.length} video)</p>
+              <div className="divide-y divide-white/10 rounded-lg border border-white/10 bg-[#0B0E14]">
+                {batchItems.map((item, idx) => (
+                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium text-white truncate">
+                        #{idx + 1} · {item.title || item.input}
+                      </p>
+                      <p className="mt-0.5 font-mono-tabular text-[11px] text-[#9AA4B2]">
+                        {item.status === 'done'
+                          ? `Selesai · ${item.sourcesCount || 0} sumber terverifikasi`
+                          : item.status === 'running'
+                          ? 'Sedang riset, voiceover, visual & render...'
+                          : item.status === 'error'
+                          ? `Gagal: ${item.error || 'Terjadi kendala'}`
+                          : 'Menunggu giliran'}
+                      </p>
+                    </div>
+                    {item.downloadUrl && item.fileName && (
+                      <a
+                        href={item.downloadUrl}
+                        download={item.fileName}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+                      >
+                        <Download className="h-3.5 w-3.5 text-[#E5484D]" />
+                        Unduh MP4
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Archive,
+  BarChart3,
   CheckCircle2,
   Download,
+  ExternalLink,
   Film,
   Flame,
   Loader2,
@@ -15,7 +17,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { SafeZoneGuide, SafeZoneToggleButton } from './SafeZoneOverlay';
-import { convertVideoBlobToMp4InBrowser } from '../services/browserFfmpeg';
+import { convertVideoBlobToMp4Best } from '../services/browserFfmpeg';
 import { downloadAllClipsZipBundle, downloadClipZipBundle } from '../services/zipExporter';
 import {
   analyzeUploadedVideoForViralClips,
@@ -284,7 +286,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
     if (!SpeechRec) {
       onNotify(
         'warning',
-        'Browser ini belum mendukung SpeechRecognition live. Anda tetap bisa isi transkrip manual atau aktifkan Gemini API Key di Settings.'
+        'Browser ini belum mendukung SpeechRecognition live. Anda tetap bisa isi transkrip manual atau aktifkan Gemini API Key di Layanan & Key.'
       );
       return;
     }
@@ -432,6 +434,24 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
           onProgress: (pct) => setCuttingPct(pct),
         });
 
+        let finalRendered = rendered;
+        if (!rendered.mimeType.includes('mp4')) {
+          try {
+            const mp4Blob = await convertVideoBlobToMp4Best(rendered.blob);
+            const mp4Url = URL.createObjectURL(mp4Blob);
+            URL.revokeObjectURL(rendered.url);
+            finalRendered = {
+              ...rendered,
+              blob: mp4Blob,
+              url: mp4Url,
+              mimeType: 'video/mp4',
+              sizeBytes: mp4Blob.size,
+            };
+          } catch {
+            // Keep WebM if transcode unavailable
+          }
+        }
+
         const item: RenderedClipResult = {
           clipId: clip.id,
           rank: clip.rank,
@@ -442,7 +462,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
           viralScore: clip.viralScore,
           startSec: clip.startSec,
           endSec: clip.endSec,
-          render: rendered,
+          render: finalRendered,
         };
 
         currentResults = [...currentResults.filter((x) => x.clipId !== clip.id), item].sort(
@@ -453,7 +473,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
 
       onNotify(
         'success',
-        `Selesai! ${targetList.length} video klip viral berhasil dipotong dengan Auto-Reframe & Subtitle dinamis.`
+        `Selesai! ${targetList.length} video klip viral siap FYP dengan suara asli & subtitle menyatu.`
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Pemotongan klip terhenti.');
@@ -468,7 +488,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
     abortRef.current?.abort();
   };
 
-  const downloadClip = (item: RenderedClipResult) => {
+  const triggerClipDownload = (item: RenderedClipResult) => {
     const ext = item.render.mimeType.includes('mp4') ? 'mp4' : 'webm';
     const slug = item.title
       .toLowerCase()
@@ -481,9 +501,41 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
     a.click();
   };
 
+  const downloadClip = async (item: RenderedClipResult) => {
+    if (item.render.mimeType.includes('mp4')) {
+      triggerClipDownload(item);
+      return;
+    }
+    setConvertingClipId(item.clipId);
+    setMp4ClipPct(0);
+    try {
+      const mp4Blob = await convertVideoBlobToMp4Best(item.render.blob, (pct) => setMp4ClipPct(pct));
+      const nextUrl = URL.createObjectURL(mp4Blob);
+      const oldUrl = item.render.url;
+      const upgraded: RenderedClipResult = {
+        ...item,
+        render: {
+          ...item.render,
+          blob: mp4Blob,
+          url: nextUrl,
+          mimeType: 'video/mp4',
+          sizeBytes: mp4Blob.size,
+        },
+      };
+      setRenderedClips((prev) => prev.map((c) => (c.clipId === item.clipId ? upgraded : c)));
+      URL.revokeObjectURL(oldUrl);
+      triggerClipDownload(upgraded);
+    } catch {
+      triggerClipDownload(item);
+    } finally {
+      setConvertingClipId(null);
+      setMp4ClipPct(0);
+    }
+  };
+
   const downloadAllClips = () => {
     renderedClips.forEach((clip, idx) => {
-      window.setTimeout(() => downloadClip(clip), idx * 350);
+      window.setTimeout(() => void downloadClip(clip), idx * 350);
     });
     onNotify('info', `Mengunduh ${renderedClips.length} file video klip...`);
   };
@@ -520,9 +572,9 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
     if (item.render.mimeType.includes('mp4')) return;
     setConvertingClipId(item.clipId);
     setMp4ClipPct(0);
-    onNotify('info', `Mengonversi Klip #${item.rank} ke MP4 via FFmpeg.wasm di browser...`);
+    onNotify('info', `Mengonversi Klip #${item.rank} ke MP4 terpadu...`);
     try {
-      const mp4Blob = await convertVideoBlobToMp4InBrowser(item.render.blob, (pct) =>
+      const mp4Blob = await convertVideoBlobToMp4Best(item.render.blob, (pct) =>
         setMp4ClipPct(pct)
       );
       const nextUrl = URL.createObjectURL(mp4Blob);
@@ -890,14 +942,32 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                 Hentikan Pemotongan
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => handleCutClips(candidates)}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
-              >
-                <Scissors className="h-4 w-4" />
-                Potong Semua ({candidates.length} Klip)
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(() => {
+                  const highScoreClips = candidates.filter((c) => c.viralScore >= 85);
+                  const bestSubset = highScoreClips.length > 0 ? highScoreClips : candidates.slice(0, Math.min(3, candidates.length));
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleCutClips(bestSubset)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/10 px-4 py-2.5 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/20 whitespace-nowrap shrink-0"
+                    >
+                      <BarChart3 className="h-3.5 w-3.5 text-sky-300" />
+                      {highScoreClips.length > 0
+                        ? `Potong Top Skor >=85 (${highScoreClips.length})`
+                        : `Potong Top ${bestSubset.length} Otomatis`}
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={() => handleCutClips(candidates)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+                >
+                  <Scissors className="h-4 w-4" />
+                  Potong Semua ({candidates.length} Klip)
+                </button>
+              </div>
             )}
           </div>
 
@@ -1038,6 +1108,40 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                       </span>
                     )}
                   </p>
+
+                  {clip.observationData && (
+                    <div className="rounded-lg border border-white/10 bg-[#121722] p-3 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#9AA4B2]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#E6E9EF]">
+                          <BarChart3 className="h-3.5 w-3.5 text-sky-400" />
+                          Data Observasi Sinyal &amp; Tren
+                        </span>
+                        <span>
+                          Vokal {clip.observationData.voicedRatioPct}% · Crest {clip.observationData.crestFactorDb} dB · Gerak {clip.observationData.motionVarianceScore}/100
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#9AA4B2] leading-relaxed">
+                        {clip.observationData.selectionBasis}
+                      </p>
+                      {clip.observationData.trendSources.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px]">
+                          <span className="text-[#6C7687]">Referensi tren:</span>
+                          {clip.observationData.trendSources.slice(0, 2).map((src, sIdx) => (
+                            <a
+                              key={`${src.url}-${sIdx}`}
+                              href={src.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 underline underline-offset-2 truncate max-w-[230px]"
+                            >
+                              {src.domain || src.engine || src.source}: {src.title.slice(0, 30)}
+                              <ExternalLink className="h-3 w-3 shrink-0" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="grid gap-2.5 sm:grid-cols-4">
                     <div>

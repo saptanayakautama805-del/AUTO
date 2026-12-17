@@ -81,6 +81,21 @@ export interface KnowledgeReference {
   url: string;
   source: string;
   snippet?: string;
+  engine?: string;
+  publishedAt?: string;
+  domain?: string;
+  relevanceScore?: number;
+  citationCount?: number;
+}
+
+export interface ResearchObservation {
+  enginesQueried: string[];
+  enginesResponded: string[];
+  uniqueDomains: string[];
+  academicCount: number;
+  newsCount: number;
+  keyFacts?: string[];
+  researchedAt: string;
 }
 
 export type ReverbPreset = 'none' | 'studio' | 'room' | 'cinema';
@@ -120,6 +135,7 @@ export interface ScriptProject {
   thumbnailDataUrl?: string;
   knowledgeSummary?: string;
   references?: KnowledgeReference[];
+  researchObservation?: ResearchObservation;
   scenes: SceneSegment[];
 }
 
@@ -182,6 +198,9 @@ export interface RenderOptions {
   colorGrade?: ColorGradePreset;
   channelWatermark?: string;
   showChapterIntro?: boolean;
+  showSourceCitations?: boolean;
+  normalizeLoudness?: boolean;
+  references?: KnowledgeReference[];
   showHookBanner: boolean;
   showSubscribeCta: boolean;
   musicMood: MusicMood;
@@ -208,6 +227,11 @@ export interface RenderResult {
   sizeBytes: number;
   createdAt: string;
   hasBakedVoice?: boolean;
+  resolutionLabel?: string;
+  fps?: number;
+  subtitleCueCount?: number;
+  verifiedSourceCount?: number;
+  normalizedLoudness?: string;
 }
 
 export interface SeoPackage {
@@ -265,6 +289,15 @@ export interface ClipViralityBreakdown {
   trend: number;
 }
 
+export interface ClipObservationMetrics {
+  voicedRatioPct: number;
+  crestFactorDb: number;
+  motionVarianceScore: number;
+  trendMatchHits: number;
+  trendSources: KnowledgeReference[];
+  selectionBasis: string;
+}
+
 export interface ViralClipCandidate {
   id: string;
   rank: number;
@@ -280,6 +313,7 @@ export interface ViralClipCandidate {
   energyPeakScore: number;
   motionScore: number;
   framingMode?: ClipperFramingMode;
+  observationData?: ClipObservationMetrics;
 }
 
 export interface RenderedClipResult {

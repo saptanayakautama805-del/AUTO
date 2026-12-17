@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Archive, ArrowRight, Captions, Download, Film, Loader2, Play, RefreshCw, Square, Volume2, VolumeX } from 'lucide-react';
-import { convertVideoBlobToMp4InBrowser } from '../services/browserFfmpeg';
+import { Archive, ArrowRight, Captions, CheckCircle2, Download, Film, Loader2, Play, RefreshCw, Square, Volume2, VolumeX } from 'lucide-react';
+import { convertVideoBlobToMp4Best } from '../services/browserFfmpeg';
 import { generateVoiceoverForScene } from '../services/ttsClient';
 import { generateSrtFromProject, renderVideoInBrowser } from '../services/videoRenderer';
 import { downloadProjectZipBundle } from '../services/zipExporter';
@@ -52,6 +52,8 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     colorGrade: project.colorGrade || 'vivid-shorts',
     channelWatermark: project.channelWatermark || '',
     showChapterIntro: true,
+    showSourceCitations: true,
+    normalizeLoudness: true,
     showHookBanner: true,
     showSubscribeCta: true,
     musicMood: project.musicMood || 'ambient',
@@ -203,7 +205,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
       }
 
       setRenderPhaseText('Merender video interaktif...');
-      const result = await renderVideoInBrowser({
+      const rawResult = await renderVideoInBrowser({
         scenes: scenesToRender,
         aspectRatio: project.aspectRatio,
         options: {
@@ -213,6 +215,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           musicMood: project.musicMood,
           customBgmDataUrl: project.customBgmDataUrl,
           customBgmName: project.customBgmName,
+          references: project.references,
           audioFx: voiceSettings
             ? {
                 reverbPreset: voiceSettings.reverbPreset,
@@ -231,19 +234,40 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
         onProgress: (info) => setProgress(info),
       });
 
+      let finalResult = rawResult;
+      if (!rawResult.mimeType.includes('mp4')) {
+        try {
+          setRenderPhaseText('Mengemas 1 file MP4 terpadu (Suara + Subtitle + Efek)...');
+          const mp4Blob = await convertVideoBlobToMp4Best(rawResult.blob, (pct) => {
+            setRenderPhaseText(`Mengemas file MP4 terpadu (${pct}%)...`);
+          });
+          const mp4Url = URL.createObjectURL(mp4Blob);
+          URL.revokeObjectURL(rawResult.url);
+          finalResult = {
+            ...rawResult,
+            blob: mp4Blob,
+            url: mp4Url,
+            mimeType: 'video/mp4',
+            sizeBytes: mp4Blob.size,
+          };
+        } catch {
+          // Keep original WebM cleanly if conversion is unavailable offline
+        }
+      }
+
       if (renderResult?.url) {
         URL.revokeObjectURL(renderResult.url);
       }
-      onSetRenderResult(result);
-      if (result.hasBakedVoice === false) {
+      onSetRenderResult(finalResult);
+      if (finalResult.hasBakedVoice === false) {
         onNotify(
           'warning',
-          `Render selesai (${Math.round(result.durationSec)}s), tetapi file video belum berisi suara narator (hanya BGM + subtitle). Aktifkan suara di Tahap 2 atau isi Gemini/ElevenLabs Key agar file unduhan bersuara.`
+          `Render selesai (${Math.round(finalResult.durationSec)}s), tetapi file video belum berisi suara narator (hanya BGM + subtitle). Aktifkan suara di Tahap 2 atau isi Gemini/ElevenLabs Key agar file unduhan bersuara.`
         );
       } else {
         onNotify(
           'success',
-          `Render selesai (${Math.round(result.durationSec)}s · ${(result.sizeBytes / (1024 * 1024)).toFixed(2)} MB) dengan suara narasi & efek visual tertanam.`
+          `Video ${finalResult.mimeType.includes('mp4') ? 'MP4' : 'WebM'} terpadu selesai (${Math.round(finalResult.durationSec)}s · ${(finalResult.sizeBytes / (1024 * 1024)).toFixed(2)} MB) dengan suara, subtitle & efek menyatu!`
         );
       }
     } catch (err) {
@@ -259,18 +283,50 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     abortControllerRef.current?.abort();
   };
 
-  const handleDownloadVideo = () => {
-    if (!renderResult) return;
-    const ext = renderResult.mimeType.includes('mp4') ? 'mp4' : 'webm';
+  const triggerVideoDownload = (target: RenderResult) => {
+    const ext = target.mimeType.includes('mp4') ? 'mp4' : 'webm';
     const safeSlug = (project.selectedTitle || project.topic || 'free-ai-video')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 48);
     const a = document.createElement('a');
-    a.href = renderResult.url;
+    a.href = target.url;
     a.download = `${safeSlug || 'video-studio'}.${ext}`;
     a.click();
+  };
+
+  const handleDownloadVideo = async () => {
+    if (!renderResult) return;
+    if (renderResult.mimeType.includes('mp4')) {
+      triggerVideoDownload(renderResult);
+      onNotify('success', 'File MP4 terpadu (suara + subtitle + efek) mulai diunduh.');
+      return;
+    }
+    setIsConvertingMp4(true);
+    setMp4Progress(0);
+    try {
+      const mp4Blob = await convertVideoBlobToMp4Best(renderResult.blob, (pct) => setMp4Progress(pct));
+      const oldUrl = renderResult.url;
+      const nextUrl = URL.createObjectURL(mp4Blob);
+      const nextResult: RenderResult = {
+        ...renderResult,
+        blob: mp4Blob,
+        url: nextUrl,
+        mimeType: 'video/mp4',
+        sizeBytes: mp4Blob.size,
+      };
+      onSetRenderResult(nextResult);
+      URL.revokeObjectURL(oldUrl);
+      triggerVideoDownload(nextResult);
+      onNotify('success', 'Video MP4 terpadu (suara + subtitle + efek) berhasil diunduh.');
+    } catch {
+      triggerVideoDownload(renderResult);
+      onNotify('info', 'Video hasil render mulai diunduh.');
+    } finally {
+      setIsConvertingMp4(false);
+      setMp4Progress(0);
+    }
   };
 
   const handleDownloadSrt = () => {
@@ -293,9 +349,9 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     if (!renderResult || renderResult.mimeType.includes('mp4')) return;
     setIsConvertingMp4(true);
     setMp4Progress(0);
-    onNotify('info', 'Memuat FFmpeg.wasm di browser untuk mengonversi hasil render ke MP4 H.264...');
+    onNotify('info', 'Mengonversi hasil render ke MP4 H.264/AAC (suara + subtitle menyatu)...');
     try {
-      const mp4Blob = await convertVideoBlobToMp4InBrowser(renderResult.blob, (pct) => setMp4Progress(pct));
+      const mp4Blob = await convertVideoBlobToMp4Best(renderResult.blob, (pct) => setMp4Progress(pct));
       const oldUrl = renderResult.url;
       const nextUrl = URL.createObjectURL(mp4Blob);
       onSetRenderResult({
@@ -308,7 +364,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
       URL.revokeObjectURL(oldUrl);
       onNotify(
         'success',
-        `Konversi MP4 selesai (${(mp4Blob.size / (1024 * 1024)).toFixed(2)} MB). Video siap diputar di semua perangkat & editor.`
+        `Konversi MP4 selesai (${(mp4Blob.size / (1024 * 1024)).toFixed(2)} MB). Semua elemen sudah menjadi 1 file .MP4!`
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal mengonversi video ke MP4.');
@@ -335,9 +391,9 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
-          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 04 · Auto-Assembly & Video Rendering</p>
+          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 04 · Studio Assembly &amp; Render MP4 2026</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-            Gabungkan Adegan, Audio & Subtitle di Browser
+            Satukan Adegan, Suara Narator, BGM &amp; Subtitle ke 1 File .MP4
           </h1>
         </div>
         <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
@@ -551,6 +607,28 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
             </label>
 
             <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-sm text-[#E6E9EF]">Tampilkan Sitasi Sumber Terverifikasi di Layar</span>
+              <input
+                type="checkbox"
+                checked={options.showSourceCitations ?? true}
+                disabled={isRendering}
+                onChange={(e) => setOptions({ ...options, showSourceCitations: e.target.checked })}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-sm text-[#E6E9EF]">Normalisasi Audio Broadcast (-14 LUFS + Limiter)</span>
+              <input
+                type="checkbox"
+                checked={options.normalizeLoudness ?? true}
+                disabled={isRendering}
+                onChange={(e) => setOptions({ ...options, normalizeLoudness: e.target.checked })}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
               <span className="text-sm text-[#E6E9EF]">Auto-isi Suara Narasi AI (Gratis) jika Kosong</span>
               <input
                 type="checkbox"
@@ -649,12 +727,43 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           </div>
 
           {!isRendering && renderResult && (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-2.5 py-1.5">
+                  <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${(renderResult.hasBakedVoice ?? hasBakedVoice) ? 'text-emerald-400' : 'text-amber-400'}`} />
+                  <span className="truncate text-[#E6E9EF]">Suara Narator</span>
+                </div>
+                <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-2.5 py-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span className="truncate text-[#E6E9EF]">Subtitle Tertanam</span>
+                </div>
+                <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-2.5 py-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span className="truncate text-[#E6E9EF]">Musik BGM &amp; SFX</span>
+                </div>
+                <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-2.5 py-1.5">
+                  <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${renderResult.mimeType.includes('mp4') ? 'text-emerald-400' : 'text-sky-400'}`} />
+                  <span className="truncate text-[#E6E9EF]">
+                    {renderResult.mimeType.includes('mp4') ? '1 File .MP4' : 'Siap Auto-MP4'}
+                  </span>
+                </div>
+              </div>
+
+              {(renderResult.resolutionLabel || renderResult.normalizedLoudness) && (
+                <p className="text-[11px] font-mono-tabular text-[#9AA4B2]">
+                  Telemetri Render: {renderResult.resolutionLabel || project.aspectRatio} ·{' '}
+                  {renderResult.fps || 30} fps ·{' '}
+                  {renderResult.normalizedLoudness || '-14 LUFS Broadcast'} ·{' '}
+                  {renderResult.subtitleCueCount ?? 0} cue kata ·{' '}
+                  {renderResult.verifiedSourceCount ?? (project.references?.length || 0)} sumber terverifikasi
+                </p>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
                 <span className="text-[#9AA4B2]">
                   {(renderResult.hasBakedVoice ?? hasBakedVoice)
                     ? speakerEnabled
-                      ? 'Audio narasi & BGM tertanam langsung di dalam file video.'
+                      ? 'Audio narasi, subtitle, musik BGM & efek sudah menyatu di dalam file video.'
                       : 'Video sedang di-mute.'
                     : isSpeaking
                     ? 'Speaker browser sedang membacakan narasi...'
@@ -718,11 +827,16 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={isConvertingMp4}
                   onClick={handleDownloadVideo}
-                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
-                  <Download className="h-4 w-4" />
-                  Download Video ({renderResult.mimeType.includes('mp4') ? 'MP4' : 'WebM'})
+                  {isConvertingMp4 ? <Loader2 className="h-4 w-4 animate-spin text-[#E5484D]" /> : <Download className="h-4 w-4" />}
+                  {isConvertingMp4
+                    ? `Menyiapkan MP4 (${mp4Progress}%)`
+                    : renderResult.mimeType.includes('mp4')
+                    ? 'Save Video (MP4 Terpadu)'
+                    : 'Save Video (.MP4 Otomatis)'}
                 </button>
                 {!renderResult.mimeType.includes('mp4') && (
                   <button

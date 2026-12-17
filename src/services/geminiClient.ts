@@ -1,15 +1,21 @@
-import { AspectRatio, KnowledgeReference, SceneSegment, SeoPackage, VisualStyle } from '../types/studio';
+import { AspectRatio, KnowledgeReference, ResearchObservation, SceneSegment, SeoPackage, VisualStyle } from '../types/studio';
 import { KnowledgeBrief } from './knowledgeClient';
 
 export const FREE_TIER_GEMINI_MODELS = [
-  { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen (Gemini 4 Flash Terbaru · Gratis)' },
-  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (Flash Lite Cepat · Gratis)' },
+  { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen (Gemini 4 Flash 2026 · Gratis)' },
+  { id: 'gemini-4-neon', label: 'gemini-4-neon (Gemini 4 Pro Penalaran · Free Limit)' },
+  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (Flash Lite Ultra Cepat · Gratis)' },
   { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Cadangan Free Tier Stabil)' },
 ];
 
 export function normalizeFreeGeminiModel(model?: string): string {
   const clean = (model || '').trim();
-  if (!clean || clean === 'gemini-3.8-flash' || clean === 'gemini-3.6-flash') {
+  if (
+    !clean ||
+    clean === 'gemini-3.8-flash' ||
+    clean === 'gemini-3.6-flash' ||
+    clean === 'gemini-2.0-flash'
+  ) {
     return 'gemini-4-hydrogen';
   }
   return clean;
@@ -53,7 +59,7 @@ async function callGeminiWithOptionalSearch(
   const cleanKey = apiKey.trim();
   if (!cleanKey) {
     throw new Error(
-      'Gemini API Key belum diisi. Buka menu "Settings" untuk memasukkan API key gratis dari Google AI Studio, atau gunakan mode riset otomatis gratis.'
+      'Gemini API Key belum diisi. Buka menu "Layanan & Key" untuk memasukkan API key gratis dari Google AI Studio, atau gunakan mode otomatis gratis.'
     );
   }
 
@@ -204,6 +210,7 @@ export interface GeneratedScriptResult {
   ctaText: string;
   knowledgeSummary?: string;
   references?: KnowledgeReference[];
+  researchObservation?: ResearchObservation;
   scenes: SceneSegment[];
 }
 
@@ -287,6 +294,7 @@ export function buildViralTemplateFallback(params: {
       ctaText: 'Subscribe for the next episode',
       knowledgeSummary: params.knowledge?.summary || params.sourceContent?.text?.slice(0, 300),
       references: refs,
+      researchObservation: params.knowledge?.observation,
       scenes: [
         {
           id: `scene-${Date.now()}-1`,
@@ -363,6 +371,7 @@ export function buildViralTemplateFallback(params: {
     ctaText: 'Subscribe untuk episode berikutnya',
     knowledgeSummary: params.knowledge?.summary || params.sourceContent?.text?.slice(0, 300),
     references: refs,
+    researchObservation: params.knowledge?.observation,
     scenes: [
       {
         id: `scene-${Date.now()}-1`,
@@ -569,6 +578,7 @@ Kembalikan HANYA JSON valid:
     ctaText: String(parsed.ctaText || 'Subscribe & nyalakan loncengnya').trim().slice(0, 60),
     knowledgeSummary: params.knowledge?.summary || params.sourceContent?.text?.slice(0, 300),
     references: mergedReferences,
+    researchObservation: params.knowledge?.observation,
     scenes,
   };
 }
@@ -625,6 +635,40 @@ Return ONLY valid JSON:
     id: String(p.id || params.scenes[idx]?.id || ''),
     visualPrompt: String(p.visualPrompt || '').trim(),
   }));
+}
+
+export function buildLocalVisualPromptsFallback(params: {
+  topic: string;
+  aspectRatio: AspectRatio;
+  visualStyle: VisualStyle;
+  scenes: SceneSegment[];
+}): Array<{ id: string; visualPrompt: string }> {
+  const styleDesc: Record<VisualStyle, string> = {
+    Cinematic: 'cinematic dramatic rim lighting, ultra crisp 8k editorial photography, shallow depth of field',
+    'Realistic Photography': 'authentic 8k documentary editorial photography, natural directional lighting, ultra realistic skin & material texture',
+    Anime: 'modern vibrant anime studio key visual, expressive lighting, clean linework, rich color palette',
+    '3D Stylized': 'stylized 3D Pixar-inspired digital render, soft global illumination, vivid tactile textures',
+    Documentary: 'investigative documentary cinema shot, moody ambient lighting, grounded authentic atmosphere',
+    'Minimalist Illustration': 'minimalist modern editorial vector illustration, clean negative space, refined architectural contrast',
+    'Retro Film': 'classic 35mm analog film photography aesthetic, warm halation grain, nostalgic editorial framing',
+    'Cyberpunk Neon': 'modern futuristic neon studio aesthetic, dark obsidian backdrop, cyan and crimson rim accents',
+  };
+  const framing =
+    params.aspectRatio === '9:16'
+      ? 'vertical portrait 9:16 mobile framing'
+      : 'widescreen cinematic 16:9 rule-of-thirds framing';
+
+  return params.scenes.map((scene, idx) => {
+    const contextHint = (scene.visualHint || scene.title || scene.narration || params.topic)
+      .replace(/["\n\r]+/g, ' ')
+      .trim()
+      .slice(0, 120);
+    const punch = idx === 0 ? 'scroll-stopping dramatic opening focal subject,' : 'dynamic storytelling visual,';
+    return {
+      id: scene.id,
+      visualPrompt: `${punch} depicting "${contextHint}" related to "${params.topic}", ${styleDesc[params.visualStyle] || styleDesc.Cinematic}, ${framing}, zero embedded text, no watermark`,
+    };
+  });
 }
 
 function pcmBase64ToWavBlob(base64Pcm: string, sampleRate = 24000): Blob {
@@ -688,6 +732,7 @@ export async function tryGeminiFreeTts(params: {
 
   const ttsModels = [
     'gemini-3.8-flash-lite-tts',
+    'gemini-3.8-flash-tts',
     'gemini-2.5-flash-preview-tts',
   ];
   for (const model of ttsModels) {

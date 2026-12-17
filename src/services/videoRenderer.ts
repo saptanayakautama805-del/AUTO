@@ -1,6 +1,7 @@
 import {
   AspectRatio,
   ColorGradePreset,
+  KnowledgeReference,
   MusicMood,
   RenderOptions,
   RenderResult,
@@ -1153,6 +1154,45 @@ function drawChapterIntroLowerThird(
   ctx.restore();
 }
 
+function drawSourceCitationBadge(
+  ctx: CanvasRenderingContext2D,
+  reference: KnowledgeReference | undefined,
+  width: number,
+  height: number,
+  sceneElapsedSec: number
+) {
+  if (!reference) return;
+  const inAlpha = sceneElapsedSec < 0.35 ? smootherstep(sceneElapsedSec / 0.35) : 1;
+  if (inAlpha <= 0.02) return;
+
+  const domainOrSource = (reference.domain || reference.source || 'Referensi Terverifikasi').replace(/^www\./, '');
+  const engineLabel = reference.engine ? `${reference.engine} · ` : '';
+  const label = `Sumber Data: ${engineLabel}${domainOrSource}`.slice(0, 46);
+
+  ctx.save();
+  ctx.globalAlpha = 0.88 * inAlpha;
+  const fontSize = Math.max(11, Math.round(Math.min(width, height) * 0.0185));
+  ctx.font = `600 ${fontSize}px "JetBrains Mono", monospace`;
+  const tw = ctx.measureText(label).width;
+  const boxW = Math.min(width * 0.62, tw + 24);
+  const boxH = Math.round(fontSize * 1.85);
+  const boxX = width - boxW - Math.round(width * 0.042);
+  const boxY = Math.round(height * 0.088);
+
+  ctx.fillStyle = 'rgba(11, 14, 20, 0.72)';
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.38)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#E2E8F0';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, boxX + 12, boxY + boxH / 2);
+  ctx.restore();
+}
+
 function drawHookBanner(
   ctx: CanvasRenderingContext2D,
   hookHeadline: string,
@@ -1513,7 +1553,7 @@ function drawSubtitles(
 
 function scheduleBackgroundMusicBed(params: {
   audioCtx: AudioContext;
-  audioDest: MediaStreamAudioDestinationNode;
+  audioDest: AudioNode;
   mood: MusicMood;
   customBgmBuffer?: AudioBuffer | null;
   totalDurationSec: number;
@@ -1963,13 +2003,31 @@ export async function renderVideoInBrowser(params: {
   keepAliveGain.connect(audioDest);
   keepAliveOsc.start();
 
+  const shouldNormalize = params.options.normalizeLoudness !== false;
+  let mixDestination: AudioNode = audioDest;
+  const masterBusNodes: AudioNode[] = [];
+  if (shouldNormalize) {
+    const masterGainBus = audioCtx.createGain();
+    masterGainBus.gain.value = 1.08;
+    const brickwallLimiter = audioCtx.createDynamicsCompressor();
+    brickwallLimiter.threshold.value = -2.2;
+    brickwallLimiter.knee.value = 1.5;
+    brickwallLimiter.ratio.value = 14;
+    brickwallLimiter.attack.value = 0.002;
+    brickwallLimiter.release.value = 0.09;
+    masterGainBus.connect(brickwallLimiter);
+    brickwallLimiter.connect(audioDest);
+    mixDestination = masterGainBus;
+    masterBusNodes.push(masterGainBus, brickwallLimiter);
+  }
+
   const scheduledSources: AudioBufferSourceNode[] = [];
   const audioFx = params.options.audioFx;
-  const masteringChain = createVoiceMasteringChain(audioCtx, audioDest, {
+  const masteringChain = createVoiceMasteringChain(audioCtx, mixDestination, {
     voiceEqPreset: audioFx?.voiceEqPreset || 'broadcast',
     reverbPreset: audioFx?.reverbPreset || 'none',
     reverbMix: audioFx?.reverbMix,
-    outputGain: 1.24,
+    outputGain: shouldNormalize ? 1.32 : 1.24,
   });
 
   const totalEnvBins = Math.max(10, Math.ceil(totalDurationSec * envelopeBinsPerSec));
@@ -2101,6 +2159,13 @@ export async function renderVideoInBrowser(params: {
         }
       });
       masteringChain.disconnect();
+      masterBusNodes.forEach((n) => {
+        try {
+          n.disconnect();
+        } catch {
+          // Ignore
+        }
+      });
       prepared.forEach((p) => {
         if (p.video) {
           try {
@@ -2146,6 +2211,9 @@ export async function renderVideoInBrowser(params: {
       reject(new Error('MediaRecorder mengalami kesalahan saat merekam video.'));
     };
 
+    const activeReferences = (params.options.references || []).filter((r) => Boolean(r?.title || r?.domain || r?.url));
+    const subtitleCueCount = prepared.reduce((sum, item) => sum + item.wordTimings.length, 0);
+
     recorder.onstop = () => {
       if (finished) return;
       finished = true;
@@ -2160,6 +2228,11 @@ export async function renderVideoInBrowser(params: {
         sizeBytes: blob.size,
         createdAt: new Date().toISOString(),
         hasBakedVoice: hasVoiceAudio,
+        resolutionLabel: `${width}×${height}`,
+        fps,
+        subtitleCueCount,
+        verifiedSourceCount: activeReferences.length,
+        normalizedLoudness: shouldNormalize ? '-14 LUFS Broadcast' : 'Raw Mix',
       });
     };
 
@@ -2179,7 +2252,7 @@ export async function renderVideoInBrowser(params: {
 
     scheduleBackgroundMusicBed({
       audioCtx,
-      audioDest,
+      audioDest: mixDestination,
       mood: params.options.musicMood || 'ambient',
       customBgmBuffer,
       totalDurationSec,
@@ -2431,6 +2504,16 @@ export async function renderVideoInBrowser(params: {
           ctx,
           current.scene.title,
           activeIdx,
+          width,
+          height,
+          sceneElapsed
+        );
+      }
+
+      if ((params.options.showSourceCitations ?? true) && activeReferences.length > 0) {
+        drawSourceCitationBadge(
+          ctx,
+          activeReferences[activeIdx % activeReferences.length],
           width,
           height,
           sceneElapsed

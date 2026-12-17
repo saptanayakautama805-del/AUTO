@@ -1,4 +1,4 @@
-import { KnowledgeReference } from '../types/studio';
+import { AspectRatio, KnowledgeReference, ResearchObservation } from '../types/studio';
 
 export interface KnowledgeBrief {
   query: string;
@@ -6,6 +6,20 @@ export interface KnowledgeBrief {
   keyFacts: string[];
   relatedTopics: string[];
   references: KnowledgeReference[];
+  observation?: ResearchObservation;
+}
+
+export interface AccurateMediaItem {
+  id: string;
+  title: string;
+  mediaType: 'video' | 'image';
+  url: string;
+  previewUrl: string;
+  source: string;
+  sourcePageUrl: string;
+  width?: number;
+  height?: number;
+  score: number;
 }
 
 function cleanText(raw: string): string {
@@ -165,13 +179,72 @@ async function queryDuckDuckGo(query: string): Promise<{
   return { facts: facts.slice(0, 5), related, reference };
 }
 
-export async function researchTopicKnowledge(topic: string, language: string): Promise<KnowledgeBrief> {
+export async function researchTopicKnowledge(
+  topic: string,
+  language: string,
+  geminiApiKey?: string
+): Promise<KnowledgeBrief> {
   const rawTopic = topic.trim();
   if (!rawTopic) {
     return { query: '', summary: '', keyFacts: [], relatedTopics: [], references: [] };
   }
 
   const normalized = normalizeQuery(rawTopic) || rawTopic;
+  const isStaticHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
+
+  if (!isStaticHost) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9500);
+      const res = await fetch('/api/search/multi', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(geminiApiKey?.trim() ? { 'X-Gemini-Api-Key': geminiApiKey.trim() } : {}),
+        },
+        body: JSON.stringify({ query: normalized, language }),
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          summary?: string;
+          keyFacts?: string[];
+          relatedTopics?: string[];
+          references?: KnowledgeReference[];
+          enginesQueried?: string[];
+          enginesResponded?: string[];
+          uniqueDomains?: string[];
+          academicCount?: number;
+          newsCount?: number;
+          researchedAt?: string;
+        };
+        if (Array.isArray(data.references) && (data.references.length > 0 || (data.keyFacts?.length ?? 0) > 0)) {
+          return {
+            query: rawTopic,
+            summary: data.summary || '',
+            keyFacts: data.keyFacts || [],
+            relatedTopics: data.relatedTopics || [],
+            references: data.references,
+            observation: {
+              enginesQueried: data.enginesQueried || [],
+              enginesResponded: data.enginesResponded || [],
+              uniqueDomains: data.uniqueDomains || [],
+              academicCount: data.academicCount || 0,
+              newsCount: data.newsCount || 0,
+              keyFacts: data.keyFacts || [],
+              researchedAt: data.researchedAt || new Date().toISOString(),
+            },
+          };
+        }
+      }
+    } catch {
+      // Fall back to direct browser Wikipedia + DuckDuckGo research below
+    }
+  }
+
   const queries = Array.from(new Set([rawTopic, normalized]));
   const primaryQuery = queries[0];
   const secondaryQuery = queries[1] || primaryQuery;
@@ -199,12 +272,16 @@ export async function researchTopicKnowledge(topic: string, language: string): P
     ...(preferEnglish ? wikiEn.references : wikiId.references),
     ...(preferEnglish ? wikiId.references : wikiEn.references),
     ...(ddg.reference ? [ddg.reference] : []),
-  ].slice(0, 5);
+  ].slice(0, 6);
 
   const summary =
     (preferEnglish ? wikiEn.summary || wikiId.summary : wikiId.summary || wikiEn.summary) ||
     orderedFacts.slice(0, 2).join(' ') ||
     '';
+
+  const enginesResponded = Array.from(
+    new Set(references.map((r) => r.engine || r.source).filter(Boolean))
+  );
 
   return {
     query: primaryQuery,
@@ -212,6 +289,25 @@ export async function researchTopicKnowledge(topic: string, language: string): P
     keyFacts: orderedFacts,
     relatedTopics: ddg.related,
     references,
+    observation: {
+      enginesQueried: ['Wikipedia ID', 'Wikipedia EN', 'DuckDuckGo'],
+      enginesResponded,
+      uniqueDomains: Array.from(
+        new Set(
+          references.map((r) => {
+            try {
+              return new URL(r.url).hostname.replace(/^www\./, '');
+            } catch {
+              return '';
+            }
+          }).filter(Boolean)
+        )
+      ),
+      academicCount: 0,
+      newsCount: 0,
+      keyFacts: orderedFacts,
+      researchedAt: new Date().toISOString(),
+    },
   };
 }
 
@@ -295,4 +391,83 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
 
   const results = await Promise.all(urls.slice(0, 6).map((u) => fetchImageAsDataUrl(u)));
   return results.filter(Boolean);
+}
+
+export async function searchAccurateMediaForScene(
+  query: string,
+  aspectRatio: AspectRatio,
+  preferVideo = true
+): Promise<AccurateMediaItem[]> {
+  const clean = normalizeQuery(query) || query.trim();
+  if (!clean) return [];
+
+  const isStaticHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
+
+  if (!isStaticHost) {
+    try {
+      const data = (await fetchJsonWithTimeout(
+        `/api/media/search?q=${encodeURIComponent(clean)}&type=${preferVideo ? 'all' : 'image'}`,
+        7500
+      )) as { items?: AccurateMediaItem[] } | null;
+
+      if (data?.items && data.items.length > 0) {
+        return [...data.items].sort((a, b) => {
+          const aLandscape = (a.width || 16) >= (a.height || 9);
+          const wantLandscape = aspectRatio === '16:9';
+          const ratioBonusA = a.width && a.height ? (aLandscape === wantLandscape ? 8 : 0) : 0;
+          const bLandscape = (b.width || 16) >= (b.height || 9);
+          const ratioBonusB = b.width && b.height ? (bLandscape === wantLandscape ? 8 : 0) : 0;
+          return b.score + ratioBonusB - (a.score + ratioBonusA);
+        });
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  // Fallback: direct Wikipedia image search for static host
+  const imgs = await fetchTopicRealImages(clean);
+  return imgs.map((dataUrl, i) => ({
+    id: `fallback-img-${i + 1}`,
+    title: `${clean} (${i + 1})`,
+    mediaType: 'image',
+    url: dataUrl,
+    previewUrl: dataUrl,
+    source: 'Wikipedia Media',
+    sourcePageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(clean.replace(/\s+/g, '_'))}`,
+    score: 70 - i * 4,
+  }));
+}
+
+export async function downloadMediaItemForCanvas(item: AccurateMediaItem): Promise<{
+  mediaType: 'video' | 'image';
+  dataUrl: string;
+  blob?: Blob;
+}> {
+  if (item.previewUrl.startsWith('data:')) {
+    return { mediaType: 'image', dataUrl: item.previewUrl };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 16000);
+  try {
+    const res = await fetch(item.previewUrl, { signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    if (item.mediaType === 'video' || blob.type.startsWith('video/')) {
+      const url = URL.createObjectURL(blob);
+      return { mediaType: 'video', dataUrl: url, blob };
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Gagal membaca gambar.'));
+      reader.readAsDataURL(blob);
+    });
+    return { mediaType: 'image', dataUrl };
+  } finally {
+    clearTimeout(timer);
+  }
 }

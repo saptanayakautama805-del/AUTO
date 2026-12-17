@@ -665,14 +665,25 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
 
           <button
             type="button"
-            disabled={isUploading || !activeBlob || !youtubeToken}
-            onClick={handleUploadYouTube}
+            disabled={isUploading || !activeBlob}
+            onClick={() => {
+              if (!youtubeToken) {
+                void onConnectYouTube();
+                return;
+              }
+              void handleUploadYouTube();
+            }}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#E5484D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50"
           >
             {isUploading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Mengunggah ({uploadPercent}%)...
+              </>
+            ) : !youtubeToken ? (
+              <>
+                <Youtube className="h-4 w-4" />
+                Hubungkan Akun &amp; Upload ke YouTube
               </>
             ) : (
               <>

@@ -307,22 +307,22 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
           <section className="lg:col-span-7 flex flex-col justify-between gap-8">
             <div className="space-y-5">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#9AA4B2]">
-                <span>Studio Produksi Video Browser</span>
+                <span>Studio Kreator AI 2026</span>
                 <span aria-hidden="true">·</span>
                 <span>100% Client-Side</span>
                 <span aria-hidden="true">·</span>
-                <span>Mendukung Video Berseri</span>
+                <span>Ekspor 1 File .MP4 Terpadu</span>
               </div>
 
               <h1
                 className="font-display text-3xl font-bold tracking-tight text-white sm:text-5xl lg:leading-[1.12]"
                 style={{ textWrap: 'balance' }}
               >
-                Produksi Video Profesional Dari Ide Hingga Tayang di YouTube
+                Produksi Video FYP Profesional Dari Ide Hingga Tayang di YouTube
               </h1>
 
               <p className="max-w-2xl text-base leading-relaxed text-[#9AA4B2]">
-                Masuk 1 klik lewat Google Gmail atau email Anda. Setiap akun otomatis menyimpan riwayat proyeknya sendiri sehingga video berseri dapat dilanjutkan kapan saja.
+                Masuk 1 klik lewat Google Gmail atau email Anda. Naskah, suara narator, musik latar, subtitle karaoke, hingga thumbnail terkemas menjadi 1 file .MP4 siap unggah dan riwayat proyek tersimpan per akun.
               </p>
             </div>
 

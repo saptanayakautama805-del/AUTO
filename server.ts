@@ -8,6 +8,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { GoogleGenAI } from '@google/genai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 dotenv.config();
@@ -180,10 +181,21 @@ async function synthesizeGoogleTranslateTts(text: string, langCode: string): Pro
 const ALLOWED_IMAGE_HOSTS = new Set([
   'image.pollinations.ai',
   'upload.wikimedia.org',
+  'thumb.wikimedia.org',
   'commons.wikimedia.org',
   'en.wikipedia.org',
   'id.wikipedia.org',
+  'images-assets.nasa.gov',
 ]);
+
+function isAllowedMediaHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (ALLOWED_IMAGE_HOSTS.has(h)) return true;
+  if (h === 'archive.org' || h.endsWith('.archive.org')) return true;
+  if (h.endsWith('.nasa.gov')) return true;
+  if (h.endsWith('.wikimedia.org')) return true;
+  return false;
+}
 
 const MAX_TRANSCODE_BYTES = 100 * 1024 * 1024; // 100 MB server fallback limit
 const TRANSCODE_TMP_DIR = path.resolve(os.tmpdir(), 'faivs-transcode');
@@ -201,18 +213,26 @@ function runFfmpegTranscode(inputPath: string, outputPath: string): Promise<void
       '-y',
       '-i',
       inputPath,
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a?',
       '-c:v',
       'libx264',
       '-preset',
       'veryfast',
       '-crf',
-      '24',
+      '21',
       '-pix_fmt',
       'yuv420p',
       '-c:a',
       'aac',
       '-b:a',
-      '128k',
+      '192k',
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
       '-movflags',
       '+faststart',
       '-t',
@@ -232,9 +252,9 @@ function runFfmpegTranscode(inputPath: string, outputPath: string): Promise<void
         } catch {
           // Ignore
         }
-        reject(new Error('Konversi video melewati batas waktu 90 detik.'));
+        reject(new Error('Konversi video melewati batas waktu 180 detik.'));
       }
-    }, 90_000);
+    }, 180_000);
 
     proc.stderr.on('data', (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1200);
@@ -416,6 +436,374 @@ function extractReadableArticleFromHtml(html: string): {
     description,
     content: content.slice(0, 14000),
   };
+}
+
+interface ServerSearchResultItem {
+  title: string;
+  url: string;
+  source: string;
+  engine: string;
+  snippet?: string;
+  publishedAt?: string;
+  domain?: string;
+  relevanceScore?: number;
+  citationCount?: number;
+}
+
+function extractDomainSafe(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function stripXmlCdataAndTags(raw: string): string {
+  return decodeHtmlEntitiesBasic(
+    raw
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/<[^>]+>/g, ' ')
+  );
+}
+
+function parseRssItems(xml: string, engineLabel: string, maxItems = 5): ServerSearchResultItem[] {
+  const items: ServerSearchResultItem[] = [];
+  const itemRegex = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = itemRegex.exec(xml)) !== null) {
+    const block = m[1];
+    const titleRaw = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '';
+    const linkRaw = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i)?.[1] || '';
+    const descRaw = block.match(/<description\b[^>]*>([\s\S]*?)<\/description>/i)?.[1] || '';
+    const pubDateRaw = block.match(/<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i)?.[1] || '';
+    const sourceTagRaw = block.match(/<source\b[^>]*>([\s\S]*?)<\/source>/i)?.[1] || '';
+
+    const title = stripXmlCdataAndTags(titleRaw).slice(0, 180);
+    const url = stripXmlCdataAndTags(linkRaw).trim();
+    const snippet = stripXmlCdataAndTags(descRaw).slice(0, 260);
+    const publishedAt = stripXmlCdataAndTags(pubDateRaw).slice(0, 48);
+    const publisher = stripXmlCdataAndTags(sourceTagRaw).slice(0, 64);
+
+    if (!title || !url || !/^https?:\/\//i.test(url)) continue;
+    items.push({
+      title,
+      url,
+      source: publisher ? `${engineLabel} · ${publisher}` : engineLabel,
+      engine: engineLabel,
+      snippet: snippet && snippet !== title ? snippet : undefined,
+      publishedAt: publishedAt || undefined,
+      domain: extractDomainSafe(url),
+    });
+    if (items.length >= maxItems) break;
+  }
+  return items;
+}
+
+async function fetchTextSafe(url: string, timeoutMs = 5000): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; FreeAIVideoStudio/2.0)',
+        Accept: 'application/json, application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+      },
+    });
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchGoogleNewsRss(query: string, lang: 'id' | 'en'): Promise<ServerSearchResultItem[]> {
+  const params = lang === 'id' ? 'hl=id&gl=ID&ceid=ID:id' : 'hl=en-US&gl=US&ceid=US:en';
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${params}`;
+  const xml = await fetchTextSafe(url, 5200);
+  if (!xml) return [];
+  return parseRssItems(xml, lang === 'id' ? 'Google News ID' : 'Google News Global', 5);
+}
+
+async function searchBingWebRss(query: string): Promise<ServerSearchResultItem[]> {
+  const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&format=rss`;
+  const xml = await fetchTextSafe(url, 5200);
+  if (!xml) return [];
+  return parseRssItems(xml, 'Bing Web Search', 5);
+}
+
+async function searchBingNewsRss(query: string): Promise<ServerSearchResultItem[]> {
+  const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
+  const xml = await fetchTextSafe(url, 5200);
+  if (!xml) return [];
+  return parseRssItems(xml, 'Bing News', 5);
+}
+
+async function searchDuckDuckGoInstant(query: string): Promise<{
+  facts: string[];
+  items: ServerSearchResultItem[];
+}> {
+  const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(
+    query
+  )}&format=json&no_html=1&skip_disambig=1`;
+  const raw = await fetchTextSafe(url, 4500);
+  if (!raw) return { facts: [], items: [] };
+  try {
+    const data = JSON.parse(raw) as {
+      AbstractText?: string;
+      AbstractURL?: string;
+      Heading?: string;
+      AbstractSource?: string;
+      RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+    };
+    const facts: string[] = [];
+    const items: ServerSearchResultItem[] = [];
+    if (data.AbstractText && data.AbstractURL) {
+      facts.push(decodeHtmlEntitiesBasic(data.AbstractText).slice(0, 320));
+      items.push({
+        title: data.Heading || query,
+        url: data.AbstractURL,
+        source: data.AbstractSource ? `DuckDuckGo · ${data.AbstractSource}` : 'DuckDuckGo',
+        engine: 'DuckDuckGo',
+        snippet: decodeHtmlEntitiesBasic(data.AbstractText).slice(0, 220),
+        domain: extractDomainSafe(data.AbstractURL),
+      });
+    }
+    for (const rel of data.RelatedTopics || []) {
+      if (rel.Text && rel.FirstURL && /^https?:\/\//i.test(rel.FirstURL)) {
+        const clean = decodeHtmlEntitiesBasic(rel.Text);
+        if (clean.length >= 25) {
+          facts.push(clean.slice(0, 240));
+          items.push({
+            title: clean.split(' - ')[0].slice(0, 120),
+            url: rel.FirstURL,
+            source: 'DuckDuckGo Topics',
+            engine: 'DuckDuckGo',
+            snippet: clean.slice(0, 200),
+            domain: extractDomainSafe(rel.FirstURL),
+          });
+        }
+      }
+      if (items.length >= 4) break;
+    }
+    return { facts, items };
+  } catch {
+    return { facts: [], items: [] };
+  }
+}
+
+async function searchWikipediaGlobal(
+  lang: 'id' | 'en',
+  query: string
+): Promise<{ summary: string; facts: string[]; items: ServerSearchResultItem[] }> {
+  const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&srsearch=${encodeURIComponent(
+    query
+  )}&format=json`;
+  const searchRaw = await fetchTextSafe(searchUrl, 4800);
+  if (!searchRaw) return { summary: '', facts: [], items: [] };
+  try {
+    const searchData = JSON.parse(searchRaw) as {
+      query?: { search?: Array<{ title?: string }> };
+    };
+    const titles = (searchData?.query?.search || [])
+      .slice(0, 2)
+      .map((s) => s.title)
+      .filter((t): t is string => Boolean(t));
+    if (titles.length === 0) return { summary: '', facts: [], items: [] };
+
+    const extUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=true&explaintext=true&exsentences=8&titles=${encodeURIComponent(
+      titles.join('|')
+    )}&format=json`;
+    const extRaw = await fetchTextSafe(extUrl, 4800);
+    if (!extRaw) return { summary: '', facts: [], items: [] };
+    const extData = JSON.parse(extRaw) as {
+      query?: { pages?: Record<string, { title?: string; extract?: string }> };
+    };
+    const pages = Object.values(extData?.query?.pages || {});
+    const facts: string[] = [];
+    const items: ServerSearchResultItem[] = [];
+    let summary = '';
+    const sourceLabel = lang === 'id' ? 'Wikipedia ID' : 'Wikipedia EN';
+
+    for (const p of pages) {
+      const title = p.title?.trim();
+      const extract = decodeHtmlEntitiesBasic((p.extract || '').replace(/\[[0-9]+\]/g, ''));
+      if (!title || !extract) continue;
+      if (!summary) summary = extract.slice(0, 520);
+      const sentences = extract
+        .split(/(?<=[.!?])\s+(?=[A-Z0-9"“])/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 28 && s.length <= 260);
+      for (const s of sentences) {
+        if (!facts.includes(s)) facts.push(s);
+      }
+      const pageUrl = `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`;
+      items.push({
+        title,
+        url: pageUrl,
+        source: sourceLabel,
+        engine: sourceLabel,
+        snippet: sentences[0] || extract.slice(0, 180),
+        domain: `${lang}.wikipedia.org`,
+      });
+    }
+    return { summary, facts: facts.slice(0, 6), items };
+  } catch {
+    return { summary: '', facts: [], items: [] };
+  }
+}
+
+async function searchAcademicGlobal(query: string): Promise<{
+  facts: string[];
+  items: ServerSearchResultItem[];
+}> {
+  const [oaRaw, crRaw] = await Promise.all([
+    fetchTextSafe(
+      `https://api.openalex.org/works?search=${encodeURIComponent(query)}&sort=cited_by_count:desc&per-page=3`,
+      5200
+    ),
+    fetchTextSafe(
+      `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=3&select=title,URL,DOI,published,is-referenced-by-count,container-title`,
+      5200
+    ),
+  ]);
+
+  const items: ServerSearchResultItem[] = [];
+  const facts: string[] = [];
+
+  if (oaRaw) {
+    try {
+      const parsed = JSON.parse(oaRaw) as {
+        results?: Array<{
+          title?: string;
+          doi?: string;
+          id?: string;
+          publication_year?: number;
+          cited_by_count?: number;
+          primary_location?: { source?: { display_name?: string } };
+        }>;
+      };
+      for (const w of parsed.results || []) {
+        const url = w.doi || w.id;
+        if (!w.title || !url) continue;
+        const cites = typeof w.cited_by_count === 'number' ? w.cited_by_count : undefined;
+        const yr = w.publication_year ? ` (${w.publication_year})` : '';
+        const journal = w.primary_location?.source?.display_name;
+        const snippet = [journal, cites ? `${cites.toLocaleString('en-US')} sitasi` : '']
+          .filter(Boolean)
+          .join(' · ');
+        items.push({
+          title: `${w.title}${yr}`.slice(0, 180),
+          url,
+          source: 'OpenAlex Academic',
+          engine: 'OpenAlex',
+          snippet: snippet || 'Publikasi ilmiah terindeks OpenAlex',
+          publishedAt: w.publication_year ? String(w.publication_year) : undefined,
+          domain: extractDomainSafe(url),
+          citationCount: cites,
+        });
+        if (cites && cites >= 10) {
+          facts.push(`Riset "${w.title.slice(0, 110)}"${yr} dikutip ${cites.toLocaleString('en-US')} kali (${journal || 'OpenAlex'}).`);
+        }
+      }
+    } catch {
+      // Ignore parse issue
+    }
+  }
+
+  if (crRaw) {
+    try {
+      const parsed = JSON.parse(crRaw) as {
+        message?: {
+          items?: Array<{
+            title?: string[];
+            URL?: string;
+            'is-referenced-by-count'?: number;
+            'container-title'?: string[];
+            published?: { 'date-parts'?: number[][] };
+          }>;
+        };
+      };
+      for (const w of parsed.message?.items || []) {
+        const title = w.title?.[0];
+        const url = w.URL;
+        if (!title || !url) continue;
+        const yr = w.published?.['date-parts']?.[0]?.[0];
+        const cites = typeof w['is-referenced-by-count'] === 'number' ? w['is-referenced-by-count'] : undefined;
+        const journal = w['container-title']?.[0];
+        items.push({
+          title: `${title}${yr ? ` (${yr})` : ''}`.slice(0, 180),
+          url,
+          source: 'CrossRef DOI',
+          engine: 'CrossRef',
+          snippet: [journal, cites ? `${cites} sitasi` : ''].filter(Boolean).join(' · ') || undefined,
+          publishedAt: yr ? String(yr) : undefined,
+          domain: extractDomainSafe(url),
+          citationCount: cites,
+        });
+      }
+    } catch {
+      // Ignore parse issue
+    }
+  }
+
+  return { facts: facts.slice(0, 4), items: items.slice(0, 5) };
+}
+
+async function searchWithGeminiGroundingServer(
+  query: string,
+  language: string,
+  optionalKey?: string
+): Promise<{ facts: string[]; items: ServerSearchResultItem[]; summary: string }> {
+  const apiKey = (optionalKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) return { facts: [], items: [], summary: '' };
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const interaction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      input: `Lakukan verifikasi fakta singkat (maks 4 poin padat, bahasa ${language}) dengan data/angka akurat terkini untuk topik: "${query}". Sertakan fakta terverifikasi saja tanpa pembuka panjang.`,
+      tools: [{ type: 'google_search' }],
+      store: false,
+    });
+
+    const summary = (interaction.output_text || '').trim();
+    const facts = summary
+      .split(/\n+/)
+      .map((l) => l.replace(/^[-*\d.)\s]+/, '').trim())
+      .filter((l) => l.length >= 24 && l.length <= 260)
+      .slice(0, 5);
+
+    const items: ServerSearchResultItem[] = [];
+    for (const step of interaction.steps ?? []) {
+      if (step.type === 'model_output') {
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') {
+            for (const ann of block.annotations ?? []) {
+              if (ann.type === 'url_citation' && ann.url) {
+                items.push({
+                  title: ann.title || extractDomainSafe(ann.url) || 'Google Search Source',
+                  url: ann.url,
+                  source: 'Google Search Grounding',
+                  engine: 'Google Search',
+                  domain: extractDomainSafe(ann.url),
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return { facts, items: items.slice(0, 5), summary: summary.slice(0, 520) };
+  } catch {
+    return { facts: [], items: [], summary: '' };
+  }
 }
 
 async function startServer() {
@@ -601,13 +989,17 @@ async function startServer() {
 
     let parsed: URL;
     try {
-      parsed = new URL(rawUrl);
-    } catch {
-      res.status(400).json({ error: 'URL tidak valid.' });
+      parsed = await assertSafePublicUrl(rawUrl);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'statusCode' in err
+          ? Number((err as { statusCode: number }).statusCode)
+          : 400;
+      res.status(code).json({ error: err instanceof Error ? err.message : 'URL tidak valid.' });
       return;
     }
 
-    if (parsed.protocol !== 'https:' || !ALLOWED_IMAGE_HOSTS.has(parsed.hostname)) {
+    if (parsed.protocol !== 'https:' || !isAllowedMediaHost(parsed.hostname)) {
       res.status(403).json({ error: 'Host gambar tidak diizinkan.' });
       return;
     }
@@ -615,35 +1007,477 @@ async function startServer() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const upstream = await fetch(parsed.toString(), {
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'FreeAIVideoStudio/1.0',
-          Accept: 'image/*,*/*;q=0.8',
-        },
-      });
+      let currentUrl = parsed;
+      let upstream: Response | null = null;
+
+      for (let hop = 0; hop < 4; hop++) {
+        const resp = await fetch(currentUrl.toString(), {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'FreeAIVideoStudio/2.0',
+            Accept: 'image/*,*/*;q=0.8',
+          },
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc) {
+            res.status(502).json({ error: 'Redirect gambar tidak valid.' });
+            return;
+          }
+          const nextParsed = await assertSafePublicUrl(new URL(loc, currentUrl).toString());
+          if (nextParsed.protocol !== 'https:' || !isAllowedMediaHost(nextParsed.hostname)) {
+            res.status(403).json({ error: 'Host tujuan redirect gambar tidak diizinkan.' });
+            return;
+          }
+          currentUrl = nextParsed;
+          continue;
+        }
+        upstream = resp;
+        break;
+      }
+
+      if (!upstream) {
+        res.status(502).json({ error: 'Terlalu banyak redirect pada gambar.' });
+        return;
+      }
       if (!upstream.ok) {
         res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
         return;
       }
-      const ct = upstream.headers.get('content-type') || '';
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
       if (!ct.startsWith('image/')) {
         res.status(415).json({ error: 'Respons bukan file gambar.' });
         return;
       }
+      const maxImgBytes = 15 * 1024 * 1024;
+      const declaredLen = Number(upstream.headers.get('content-length') || 0);
+      if (Number.isFinite(declaredLen) && declaredLen > maxImgBytes) {
+        res.status(413).json({ error: 'Ukuran gambar melebihi batas 15 MB.' });
+        return;
+      }
       const arr = await upstream.arrayBuffer();
-      if (arr.byteLength < 1000) {
-        res.status(502).json({ error: 'File gambar kosong.' });
+      if (arr.byteLength < 1000 || arr.byteLength > maxImgBytes) {
+        res.status(502).json({ error: 'Ukuran file gambar tidak valid.' });
         return;
       }
       res.setHeader('Content-Type', ct);
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.send(Buffer.from(arr));
-    } catch (err) {
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'statusCode' in err
+          ? Number((err as { statusCode: number }).statusCode)
+          : 502;
       const message = err instanceof Error ? err.message : 'Gagal mengambil gambar.';
-      res.status(502).json({ error: message });
+      res.status(code).json({ error: message });
     } finally {
       clearTimeout(timer);
+    }
+  });
+
+  app.get('/api/media-proxy', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Parameter url wajib diisi.' });
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = await assertSafePublicUrl(rawUrl);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'statusCode' in err
+          ? Number((err as { statusCode: number }).statusCode)
+          : 400;
+      res.status(code).json({ error: err instanceof Error ? err.message : 'URL tidak valid.' });
+      return;
+    }
+
+    if (parsed.protocol !== 'https:' || !isAllowedMediaHost(parsed.hostname)) {
+      res.status(403).json({ error: 'Host media terbuka tidak diizinkan.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 22000);
+    try {
+      let currentUrl = parsed;
+      let upstream: Response | null = null;
+
+      for (let hop = 0; hop < 4; hop++) {
+        const resp = await fetch(currentUrl.toString(), {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'FreeAIVideoStudio/2.0',
+            Accept: 'video/mp4,video/webm,image/*,*/*;q=0.8',
+          },
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc) {
+            res.status(502).json({ error: 'Redirect media tidak valid.' });
+            return;
+          }
+          const nextParsed = await assertSafePublicUrl(new URL(loc, currentUrl).toString());
+          if (nextParsed.protocol !== 'https:' || !isAllowedMediaHost(nextParsed.hostname)) {
+            res.status(403).json({ error: 'Host tujuan redirect media tidak diizinkan.' });
+            return;
+          }
+          currentUrl = nextParsed;
+          continue;
+        }
+        upstream = resp;
+        break;
+      }
+
+      if (!upstream) {
+        res.status(502).json({ error: 'Terlalu banyak redirect pada media.' });
+        return;
+      }
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
+        return;
+      }
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (!ct.startsWith('video/') && !ct.startsWith('image/')) {
+        res.status(415).json({ error: 'Respons bukan file video atau gambar.' });
+        return;
+      }
+
+      const maxMediaBytes = 30 * 1024 * 1024;
+      const declaredLen = Number(upstream.headers.get('content-length') || 0);
+      if (Number.isFinite(declaredLen) && declaredLen > maxMediaBytes) {
+        res.status(413).json({ error: 'Ukuran file media melebihi batas pratinjau 30 MB.' });
+        return;
+      }
+
+      const arr = await upstream.arrayBuffer();
+      if (arr.byteLength < 1000 || arr.byteLength > maxMediaBytes) {
+        res.status(502).json({ error: 'Ukuran media tidak valid atau melebihi batas.' });
+        return;
+      }
+
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(Buffer.from(arr));
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'statusCode' in err
+          ? Number((err as { statusCode: number }).statusCode)
+          : 502;
+      const msg = err instanceof Error ? err.message : 'Gagal mengambil media.';
+      res.status(code).json({ error: msg });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/search/multi', async (req, res) => {
+    try {
+      const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+      const language = typeof req.body?.language === 'string' ? req.body.language : 'Bahasa Indonesia';
+      const userGeminiKey =
+        typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
+
+      if (!rawQuery || rawQuery.length < 2) {
+        res.status(400).json({ error: 'Query riset minimal 2 karakter.' });
+        return;
+      }
+      const query = rawQuery.slice(0, 180);
+      const preferEnglish = language.toLowerCase() === 'english';
+
+      const [
+        geminiGrounded,
+        googleNewsId,
+        googleNewsGlobal,
+        bingWeb,
+        bingNews,
+        ddg,
+        wikiId,
+        wikiEn,
+        academic,
+      ] = await Promise.all([
+        searchWithGeminiGroundingServer(query, language, userGeminiKey),
+        searchGoogleNewsRss(query, 'id'),
+        searchGoogleNewsRss(query, 'en'),
+        searchBingWebRss(query),
+        searchBingNewsRss(query),
+        searchDuckDuckGoInstant(query),
+        searchWikipediaGlobal('id', query),
+        searchWikipediaGlobal('en', query),
+        searchAcademicGlobal(query),
+      ]);
+
+      const enginesQueried = [
+        'Google News ID',
+        'Google News Global',
+        'Bing Web Search',
+        'Bing News',
+        'DuckDuckGo',
+        'Wikipedia ID',
+        'Wikipedia EN',
+        'OpenAlex',
+        'CrossRef',
+        ...(geminiGrounded.items.length > 0 || geminiGrounded.facts.length > 0 ? ['Google Search Grounding'] : []),
+      ];
+
+      const rawPool: ServerSearchResultItem[] = [
+        ...geminiGrounded.items,
+        ...(preferEnglish ? wikiEn.items : wikiId.items),
+        ...(preferEnglish ? wikiId.items : wikiEn.items),
+        ...bingWeb,
+        ...(preferEnglish ? googleNewsGlobal : googleNewsId),
+        ...(preferEnglish ? googleNewsId : googleNewsGlobal),
+        ...bingNews,
+        ...ddg.items,
+        ...academic.items,
+      ];
+
+      const seenUrls = new Set<string>();
+      const references: ServerSearchResultItem[] = [];
+      const enginesRespondedSet = new Set<string>();
+
+      for (const item of rawPool) {
+        if (!item.url || seenUrls.has(item.url)) continue;
+        seenUrls.add(item.url);
+        enginesRespondedSet.add(item.engine);
+        references.push(item);
+      }
+
+      const enginesResponded = Array.from(enginesRespondedSet);
+      const uniqueDomains = Array.from(
+        new Set(references.map((r) => r.domain).filter((d): d is string => Boolean(d)))
+      );
+
+      const newsSnippets = [...googleNewsId, ...googleNewsGlobal, ...bingNews, ...bingWeb]
+        .map((n) => (n.snippet ? `${n.title}: ${n.snippet}` : n.title))
+        .filter((s) => s.length >= 28 && s.length <= 240);
+
+      const orderedFacts: string[] = [];
+      const factPools = preferEnglish
+        ? [geminiGrounded.facts, wikiEn.facts, ddg.facts, academic.facts, wikiId.facts, newsSnippets]
+        : [geminiGrounded.facts, wikiId.facts, wikiEn.facts, ddg.facts, academic.facts, newsSnippets];
+
+      for (const pool of factPools) {
+        for (const f of pool) {
+          const clean = decodeHtmlEntitiesBasic(f);
+          if (clean.length < 22) continue;
+          if (!orderedFacts.includes(clean)) orderedFacts.push(clean);
+          if (orderedFacts.length >= 10) break;
+        }
+        if (orderedFacts.length >= 10) break;
+      }
+
+      const summary =
+        geminiGrounded.summary ||
+        (preferEnglish ? wikiEn.summary || wikiId.summary : wikiId.summary || wikiEn.summary) ||
+        orderedFacts.slice(0, 3).join(' ') ||
+        '';
+
+      res.json({
+        query,
+        summary,
+        keyFacts: orderedFacts,
+        relatedTopics: ddg.facts.slice(0, 4),
+        references: references.slice(0, 14),
+        enginesQueried,
+        enginesResponded,
+        uniqueDomains,
+        academicCount: academic.items.length,
+        newsCount: googleNewsId.length + googleNewsGlobal.length + bingNews.length,
+        researchedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gagal menjalankan riset multi-search.',
+      });
+    }
+  });
+
+  app.get('/api/media/search', async (req, res) => {
+    try {
+      const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const mediaType = typeof req.query.type === 'string' ? req.query.type : 'all';
+      if (!rawQuery || rawQuery.length < 2) {
+        res.status(400).json({ error: 'Parameter q wajib diisi minimal 2 karakter.' });
+        return;
+      }
+      const query = rawQuery.slice(0, 140);
+
+      interface MediaCandidate {
+        id: string;
+        title: string;
+        mediaType: 'video' | 'image';
+        url: string;
+        previewUrl: string;
+        source: string;
+        sourcePageUrl: string;
+        width?: number;
+        height?: number;
+        score: number;
+      }
+
+      const candidates: MediaCandidate[] = [];
+      const queryTokens = query
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 3);
+
+      const scoreMatch = (title: string, base: number) => {
+        const lower = title.toLowerCase();
+        const hits = queryTokens.filter((t) => lower.includes(t)).length;
+        return base + hits * 12;
+      };
+
+      const [wikiEnRaw, wikiIdRaw, nasaRaw] = await Promise.all([
+        fetchTextSafe(
+          `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+            query
+          )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json`,
+          4800
+        ),
+        fetchTextSafe(
+          `https://id.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+            query
+          )}&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json`,
+          4800
+        ),
+        mediaType === 'image'
+          ? Promise.resolve(null)
+          : fetchTextSafe(
+              `https://images-api.nasa.gov/search?q=${encodeURIComponent(
+                query
+              )}&media_type=video,image&page_size=6`,
+              5200
+            ),
+      ]);
+
+      const parseWikiImages = (raw: string | null, lang: 'en' | 'id') => {
+        if (!raw) return;
+        try {
+          const data = JSON.parse(raw) as {
+            query?: {
+              pages?: Record<
+                string,
+                { title?: string; thumbnail?: { source?: string; width?: number; height?: number } }
+              >;
+            };
+          };
+          for (const p of Object.values(data?.query?.pages || {})) {
+            const src = p.thumbnail?.source;
+            if (!src || !/\.(jpe?g|png|webp)(\?|$)/i.test(src)) continue;
+            const title = p.title || query;
+            candidates.push({
+              id: `wiki-${lang}-${candidates.length + 1}`,
+              title,
+              mediaType: 'image',
+              url: src,
+              previewUrl: `/api/image-proxy?url=${encodeURIComponent(src)}`,
+              source: lang === 'id' ? 'Wikipedia Indonesia' : 'Wikipedia English',
+              sourcePageUrl: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(
+                title.replace(/\s+/g, '_')
+              )}`,
+              width: p.thumbnail?.width,
+              height: p.thumbnail?.height,
+              score: scoreMatch(title, 65),
+            });
+          }
+        } catch {
+          // Ignore
+        }
+      };
+
+      parseWikiImages(wikiEnRaw, 'en');
+      parseWikiImages(wikiIdRaw, 'id');
+
+      if (nasaRaw) {
+        try {
+          const data = JSON.parse(nasaRaw) as {
+            collection?: {
+              items?: Array<{
+                href?: string;
+                data?: Array<{ nasa_id?: string; title?: string; media_type?: string }>;
+                links?: Array<{ href?: string; rel?: string }>;
+              }>;
+            };
+          };
+          const nasaItems = (data.collection?.items || []).slice(0, 4);
+          await Promise.all(
+            nasaItems.map(async (item, idx) => {
+              const meta = item.data?.[0];
+              if (!meta?.title) return;
+              const thumb = item.links?.find((l) => l.rel === 'preview')?.href || '';
+              if (meta.media_type === 'video' && item.href && mediaType !== 'image') {
+                const manifestRaw = await fetchTextSafe(item.href.replace(/^http:/, 'https:'), 3800);
+                if (manifestRaw) {
+                  try {
+                    const assets = JSON.parse(manifestRaw) as string[];
+                    const httpsAssets = assets.map((u) => u.replace(/^http:/, 'https:'));
+                    const mp4Url =
+                      httpsAssets.find((u) => /~preview\.mp4$/i.test(u)) ||
+                      httpsAssets.find((u) => /~mobile\.mp4$/i.test(u)) ||
+                      httpsAssets.find((u) => /~small\.mp4$/i.test(u)) ||
+                      httpsAssets.find((u) => /~medium\.mp4$/i.test(u));
+                    if (mp4Url) {
+                      candidates.push({
+                        id: `nasa-vid-${idx + 1}`,
+                        title: meta.title,
+                        mediaType: 'video',
+                        url: mp4Url,
+                        previewUrl: `/api/media-proxy?url=${encodeURIComponent(mp4Url)}`,
+                        source: 'NASA Open Video Library',
+                        sourcePageUrl: `https://images.nasa.gov/details/${encodeURIComponent(
+                          meta.nasa_id || ''
+                        )}`,
+                        score: scoreMatch(meta.title, 78),
+                      });
+                      return;
+                    }
+                  } catch {
+                    // Fallback to thumb below
+                  }
+                }
+              }
+              if (thumb && /\.(jpe?g|png|webp)(\?|$)/i.test(thumb)) {
+                const httpsThumb = thumb.replace(/^http:/, 'https:');
+                candidates.push({
+                  id: `nasa-img-${idx + 1}`,
+                  title: meta.title,
+                  mediaType: 'image',
+                  url: httpsThumb,
+                  previewUrl: `/api/image-proxy?url=${encodeURIComponent(httpsThumb)}`,
+                  source: 'NASA Open Library',
+                  sourcePageUrl: `https://images.nasa.gov/details/${encodeURIComponent(
+                    meta.nasa_id || ''
+                  )}`,
+                  score: scoreMatch(meta.title, 62),
+                });
+              }
+            })
+          );
+        } catch {
+          // Ignore
+        }
+      }
+
+      const uniqueByUrl = new Map<string, MediaCandidate>();
+      for (const c of candidates) {
+        if (!uniqueByUrl.has(c.url)) uniqueByUrl.set(c.url, c);
+      }
+
+      const ranked = Array.from(uniqueByUrl.values())
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 12);
+
+      res.json({ query, items: ranked });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gagal mencari media referensi.',
+      });
     }
   });
 

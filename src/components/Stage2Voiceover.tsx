@@ -197,6 +197,8 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const previewRafRef = useRef<number | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewAbortControllerRef = useRef<AbortController | null>(null);
+  const webSpeechTimerRef = useRef<number | null>(null);
+  const webSpeechKeepAliveRef = useRef<number | null>(null);
 
   const selectedGeminiVoice = voiceSettings.geminiVoice || GEMINI_TTS_VOICES[0].id;
   const selectedEdgeVoice = voiceSettings.edgeVoice || defaultEdgeVoiceForLanguage(project.language);
@@ -339,7 +341,19 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
   }, [isPlayingPreview, activeEngine]);
 
+  const clearWebSpeechGuards = () => {
+    if (webSpeechTimerRef.current !== null) {
+      window.clearTimeout(webSpeechTimerRef.current);
+      webSpeechTimerRef.current = null;
+    }
+    if (webSpeechKeepAliveRef.current !== null) {
+      window.clearInterval(webSpeechKeepAliveRef.current);
+      webSpeechKeepAliveRef.current = null;
+    }
+  };
+
   const stopRealtimePreview = () => {
+    clearWebSpeechGuards();
     previewAbortControllerRef.current?.abort();
     previewAbortControllerRef.current = null;
     if (previewRafRef.current !== null) {
@@ -366,8 +380,15 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     drawIdleSpectrum();
   };
 
-  const playBlobWithLiveSpectrum = async (blob: Blob, statusText: string) => {
-    const ctx = new AudioContext();
+  const playBlobWithLiveSpectrum = async (
+    blob: Blob,
+    statusText: string,
+    preUnlockedCtx?: AudioContext | null
+  ) => {
+    const ctx =
+      preUnlockedCtx && preUnlockedCtx.state !== 'closed'
+        ? preUnlockedCtx
+        : new AudioContext();
     previewAudioCtxRef.current = ctx;
     if (ctx.state === 'suspended') {
       await ctx.resume();
@@ -445,6 +466,64 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     src.start();
   };
 
+  const speakWebSpeechPreview = (textToSpeak: string, labelPrefix = 'Web Speech') => {
+    if (!('speechSynthesis' in window)) {
+      onNotify('warning', 'Browser tidak mendukung Web Speech API.');
+      setPreviewingSceneId(null);
+      return;
+    }
+    clearWebSpeechGuards();
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(textToSpeak);
+    const chosen = voices.find((v) => v.voiceURI === voiceSettings.voiceURI);
+    if (chosen) u.voice = chosen;
+    u.rate = voiceSettings.rate;
+    u.pitch = voiceSettings.pitch;
+    setIsPlayingPreview(true);
+    setPreviewStatusLabel(
+      `${labelPrefix} · ${chosen ? `${chosen.name} (${chosen.lang})` : 'Suara Sistem'}`
+    );
+
+    let phase = 0;
+    const animateWebSpeechWave = () => {
+      const canvas = previewCanvasRef.current;
+      if (canvas) {
+        const c2d = canvas.getContext('2d');
+        if (c2d) {
+          const { width, height } = canvas;
+          c2d.clearRect(0, 0, width, height);
+          const bars = 42;
+          const gap = width / bars;
+          phase += 0.22;
+          for (let i = 0; i < bars; i++) {
+            const wave =
+              Math.abs(Math.sin(phase + i * 0.42)) *
+              Math.abs(Math.cos(phase * 0.5 + i * 0.15));
+            const barH = Math.max(4, wave * (height - 8));
+            c2d.fillStyle = '#E5484D';
+            c2d.fillRect(i * gap + 1, (height - barH) / 2, Math.max(2, gap - 3), barH);
+          }
+        }
+      }
+      previewRafRef.current = requestAnimationFrame(animateWebSpeechWave);
+    };
+    previewRafRef.current = requestAnimationFrame(animateWebSpeechWave);
+
+    u.onend = () => stopRealtimePreview();
+    u.onerror = () => stopRealtimePreview();
+
+    // Chrome keeps pausing long WebSpeech utterances unless resumed periodically
+    webSpeechKeepAliveRef.current = window.setInterval(() => {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    }, 3500);
+    const maxSec = Math.max(8, Math.ceil(textToSpeak.split(/\s+/).length / 1.4) + 5);
+    webSpeechTimerRef.current = window.setTimeout(() => stopRealtimePreview(), maxSec * 1000);
+
+    window.speechSynthesis.speak(u);
+  };
+
   const playRealtimePreview = async (
     customText?: string,
     targetSceneId?: string,
@@ -461,9 +540,19 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       return;
     }
 
+    // Unlock Web Audio synchronously inside click handler so post-await audio is never muted
+    let unlockedCtx: AudioContext | null = null;
+    try {
+      unlockedCtx = new AudioContext();
+      if (unlockedCtx.state === 'suspended') {
+        void unlockedCtx.resume().catch(() => undefined);
+      }
+    } catch {
+      unlockedCtx = null;
+    }
+
     if (targetSceneId) setPreviewingSceneId(targetSceneId);
 
-    // If previewing a scene that already has generated/uploaded audio, play it directly through live FX + spectrum
     if (existingAudioUrl && existingAudioUrl !== 'clip-baked-audio') {
       setIsLoadingPreview(true);
       try {
@@ -472,9 +561,13 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         setIsLoadingPreview(false);
         await playBlobWithLiveSpectrum(
           blob,
-          `Audio Terpasang${applyFxInPreview ? ' · EQ & Reverb Aktif' : ' · Suara Asli'}`
+          `Audio Terpasang${applyFxInPreview ? ' · EQ & Reverb Aktif' : ' · Suara Asli'}`,
+          unlockedCtx
         );
       } catch {
+        if (unlockedCtx && unlockedCtx.state !== 'closed') {
+          void unlockedCtx.close().catch(() => undefined);
+        }
         setIsLoadingPreview(false);
         setPreviewingSceneId(null);
         onNotify('warning', 'Gagal memutar pratinjau audio adegan.');
@@ -483,46 +576,10 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
 
     if (activeEngine === 'webspeech') {
-      if (!('speechSynthesis' in window)) {
-        onNotify('warning', 'Browser tidak mendukung Web Speech API.');
-        setPreviewingSceneId(null);
-        return;
+      if (unlockedCtx && unlockedCtx.state !== 'closed') {
+        void unlockedCtx.close().catch(() => undefined);
       }
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(textToSpeak);
-      const chosen = voices.find((v) => v.voiceURI === voiceSettings.voiceURI);
-      if (chosen) u.voice = chosen;
-      u.rate = voiceSettings.rate;
-      u.pitch = voiceSettings.pitch;
-      setIsPlayingPreview(true);
-      setPreviewStatusLabel(`Web Speech · ${chosen ? `${chosen.name} (${chosen.lang})` : 'Sistem Default'}`);
-
-      let phase = 0;
-      const animateWebSpeechWave = () => {
-        const canvas = previewCanvasRef.current;
-        if (canvas) {
-          const c2d = canvas.getContext('2d');
-          if (c2d) {
-            const { width, height } = canvas;
-            c2d.clearRect(0, 0, width, height);
-            const bars = 42;
-            const gap = width / bars;
-            phase += 0.22;
-            for (let i = 0; i < bars; i++) {
-              const wave = Math.abs(Math.sin(phase + i * 0.42)) * Math.abs(Math.cos(phase * 0.5 + i * 0.15));
-              const barH = Math.max(4, wave * (height - 8));
-              c2d.fillStyle = '#E5484D';
-              c2d.fillRect(i * gap + 1, (height - barH) / 2, Math.max(2, gap - 3), barH);
-            }
-          }
-        }
-        previewRafRef.current = requestAnimationFrame(animateWebSpeechWave);
-      };
-      previewRafRef.current = requestAnimationFrame(animateWebSpeechWave);
-
-      u.onend = () => stopRealtimePreview();
-      u.onerror = () => stopRealtimePreview();
-      window.speechSynthesis.speak(u);
+      speakWebSpeechPreview(textToSpeak, 'Web Speech');
       return;
     }
 
@@ -532,53 +589,87 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     try {
       let blob: Blob | null = null;
       let label = '';
+      let fallbackNotice = '';
 
-      if (activeEngine === 'gemini-tts') {
-        if (!config.geminiApiKey.trim()) {
-          throw new Error('Masukkan Gemini API Key terlebih dahulu untuk pratinjau suara Gemini AI TTS.');
-        }
+      if (activeEngine === 'gemini-tts' && config.geminiApiKey.trim()) {
         blob = await tryGeminiFreeTts({
           apiKey: config.geminiApiKey,
           text: textToSpeak.slice(0, 260),
           voiceName: selectedGeminiVoice,
-        });
-        if (!blob) {
-          throw new Error('Gemini TTS sedang sibuk atau limit kuota tercapai.');
+        }).catch(() => null);
+        if (blob) {
+          label = `Gemini AI (${selectedGeminiVoice})${applyFxInPreview ? ' · FX Studio' : ''}`;
+        } else {
+          fallbackNotice = 'Gemini TTS sibuk — pratinjau dialihkan ke Edge Neural gratis.';
         }
-        label = `Gemini AI (${selectedGeminiVoice})${applyFxInPreview ? ' · FX Studio' : ''}`;
+      } else if (activeEngine === 'gemini-tts') {
+        fallbackNotice = 'Gemini Key kosong — pratinjau otomatis memakai Edge Neural gratis.';
+      } else if (activeEngine === 'elevenlabs' && effectiveElevenKey) {
+        try {
+          const res = await synthesizeWithElevenLabs({
+            text: textToSpeak.slice(0, 260),
+            voiceId: selectedElevenVoice,
+            apiKey: effectiveElevenKey,
+            modelId: config.elevenLabsModel,
+            stability: elevenStability,
+            similarityBoost: elevenSimilarity,
+            style: elevenStyle,
+          });
+          blob = res.blob;
+          const vName =
+            elevenVoices.find((v) => v.id === selectedElevenVoice)?.label.split('—')[0]?.trim() ||
+            'ElevenLabs';
+          label = `ElevenLabs (${vName})${applyFxInPreview ? ' · FX Studio' : ''}`;
+        } catch {
+          fallbackNotice = 'ElevenLabs limit/sibuk — pratinjau dialihkan ke Edge Neural gratis.';
+        }
       } else if (activeEngine === 'elevenlabs') {
-        if (!effectiveElevenKey) {
-          throw new Error('Masukkan ElevenLabs API Key terlebih dahulu untuk pratinjau suara.');
-        }
-        const res = await synthesizeWithElevenLabs({
-          text: textToSpeak.slice(0, 260),
-          voiceId: selectedElevenVoice,
-          apiKey: effectiveElevenKey,
-          modelId: config.elevenLabsModel,
-          stability: elevenStability,
-          similarityBoost: elevenSimilarity,
-          style: elevenStyle,
-        });
-        blob = res.blob;
-        const vName = elevenVoices.find((v) => v.id === selectedElevenVoice)?.label.split('—')[0]?.trim() || 'ElevenLabs';
-        label = `ElevenLabs (${vName})${applyFxInPreview ? ' · FX Studio' : ''}`;
-      } else {
-        const res = await synthesizeWithEdgeTts({
-          text: textToSpeak.slice(0, 260),
-          language: project.language,
-          voice: selectedEdgeVoice,
-          rate: voiceSettings.rate,
-          pitch: voiceSettings.pitch,
-        });
-        blob = res.blob;
-        const vObj = EDGE_TTS_VOICES.find((v) => v.id === selectedEdgeVoice);
-        label = `${vObj ? vObj.label.split('(')[0].trim() : selectedEdgeVoice}${applyFxInPreview ? ' · FX Studio' : ''}`;
+        fallbackNotice = 'ElevenLabs Key kosong — pratinjau otomatis memakai Edge Neural gratis.';
       }
 
-      if (abortController.signal.aborted) return;
+      if (!blob) {
+        try {
+          const res = await synthesizeWithEdgeTts({
+            text: textToSpeak.slice(0, 260),
+            language: project.language,
+            voice: selectedEdgeVoice,
+            rate: voiceSettings.rate,
+            pitch: voiceSettings.pitch,
+          });
+          blob = res.blob;
+          const vObj = EDGE_TTS_VOICES.find((v) => v.id === selectedEdgeVoice);
+          const prefix = fallbackNotice ? 'Fallback Edge Neural' : vObj ? vObj.label.split('(')[0].trim() : selectedEdgeVoice;
+          label = `${prefix}${applyFxInPreview ? ' · FX Studio' : ''}`;
+        } catch {
+          blob = null;
+        }
+      }
+
+      if (abortController.signal.aborted) {
+        if (unlockedCtx && unlockedCtx.state !== 'closed') {
+          void unlockedCtx.close().catch(() => undefined);
+        }
+        return;
+      }
+
+      if (fallbackNotice && blob) {
+        onNotify('info', fallbackNotice);
+      }
+
       setIsLoadingPreview(false);
-      await playBlobWithLiveSpectrum(blob, label);
+      if (blob) {
+        await playBlobWithLiveSpectrum(blob, label, unlockedCtx);
+      } else {
+        if (unlockedCtx && unlockedCtx.state !== 'closed') {
+          void unlockedCtx.close().catch(() => undefined);
+        }
+        onNotify('info', 'Mesin TTS online tidak terjangkau — memutar pratinjau via Web Speech Browser.');
+        speakWebSpeechPreview(textToSpeak, 'Fallback Browser');
+      }
     } catch (err) {
+      if (unlockedCtx && unlockedCtx.state !== 'closed') {
+        void unlockedCtx.close().catch(() => undefined);
+      }
       setIsLoadingPreview(false);
       setPreviewingSceneId(null);
       if (!abortController.signal.aborted) {
@@ -616,15 +707,33 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       if (previewAllAbortRef.current) break;
       if (!scene.narration.trim()) continue;
       await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
         const u = new SpeechSynthesisUtterance(scene.narration);
         const chosen = voices.find((v) => v.voiceURI === voiceSettings.voiceURI);
         if (chosen) u.voice = chosen;
         u.rate = voiceSettings.rate;
         u.pitch = voiceSettings.pitch;
         u.onstart = () => setSpeakingSceneId(scene.id);
-        u.onend = () => resolve();
-        u.onerror = () => resolve();
+        u.onend = finish;
+        u.onerror = finish;
+        const guard = window.setTimeout(
+          finish,
+          Math.max(8, Math.ceil(scene.narration.split(/\s+/).length / 1.4) + 5) * 1000
+        );
         window.speechSynthesis.speak(u);
+        const checkDone = window.setInterval(() => {
+          if (done) {
+            window.clearTimeout(guard);
+            window.clearInterval(checkDone);
+          } else if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+        }, 2500);
       });
     }
     setSpeakingSceneId(null);
@@ -759,51 +868,52 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     const activePitch = isHostB ? voiceSettings.dialogueHostB?.pitch ?? voiceSettings.pitch : voiceSettings.pitch;
 
     if (engine === 'gemini-tts') {
-      if (!config.geminiApiKey.trim()) {
-        throw new Error(
-          'Masukkan Gemini API Key gratis (dari aistudio.google.com) terlebih dahulu untuk memakai Gemini AI TTS.'
-        );
+      if (config.geminiApiKey.trim()) {
+        const wavBlob = await tryGeminiFreeTts({
+          apiKey: config.geminiApiKey,
+          text: scene.narration,
+          voiceName: activeGeminiVoice,
+        }).catch(() => null);
+        if (wavBlob) {
+          const dataUrl = await blobToDataUrl(wavBlob);
+          const dur = await readAudioDuration(dataUrl);
+          return {
+            ...scene,
+            audioDataUrl: dataUrl,
+            audioFileName: `narasi-${idx + 1}-gemini-${activeGeminiVoice.toLowerCase()}.wav`,
+            audioDurationSec: dur,
+            durationSec: Math.max(2, Math.ceil(dur)),
+            audioSource: 'gemini-tts',
+          };
+        }
       }
-      const wavBlob = await tryGeminiFreeTts({
-        apiKey: config.geminiApiKey,
-        text: scene.narration,
-        voiceName: activeGeminiVoice,
-      });
-      if (!wavBlob) {
-        throw new Error('Gemini TTS sedang sibuk atau kuota Free Tier sementara tercapai.');
-      }
-      const dataUrl = await blobToDataUrl(wavBlob);
-      const dur = await readAudioDuration(dataUrl);
-      return {
-        ...scene,
-        audioDataUrl: dataUrl,
-        audioFileName: `narasi-${idx + 1}-gemini-${activeGeminiVoice.toLowerCase()}.wav`,
-        audioDurationSec: dur,
-        durationSec: Math.max(2, Math.ceil(dur)),
-        audioSource: 'gemini-tts',
-      };
+      // Seamless fallback to Edge Neural TTS so audio is always produced
     }
 
-    if (engine === 'elevenlabs') {
-      const result = await synthesizeWithElevenLabs({
-        text: scene.narration,
-        voiceId: activeElevenVoice,
-        apiKey: effectiveElevenKey,
-        modelId: config.elevenLabsModel,
-        stability: elevenStability,
-        similarityBoost: elevenSimilarity,
-        style: elevenStyle,
-      });
-      const dataUrl = await blobToDataUrl(result.blob);
-      const dur = await readAudioDuration(dataUrl);
-      return {
-        ...scene,
-        audioDataUrl: dataUrl,
-        audioFileName: `narasi-${idx + 1}-elevenlabs.mp3`,
-        audioDurationSec: dur,
-        durationSec: Math.max(2, Math.ceil(dur)),
-        audioSource: 'elevenlabs',
-      };
+    if (engine === 'elevenlabs' && effectiveElevenKey) {
+      try {
+        const result = await synthesizeWithElevenLabs({
+          text: scene.narration,
+          voiceId: activeElevenVoice,
+          apiKey: effectiveElevenKey,
+          modelId: config.elevenLabsModel,
+          stability: elevenStability,
+          similarityBoost: elevenSimilarity,
+          style: elevenStyle,
+        });
+        const dataUrl = await blobToDataUrl(result.blob);
+        const dur = await readAudioDuration(dataUrl);
+        return {
+          ...scene,
+          audioDataUrl: dataUrl,
+          audioFileName: `narasi-${idx + 1}-elevenlabs.mp3`,
+          audioDurationSec: dur,
+          durationSec: Math.max(2, Math.ceil(dur)),
+          audioSource: 'elevenlabs',
+        };
+      } catch {
+        // Fallback to Edge Neural TTS below
+      }
     }
 
     const result = await synthesizeWithEdgeTts({
@@ -937,7 +1047,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
     if (config.ttsProvider === 'gemini-tts') {
       if (!config.geminiApiKey.trim()) {
-        onNotify('warning', 'Masukkan Gemini API Key gratis di menu Settings (Free Mode) untuk memakai Gemini TTS.');
+        onNotify('warning', 'Masukkan Gemini API Key gratis di menu Layanan & Key untuk memakai Gemini TTS.');
         return;
       }
       setSynthesizingSceneId(scene.id);
@@ -964,7 +1074,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
 
     if (!config.externalTtsApiKey.trim()) {
-      onNotify('warning', 'Masukkan API Key TTS Eksternal di Settings terlebih dahulu.');
+      onNotify('warning', 'Masukkan API Key TTS Eksternal di Layanan & Key terlebih dahulu.');
       return;
     }
 
@@ -1056,9 +1166,9 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
-          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 02 · Voiceover &amp; Neural Text-to-Speech</p>
+          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 02 · Studio Voiceover &amp; Neural TTS 2026</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-            Suara Narasi AI Natural (Gemini TTS, ElevenLabs &amp; Edge Neural)
+            Suara Narasi AI Natural (Gemini 3.8, ElevenLabs &amp; Edge Neural)
           </h1>
         </div>
         <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">

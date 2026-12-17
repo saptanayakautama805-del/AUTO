@@ -7,12 +7,21 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  Search,
   Trash2,
   Upload,
   Wand2,
 } from 'lucide-react';
-import { generateVisualPromptsWithGemini } from '../services/geminiClient';
-import { fetchTopicRealImages } from '../services/knowledgeClient';
+import {
+  buildLocalVisualPromptsFallback,
+  generateVisualPromptsWithGemini,
+} from '../services/geminiClient';
+import {
+  AccurateMediaItem,
+  downloadMediaItemForCanvas,
+  fetchTopicRealImages,
+  searchAccurateMediaForScene,
+} from '../services/knowledgeClient';
 import { generateOfflineCanvasCard } from '../services/videoRenderer';
 import {
   SceneSegment,
@@ -46,35 +55,53 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
   project,
   config,
   onUpdateProject,
-  onOpenSettings,
+  onOpenSettings: _onOpenSettings,
   onNotify,
   onNextStage,
 }) => {
   const [isGeneratingPrompts, setIsGeneratingPrompts] = useState(false);
   const [isGeneratingAllVisuals, setIsGeneratingAllVisuals] = useState(false);
+  const [isMatchingAllMedia, setIsMatchingAllMedia] = useState(false);
   const [generatingImageId, setGeneratingImageId] = useState<string | null>(null);
+  const [matchingSceneId, setMatchingSceneId] = useState<string | null>(null);
+  const [matchedCandidates, setMatchedCandidates] = useState<Record<string, AccurateMediaItem[]>>({});
 
   const handleGeneratePrompts = async () => {
     if (project.scenes.length === 0) return;
-    if (!config.geminiApiKey.trim()) {
-      onNotify(
-        'warning',
-        'Gemini API Key belum diisi. Buka "Layanan & Key" atau tulis/edit prompt gambar secara manual.'
-      );
-      onOpenSettings();
-      return;
-    }
 
     setIsGeneratingPrompts(true);
     try {
-      const results = await generateVisualPromptsWithGemini({
-        apiKey: config.geminiApiKey,
-        model: config.geminiModel,
-        topic: project.topic || project.selectedTitle,
-        aspectRatio: project.aspectRatio,
-        visualStyle: project.visualStyle,
-        scenes: project.scenes,
-      });
+      let results: Array<{ id: string; visualPrompt: string }>;
+      let usedFallback = false;
+
+      if (config.geminiApiKey.trim()) {
+        try {
+          results = await generateVisualPromptsWithGemini({
+            apiKey: config.geminiApiKey,
+            model: config.geminiModel,
+            topic: project.topic || project.selectedTitle,
+            aspectRatio: project.aspectRatio,
+            visualStyle: project.visualStyle,
+            scenes: project.scenes,
+          });
+        } catch {
+          usedFallback = true;
+          results = buildLocalVisualPromptsFallback({
+            topic: project.topic || project.selectedTitle || 'Video Studio',
+            aspectRatio: project.aspectRatio,
+            visualStyle: project.visualStyle,
+            scenes: project.scenes,
+          });
+        }
+      } else {
+        usedFallback = true;
+        results = buildLocalVisualPromptsFallback({
+          topic: project.topic || project.selectedTitle || 'Video Studio',
+          aspectRatio: project.aspectRatio,
+          visualStyle: project.visualStyle,
+          scenes: project.scenes,
+        });
+      }
 
       onUpdateProject((prev) => ({
         ...prev,
@@ -83,7 +110,12 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
           return match?.visualPrompt ? { ...scene, visualPrompt: match.visualPrompt } : scene;
         }),
       }));
-      onNotify('success', 'Prompt gambar berbahasa Inggris berhasil dibuat untuk semua adegan.');
+      onNotify(
+        usedFallback ? 'info' : 'success',
+        usedFallback
+          ? 'Prompt visual berbahasa Inggris disusun otomatis tanpa kuota Gemini API.'
+          : 'Prompt gambar berbahasa Inggris berhasil dibuat dengan Gemini AI untuk semua adegan.'
+      );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal membuat prompt gambar.');
     } finally {
@@ -135,12 +167,28 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     const promptText =
       scene.visualPrompt.trim() ||
       `${project.visualStyle} scene of ${scene.title}, ${scene.visualHint || scene.narration.slice(0, 120)}`;
+    const sceneIdx = Math.max(
+      0,
+      project.scenes.findIndex((s) => s.id === scene.id)
+    );
 
     setGeneratingImageId(scene.id);
     try {
-      const dataUrl = await fetchOpenImageDataUrl(scene);
+      let dataUrl = await fetchOpenImageDataUrl(scene);
+      let source: SceneSegment['imageSource'] = 'pollinations';
+
       if (!dataUrl) {
-        throw new Error('Endpoint gambar terbuka sedang sibuk/limit.');
+        const wikiImages = await fetchTopicRealImages(
+          project.topic || project.selectedTitle || scene.title
+        ).catch(() => [] as string[]);
+        if (wikiImages.length > 0) {
+          dataUrl = wikiImages[sceneIdx % wikiImages.length];
+        }
+      }
+
+      if (!dataUrl) {
+        dataUrl = generateOfflineCanvasCard(scene, sceneIdx, project.aspectRatio);
+        source = 'canvas-card';
       }
 
       onUpdateProject((prev) => ({
@@ -150,19 +198,22 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
             ? {
                 ...s,
                 visualPrompt: s.visualPrompt || promptText,
-                imageDataUrl: dataUrl,
-                imageSource: 'pollinations',
+                imageDataUrl: dataUrl || s.imageDataUrl,
+                imageSource: source,
               }
             : s
         ),
       }));
-      onNotify('success', `Gambar gratis untuk "${scene.title}" berhasil dibuat.`);
+      onNotify(
+        source === 'canvas-card' ? 'info' : 'success',
+        source === 'canvas-card'
+          ? `Server gambar AI sedang padat — slide ilustrasi studio otomatis dipasang untuk "${scene.title}".`
+          : `Gambar visual untuk "${scene.title}" berhasil dibuat.`
+      );
     } catch (err) {
       onNotify(
         'warning',
-        `Endpoint gambar terbuka sedang sibuk/limit (${
-          err instanceof Error ? err.message : 'timeout'
-        }). Gunakan tombol "Upload Gambar" manual atau "Kartu Offline".`
+        err instanceof Error ? err.message : 'Gagal menyiapkan visual untuk adegan ini.'
       );
     } finally {
       setGeneratingImageId(null);
@@ -207,6 +258,94 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
       onNotify('success', `Seluruh ${nextScenes.length} adegan kini memiliki visual penuh siap render.`);
     } finally {
       setIsGeneratingAllVisuals(false);
+    }
+  };
+
+  const applyAccurateMediaToScene = async (sceneId: string, item: AccurateMediaItem) => {
+    const downloaded = await downloadMediaItemForCanvas(item);
+    if (!downloaded?.dataUrl) {
+      throw new Error(`Media "${item.title}" tidak dapat diunduh untuk kanvas render.`);
+    }
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) => {
+        if (s.id !== sceneId) return s;
+        if (s.videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(s.videoDataUrl);
+        if (downloaded.mediaType === 'video') {
+          return {
+            ...s,
+            videoDataUrl: downloaded.dataUrl,
+            videoBlob: downloaded.blob,
+            videoFileName: `${item.source}: ${item.title}`,
+            imageSource: 'uploaded',
+            visualHint: `${s.visualHint ? `${s.visualHint} · ` : ''}Sumber: ${item.source} (${item.score}%)`,
+          };
+        }
+        return {
+          ...s,
+          imageDataUrl: downloaded.dataUrl,
+          imageSource: 'uploaded',
+          videoDataUrl: undefined,
+          videoBlob: undefined,
+          videoFileName: undefined,
+          visualHint: `${s.visualHint ? `${s.visualHint} · ` : ''}Sumber: ${item.source} (${item.score}%)`,
+        };
+      }),
+    }));
+  };
+
+  const handleMatchAccurateMediaForScene = async (scene: SceneSegment) => {
+    const query = `${project.topic || ''} ${scene.title} ${scene.visualHint || ''}`.trim();
+    if (!query) return;
+    setMatchingSceneId(scene.id);
+    try {
+      const items = await searchAccurateMediaForScene(query, project.aspectRatio, true);
+      setMatchedCandidates((prev) => ({ ...prev, [scene.id]: items }));
+      if (items.length === 0) {
+        onNotify('info', `Belum ada footage/foto NASA atau Wikimedia yang cocok untuk "${scene.title}".`);
+        return;
+      }
+      const best = items[0];
+      await applyAccurateMediaToScene(scene.id, best);
+      onNotify(
+        'success',
+        `${best.mediaType === 'video' ? 'Klip video nyata' : 'Foto referensi'} dari ${best.source} terpasang (skor relevansi ${best.score}%).`
+      );
+    } catch (err) {
+      onNotify('warning', err instanceof Error ? err.message : 'Gagal mencocokkan media akurat.');
+    } finally {
+      setMatchingSceneId(null);
+    }
+  };
+
+  const handleMatchAllAccurateMedia = async () => {
+    if (project.scenes.length === 0) return;
+    setIsMatchingAllMedia(true);
+    let appliedCount = 0;
+    try {
+      for (let i = 0; i < project.scenes.length; i++) {
+        const sc = project.scenes[i];
+        const query = `${project.topic || ''} ${sc.title} ${sc.visualHint || ''}`.trim();
+        const items = await searchAccurateMediaForScene(query, project.aspectRatio, true);
+        if (items.length > 0) {
+          setMatchedCandidates((prev) => ({ ...prev, [sc.id]: items }));
+          const pick = items[i % Math.min(items.length, 3)] || items[0];
+          try {
+            await applyAccurateMediaToScene(sc.id, pick);
+            appliedCount += 1;
+          } catch {
+            // Skip unreadable item
+          }
+        }
+      }
+      onNotify(
+        appliedCount > 0 ? 'success' : 'info',
+        appliedCount > 0
+          ? `${appliedCount}/${project.scenes.length} adegan berhasil dicocokkan dengan media & footage nyata terverifikasi.`
+          : 'Tidak ada media stok eksternal yang lolos unduh — gunakan tombol Generate Semua Visual Adegan.'
+      );
+    } finally {
+      setIsMatchingAllMedia(false);
     }
   };
 
@@ -457,6 +596,25 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
             <button
               type="button"
+              disabled={isMatchingAllMedia || project.scenes.length === 0}
+              onClick={handleMatchAllAccurateMedia}
+              className="inline-flex items-center gap-2 rounded-lg border border-sky-400/35 bg-sky-500/10 px-4 py-2.5 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/20 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {isMatchingAllMedia ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Mencocokkan Footage...
+                </>
+              ) : (
+                <>
+                  <Search className="h-3.5 w-3.5 text-sky-300" />
+                  Cocokkan Footage &amp; Foto Akurat
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
               disabled={isGeneratingPrompts || project.scenes.length === 0}
               onClick={handleGeneratePrompts}
               className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#181E2C] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -469,7 +627,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
               ) : (
                 <>
                   <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />
-                  Prompt Gemini
+                  Prompt Visual AI
                 </>
               )}
             </button>
@@ -587,6 +745,20 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
+                  disabled={matchingSceneId === scene.id}
+                  onClick={() => handleMatchAccurateMediaForScene(scene)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-100 hover:bg-sky-500/20 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {matchingSceneId === scene.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Search className="h-3.5 w-3.5 text-sky-300" />
+                  )}
+                  Cari Footage/Foto Akurat
+                </button>
+
+                <button
+                  type="button"
                   disabled={isGenImg}
                   onClick={() => handleGenerateOpenImage(scene)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -626,6 +798,39 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   Ilustrasi Cepat
                 </button>
               </div>
+
+              {matchedCandidates[scene.id] && matchedCandidates[scene.id].length > 1 && (
+                <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                  <p className="text-[11px] font-mono-tabular text-[#9AA4B2]">
+                    Kandidat Media Terverifikasi ({matchedCandidates[scene.id].length}) — klik untuk ganti:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {matchedCandidates[scene.id].slice(0, 4).map((item, mIdx) => (
+                      <button
+                        key={`${item.url}-${mIdx}`}
+                        type="button"
+                        onClick={() => {
+                          setMatchingSceneId(scene.id);
+                          void applyAccurateMediaToScene(scene.id, item)
+                            .then(() =>
+                              onNotify(
+                                'success',
+                                `Media ${item.source} "${item.title.slice(0, 32)}" terpasang (${item.score}%).`
+                              )
+                            )
+                            .catch((e) =>
+                              onNotify('warning', e instanceof Error ? e.message : 'Gagal memuat kandidat.')
+                            )
+                            .finally(() => setMatchingSceneId(null));
+                        }}
+                        className="rounded border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#E6E9EF] hover:border-sky-400/50 truncate max-w-[180px]"
+                      >
+                        [{item.mediaType === 'video' ? 'MP4' : 'IMG'}] {item.source} · {item.score}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </article>
           );
         })}

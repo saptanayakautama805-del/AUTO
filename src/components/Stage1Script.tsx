@@ -1,14 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
   FileText,
   Flame,
   Globe,
   Loader2,
   Mic,
   Plus,
+  Search,
   Trash2,
   Upload,
   Wand2,
@@ -56,6 +61,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
   onNextStage,
 }) => {
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isObserving, setIsObserving] = useState(false);
   const [articleUrlInput, setArticleUrlInput] = useState(project.sourceUrl || '');
   const [isExtractingSource, setIsExtractingSource] = useState(false);
 
@@ -116,9 +122,16 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
       onNotify('warning', 'Buat atau generate segmen naskah terlebih dahulu.');
       return;
     }
-    const { project: optimized } = optimizeProjectLocallyForFyp(project);
+    const beforeScore = fypAudit.overallScore;
+    const { project: optimized, changesSummary } = optimizeProjectLocallyForFyp(project);
+    const afterAudit = analyzeFypReadiness(optimized);
     onUpdateProject(() => optimized);
-    onNotify('success', 'Naskah, hook 3 detik, dan durasi segmen dioptimasi agar nol jeda & siap FYP.');
+    const summaryNote =
+      changesSummary.length > 0 ? ` (${changesSummary.slice(0, 2).join(', ')})` : '';
+    onNotify(
+      'success',
+      `Optimasi FYP selesai: skor ${beforeScore} -> ${afterAudit.overallScore}/100!${summaryNote}`
+    );
   };
 
   const handleGenerateScript = async () => {
@@ -128,10 +141,10 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
     }
     if (!config.geminiApiKey.trim()) {
       onNotify(
-        'warning',
-        'Gemini API Key belum diisi. Buka "Layanan & Key" untuk mengisi key gratis atau gunakan tombol Buat Template Riset Lokal.'
+        'info',
+        'Gemini API Key kosong — menyusun naskah FYP otomatis via Riset Web & Template Lokal 2026.'
       );
-      onOpenSettings();
+      await handleCreateManualTemplate();
       return;
     }
 
@@ -140,7 +153,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
       const cleanTopic = project.topic.trim() || 'Ringkasan Artikel & Dokumen';
       const knowledge = project.sourceTextContext?.trim()
         ? undefined
-        : await researchTopicKnowledge(cleanTopic, project.language).catch(() => undefined);
+        : await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey).catch(() => undefined);
       const result = await generateScriptWithGemini({
         apiKey: config.geminiApiKey,
         model: config.geminiModel,
@@ -169,6 +182,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
         ctaText: result.ctaText,
         knowledgeSummary: result.knowledgeSummary,
         references: result.references,
+        researchObservation: result.researchObservation || knowledge?.observation || prev.researchObservation,
         scenes: result.scenes,
       }));
       onNotify('success', `Naskah faktual FYP berhasil dibuat (${result.scenes.length} segmen adegan).`);
@@ -180,13 +194,64 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
     }
   };
 
+  const handleRunObservation = async () => {
+    const cleanTopic = project.topic.trim();
+    if (!cleanTopic) {
+      onNotify('warning', 'Isi topik video terlebih dahulu untuk melakukan observasi lintas mesin pencari.');
+      return;
+    }
+    setIsObserving(true);
+    try {
+      const kb = await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey);
+      onUpdateProject((prev) => ({
+        ...prev,
+        knowledgeSummary: kb.summary || prev.knowledgeSummary,
+        references: kb.references.length > 0 ? kb.references : prev.references,
+        researchObservation: kb.observation || prev.researchObservation,
+      }));
+      const count = kb.references.length;
+      const enginesCount = kb.observation?.enginesResponded.length || 0;
+      onNotify(
+        count > 0 ? 'success' : 'info',
+        count > 0
+          ? `Observasi selesai: ${count} sumber terverifikasi dari ${enginesCount} mesin pencari global.`
+          : 'Observasi selesai, coba perluas kata kunci topik untuk hasil lebih banyak.'
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menjalankan observasi multi-search.');
+    } finally {
+      setIsObserving(false);
+    }
+  };
+
+  const handleInsertFactAsScene = (factText: string, idx: number) => {
+    const cleanFact = factText.trim();
+    if (!cleanFact) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: [
+        ...prev.scenes,
+        {
+          id: `scene-fact-${Date.now()}-${idx}`,
+          title: `Fakta Riset #${idx + 1}`,
+          narration: cleanFact,
+          durationSec: Math.max(5, Math.min(12, Math.round(cleanFact.split(/\s+/).length / 2.4) + 2)),
+          visualHint: `Data graphic & documentary footage illustrating: ${cleanFact.slice(0, 90)}`,
+          visualPrompt: '',
+          role: 'body',
+        },
+      ],
+    }));
+    onNotify('success', `Fakta #${idx + 1} ditambahkan sebagai segmen adegan baru.`);
+  };
+
   const handleCreateManualTemplate = async () => {
     setIsGenerating(true);
     try {
       const cleanTopic = project.topic.trim();
       const knowledge =
         cleanTopic && !project.sourceTextContext?.trim()
-          ? await researchTopicKnowledge(cleanTopic, project.language).catch(() => undefined)
+          ? await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey).catch(() => undefined)
           : undefined;
       const fallback = buildViralTemplateFallback({
         topic: cleanTopic || 'Ringkasan Dokumen',
@@ -213,6 +278,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
         ctaText: fallback.ctaText,
         knowledgeSummary: fallback.knowledgeSummary,
         references: fallback.references,
+        researchObservation: fallback.researchObservation || knowledge?.observation || prev.researchObservation,
         scenes: fallback.scenes,
       }));
       onNotify(
@@ -220,7 +286,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
         project.sourceTextContext?.trim()
           ? 'Naskah otomatis dirangkum dari artikel/PDF tanpa kuota Gemini API.'
           : knowledge?.references.length
-          ? `Naskah faktual dibuat dari ${knowledge.references.length} referensi web tanpa kuota Gemini API.`
+          ? `Naskah faktual dibuat dari ${knowledge.references.length} referensi multi-search tanpa kuota Gemini API.`
           : 'Template FYP (Hook + Value + CTA Subscribe) dibuat tanpa memakai kuota Gemini API.'
       );
     } finally {
@@ -486,14 +552,35 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
         </div>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
-          <button
-            type="button"
-            onClick={handleCreateManualTemplate}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
-          >
-            <FileText className="h-4 w-4 text-[#9AA4B2]" />
-            Buat Template Manual (0 Kuota API)
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={isObserving || isGenerating}
+              onClick={handleRunObservation}
+              className="inline-flex items-center gap-2 rounded-lg border border-sky-400/35 bg-sky-500/10 px-4 py-2.5 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/20 disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              {isObserving ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Mengobservasi Mesin Pencari...
+                </>
+              ) : (
+                <>
+                  <Search className="h-3.5 w-3.5 text-sky-300" />
+                  Observasi Riset Multi-Search
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCreateManualTemplate}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+            >
+              <FileText className="h-4 w-4 text-[#9AA4B2]" />
+              Buat Template Manual (0 Kuota API)
+            </button>
+          </div>
 
           <button
             type="button"
@@ -516,69 +603,227 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
         </div>
       </section>
 
-      {project.scenes.length > 0 && (
-        <section className="rounded-xl border border-white/10 bg-[#121722] p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Flame className="h-4 w-4 text-[#E5484D]" />
-              <span>Potensi FYP &amp; Retensi: {fypAudit.overallScore}/100 ({fypAudit.verdict})</span>
+      {(project.researchObservation || (project.references && project.references.length > 0)) && (
+        <section className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-[#E5484D]" />
+              <h2 className="text-sm font-semibold text-white">
+                Observasi Data &amp; Referensi Multi-Search Dunia
+              </h2>
             </div>
-            <p className="text-xs text-[#9AA4B2]">
-              Hook {fypAudit.hookScore}/100 · Pacing Nol Jeda {fypAudit.pacingScore}/100 · CTR Judul {fypAudit.ctrScore}/100
-            </p>
+            {project.researchObservation && (
+              <p className="text-xs font-mono-tabular text-[#9AA4B2]">
+                {project.researchObservation.enginesResponded.length} mesin merespons ·{' '}
+                {project.researchObservation.uniqueDomains.length} domain unik ·{' '}
+                {project.researchObservation.newsCount} berita ·{' '}
+                {project.researchObservation.academicCount} riset ilmiah
+              </p>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={handleOptimizeFyp}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 whitespace-nowrap shrink-0"
-          >
-            <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />
-            Optimasi FYP &amp; Hapus Jeda (1 Klik)
-          </button>
+
+          {project.researchObservation?.enginesResponded.length ? (
+            <p className="text-xs text-[#9AA4B2]">
+              Mesin pencari aktif:{' '}
+              <span className="font-mono-tabular text-[#E6E9EF]">
+                {project.researchObservation.enginesResponded.join(' · ')}
+              </span>
+            </p>
+          ) : null}
+
+          {project.researchObservation?.keyFacts && project.researchObservation.keyFacts.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-white">
+                Poin Fakta Terobservasi (Klik untuk Sisipkan ke Naskah)
+              </p>
+              <div className="grid gap-2 md:grid-cols-2">
+                {project.researchObservation.keyFacts.slice(0, 6).map((fact, fIdx) => (
+                  <div
+                    key={`${fact.slice(0, 24)}-${fIdx}`}
+                    className="flex items-start justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] p-3"
+                  >
+                    <p className="text-xs leading-relaxed text-[#E6E9EF]">{fact}</p>
+                    <button
+                      type="button"
+                      onClick={() => handleInsertFactAsScene(fact, fIdx)}
+                      className="rounded border border-white/15 bg-[#181E2C] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+                    >
+                      + Adegan
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {project.references && project.references.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-white">
+                Sumber Referensi Terverifikasi ({project.references.length})
+              </p>
+              <div className="grid gap-2.5 md:grid-cols-2">
+                {project.references.slice(0, 8).map((ref, rIdx) => (
+                  <a
+                    key={`${ref.url}-${rIdx}`}
+                    href={ref.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="group flex flex-col justify-between gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] p-3 transition-colors hover:border-white/25"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-medium text-white group-hover:text-[#FBBF24] line-clamp-1">
+                        {ref.title}
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA4B2]" />
+                    </div>
+                    {ref.snippet && (
+                      <p className="text-[11px] leading-relaxed text-[#9AA4B2] line-clamp-2">
+                        {ref.snippet}
+                      </p>
+                    )}
+                    <p className="text-[11px] font-mono-tabular text-[#6C7687]">
+                      {[ref.engine || ref.source, ref.domain, ref.publishedAt?.slice(0, 10)]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      {typeof ref.citationCount === 'number' && ref.citationCount > 0
+                        ? ` · ${ref.citationCount} sitasi`
+                        : ''}
+                    </p>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
-      {/* Title Options */}
-      {project.titleOptions.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-white">3 Opsi Judul Video</h2>
-            <span className="text-xs text-[#9AA4B2]">Klik salah satu opsi atau edit langsung</span>
+      {project.scenes.length > 0 && (
+        <section className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Flame className="h-4 w-4 text-[#E5484D]" />
+                <span>Potensi FYP &amp; Retensi: {fypAudit.overallScore}/100 ({fypAudit.verdict})</span>
+              </div>
+              <p className="text-xs font-mono-tabular text-[#9AA4B2]">
+                Hook 3s: {fypAudit.hookScore}/100 · Nol Jeda: {fypAudit.pacingScore}/100 · CTR Judul: {fypAudit.ctrScore}/100
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOptimizeFyp}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              Optimasi FYP &amp; Hapus Jeda (1 Klik)
+            </button>
           </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            {project.titleOptions.map((title, idx) => {
-              const active = project.selectedTitle === title;
-              return (
-                <button
-                  key={`${title}-${idx}`}
-                  type="button"
-                  onClick={() => onUpdateProject((prev) => ({ ...prev, selectedTitle: title }))}
-                  className={`rounded-xl border p-4 text-left transition-colors ${
-                    active
-                      ? 'border-[#E5484D] bg-[#E5484D]/10 text-white'
-                      : 'border-white/10 bg-[#121722] text-[#9AA4B2] hover:border-white/20 hover:text-white'
-                  }`}
-                >
-                  <div className="text-xs font-mono-tabular text-[#9AA4B2]">
-                    Opsi {idx + 1} {active ? '· Dipilih' : ''}
-                  </div>
-                  <div className="mt-1.5 text-sm font-medium leading-snug text-white">{title}</div>
-                </button>
-              );
-            })}
+
+          <div className="grid gap-2 border-t border-white/10 pt-3 sm:grid-cols-2 lg:grid-cols-3">
+            {fypAudit.checks.map((chk) => (
+              <div
+                key={chk.id}
+                className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs"
+              >
+                {chk.passed ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                )}
+                <span className={chk.passed ? 'text-[#E6E9EF]' : 'text-[#9AA4B2]'}>{chk.label}</span>
+              </div>
+            ))}
           </div>
-          <div>
-            <label htmlFor="selected-title-input" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-              Judul Aktif Proyek
-            </label>
-            <input
-              id="selected-title-input"
-              type="text"
-              value={project.selectedTitle}
-              onChange={(e) => onUpdateProject((prev) => ({ ...prev, selectedTitle: e.target.value }))}
-              placeholder="Judul video terpilih..."
-              className="w-full rounded-lg border border-white/10 bg-[#121722] px-4 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
-            />
+        </section>
+      )}
+
+      {/* Title Options & Viral Overlay Fields */}
+      {(project.titleOptions.length > 0 || project.scenes.length > 0) && (
+        <section className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
+          {project.titleOptions.length > 0 && (
+            <>
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-white">3 Opsi Judul Video</h2>
+                <span className="text-xs text-[#9AA4B2]">Klik salah satu opsi atau edit langsung</span>
+              </div>
+              <div className="grid gap-3 md:grid-cols-3">
+                {project.titleOptions.map((title, idx) => {
+                  const active = project.selectedTitle === title;
+                  return (
+                    <button
+                      key={`${title}-${idx}`}
+                      type="button"
+                      onClick={() => onUpdateProject((prev) => ({ ...prev, selectedTitle: title }))}
+                      className={`rounded-xl border p-4 text-left transition-colors ${
+                        active
+                          ? 'border-[#E5484D] bg-[#E5484D]/10 text-white'
+                          : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:border-white/20 hover:text-white'
+                      }`}
+                    >
+                      <div className="text-xs font-mono-tabular text-[#9AA4B2]">
+                        Opsi {idx + 1} {active ? '· Dipilih' : ''}
+                      </div>
+                      <div className="mt-1.5 text-sm font-medium leading-snug text-white">{title}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="md:col-span-2">
+              <label htmlFor="selected-title-input" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Judul Aktif Proyek (High-CTR)
+              </label>
+              <input
+                id="selected-title-input"
+                type="text"
+                value={project.selectedTitle}
+                onChange={(e) => onUpdateProject((prev) => ({ ...prev, selectedTitle: e.target.value }))}
+                placeholder="Judul video terpilih..."
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="hook-headline-input" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Hook Layar 3 Detik Pertama (Banner Video)
+              </label>
+              <input
+                id="hook-headline-input"
+                type="text"
+                value={project.hookHeadline || ''}
+                onChange={(e) => onUpdateProject((prev) => ({ ...prev, hookHeadline: e.target.value }))}
+                placeholder="Contoh: JARANG ORANG TAHU INI!"
+                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2 text-xs font-semibold text-white focus:border-[#E5484D] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="thumbnail-text-input" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                Teks Thumbnail &amp; CTA Penutup
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  id="thumbnail-text-input"
+                  type="text"
+                  aria-label="Teks Thumbnail"
+                  value={project.thumbnailText || ''}
+                  onChange={(e) => onUpdateProject((prev) => ({ ...prev, thumbnailText: e.target.value }))}
+                  placeholder="FAKTA TERBONGKAR"
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  aria-label="CTA Penutup Video"
+                  value={project.ctaText || ''}
+                  onChange={(e) => onUpdateProject((prev) => ({ ...prev, ctaText: e.target.value }))}
+                  placeholder="Komen & Subscribe!"
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                />
+              </div>
+            </div>
           </div>
         </section>
       )}

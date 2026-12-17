@@ -226,6 +226,7 @@ function sanitizeProject(parsed: Partial<ScriptProject> | null | undefined): Scr
     colorGrade: parsed.colorGrade || 'vivid-shorts',
     channelWatermark: parsed.channelWatermark ? String(parsed.channelWatermark) : '',
     knowledgeSummary: parsed.knowledgeSummary ? String(parsed.knowledgeSummary) : undefined,
+    researchObservation: parsed.researchObservation || undefined,
     scenes: Array.isArray(parsed.scenes) ? parsed.scenes.filter(Boolean) : [],
     titleOptions: Array.isArray(parsed.titleOptions) ? parsed.titleOptions.map(String) : [],
     references: Array.isArray(parsed.references) ? parsed.references.filter(Boolean) : [],
