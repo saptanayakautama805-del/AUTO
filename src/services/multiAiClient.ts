@@ -158,7 +158,7 @@ export async function callBestAi(
 
   // Static host / zero-backend fallback via Pollinations Free AI
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 28000);
+  const timer = setTimeout(() => controller.abort(), 7500);
   try {
     const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
     if (params.systemInstruction) {
@@ -176,6 +176,9 @@ export async function callBestAi(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages, jsonMode: Boolean(params.jsonMode) }),
     });
+    if (resp.status === 402 || resp.status === 429 || resp.status === 400) {
+      throw new Error(`Free AI HTTP ${resp.status}`);
+    }
     const text = (await resp.text()).trim();
     if (
       !resp.ok ||

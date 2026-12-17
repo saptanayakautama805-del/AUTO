@@ -365,51 +365,101 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
   const clean = normalizeQuery(topic) || topic.trim();
   if (!clean) return [];
 
+  const isStaticHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
+
   const kw = extractVisualKeywords(clean).slice(0, 2).join(' ') || clean;
-
-  const endpoints = [
-    `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-      clean
-    )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
-    `https://id.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-      clean
-    )}&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
-    `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-      kw
-    )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=1080&format=json&origin=*`,
-  ];
-
   const urls: string[] = [];
-  for (const ep of endpoints) {
-    const data = (await fetchJsonWithTimeout(ep, 4500)) as {
-      query?: {
-        pages?: Record<
-          string,
-          {
-            thumbnail?: { source?: string };
-            imageinfo?: Array<{ thumburl?: string; url?: string; mime?: string }>;
-          }
-        >;
-      };
-    } | null;
-    const pages = Object.values(data?.query?.pages ?? {});
-    for (const p of pages) {
-      const titleStr = String((p as { title?: string }).title || '').toLowerCase();
-      if (/(flag of|coat of arms|emblem of|locator map|blank map|diagram|logo|signature)/.test(titleStr)) {
-        continue;
+
+  if (!isStaticHost) {
+    try {
+      const serverData = (await fetchJsonWithTimeout(
+        `/api/media/search?q=${encodeURIComponent(clean)}&type=image&topic=${encodeURIComponent(clean)}`,
+        6500
+      )) as { items?: AccurateMediaItem[] } | null;
+      for (const item of serverData?.items || []) {
+        if (item.mediaType === 'image' && item.previewUrl && !urls.includes(item.previewUrl)) {
+          urls.push(item.previewUrl);
+        }
+        if (urls.length >= 6) break;
       }
-      const src =
-        p?.thumbnail?.source ||
-        p?.imageinfo?.[0]?.thumburl ||
-        p?.imageinfo?.[0]?.url;
-      if (src && /\.(jpe?g|png|webp)(\?|$)/i.test(src) && !urls.includes(src)) {
-        urls.push(src);
-      }
+    } catch {
+      // Fallback below
     }
-    if (urls.length >= 6) break;
   }
 
-  const results = await Promise.all(urls.slice(0, 6).map((u) => fetchImageAsDataUrl(u)));
+  if (urls.length < 4) {
+    const endpoints = [
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(kw)}&page_size=6&mature=false`,
+      `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+        clean
+      )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
+      `https://id.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+        clean
+      )}&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
+      `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+        kw
+      )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=1080&format=json&origin=*`,
+    ];
+
+    for (const ep of endpoints) {
+      if (ep.includes('api.openverse.org')) {
+        const ovData = (await fetchJsonWithTimeout(ep, 4500)) as {
+          results?: Array<{ id?: string; thumbnail?: string }>;
+        } | null;
+        for (const r of ovData?.results || []) {
+          const thumb = r.thumbnail || (r.id ? `https://api.openverse.org/v1/images/${r.id}/thumb/` : '');
+          if (thumb && !urls.includes(thumb)) urls.push(thumb);
+          if (urls.length >= 6) break;
+        }
+        if (urls.length >= 6) break;
+        continue;
+      }
+
+      const data = (await fetchJsonWithTimeout(ep, 4500)) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              thumbnail?: { source?: string };
+              imageinfo?: Array<{ thumburl?: string; url?: string; mime?: string }>;
+            }
+          >;
+        };
+      } | null;
+      const pages = Object.values(data?.query?.pages ?? {});
+      for (const p of pages) {
+        const titleStr = String((p as { title?: string }).title || '').toLowerCase();
+        if (/(flag of|coat of arms|emblem of|locator map|blank map|diagram|logo|signature)/.test(titleStr)) {
+          continue;
+        }
+        const src =
+          p?.thumbnail?.source ||
+          p?.imageinfo?.[0]?.thumburl ||
+          p?.imageinfo?.[0]?.url;
+        if (src && /\.(jpe?g|png|webp)(\?|$)/i.test(src) && !urls.includes(src)) {
+          urls.push(src);
+        }
+      }
+      if (urls.length >= 6) break;
+    }
+  }
+
+  const proxyPrefix = '/api/image-proxy?url=';
+  const results = await Promise.all(
+    urls.slice(0, 6).map((u) => {
+      if (u.startsWith(proxyPrefix)) {
+        const raw = u.slice(proxyPrefix.length);
+        try {
+          return fetchImageAsDataUrl(decodeURIComponent(raw));
+        } catch {
+          return fetchImageAsDataUrl(raw);
+        }
+      }
+      return fetchImageAsDataUrl(u);
+    })
+  );
   return results.filter(Boolean);
 }
 

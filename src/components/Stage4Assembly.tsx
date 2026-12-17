@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Archive, ArrowRight, Captions, CheckCircle2, Download, Film, Loader2, Play, RefreshCw, Square, Volume2, VolumeX } from 'lucide-react';
+import { Archive, ArrowRight, Captions, CheckCircle2, Download, Film, Loader2, Play, RefreshCw, SlidersHorizontal, Square, Volume2, VolumeX } from 'lucide-react';
 import { convertVideoBlobToMp4Best } from '../services/browserFfmpeg';
 import { generateVoiceoverForScene } from '../services/ttsClient';
 import { loadVoiceClones } from '../services/voiceCloneClient';
@@ -17,6 +17,7 @@ import {
   VoiceSettings,
 } from '../types/studio';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
+import { CapCutSyncStudio } from './CapCutSyncStudio';
 import { SafeZoneGuide, SafeZoneToggleButton } from './SafeZoneOverlay';
 
 interface Stage4AssemblyProps {
@@ -84,6 +85,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
   ]);
 
   const [autoFillMissingVoice, setAutoFillMissingVoice] = useState(true);
+  const [showCapCutTimeline, setShowCapCutTimeline] = useState(false);
   const [showSafeZone, setShowSafeZone] = useState(false);
   const [safeZonePlatform, setSafeZonePlatform] = useState<SafeZonePlatform>('universal');
   const [renderPhaseText, setRenderPhaseText] = useState('');
@@ -411,7 +413,20 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
             Satukan Adegan, Suara Narator, BGM &amp; Subtitle ke 1 File .MP4
           </h1>
         </div>
-        <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[#9AA4B2] font-mono-tabular">
+          <button
+            type="button"
+            disabled={isRendering}
+            onClick={() => setShowCapCutTimeline((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-sans text-xs font-medium transition-colors whitespace-nowrap ${
+              showCapCutTimeline
+                ? 'border-[#E5484D] bg-[#E5484D]/15 text-white'
+                : 'border-white/10 bg-[#121722] text-[#E6E9EF] hover:bg-white/10'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[#E5484D]" />
+            {showCapCutTimeline ? 'Tutup Timeline CapCut' : 'Timeline Sinkron CapCut (Text-to-Video)'}
+          </button>
           <span>{project.scenes.length} segmen</span>
           <span aria-hidden="true">·</span>
           <span>Estimasi {Math.round(estimatedTotalSec)}s</span>
@@ -419,6 +434,16 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           <span>100% Client-Side Canvas</span>
         </div>
       </div>
+
+      {showCapCutTimeline && (
+        <CapCutSyncStudio
+          project={project}
+          config={config}
+          voiceSettings={voiceSettings}
+          onUpdateProject={onUpdateProject}
+          onNotify={onNotify}
+        />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12 items-start">
         {/* Render Options */}

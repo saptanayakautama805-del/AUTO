@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileCode2, LogOut, SlidersHorizontal, User, X } from 'lucide-react';
+import { FileCode2, LogOut, Scissors, SlidersHorizontal, User, X } from 'lucide-react';
 import { AutopilotStudio } from './components/AutopilotStudio';
 import {
   EmailLoginGate,
@@ -48,6 +48,13 @@ const STORAGE_PROJECT_KEY = 'faivs_project_v1';
 const STORAGE_HISTORY_KEY = 'faivs_projects_history_v1';
 const STORAGE_KNOWN_GOOGLE_CLIENT_ID = 'faivs_known_google_client_id_v1';
 const STORAGE_THEME_KEY = 'faivs_studio_theme_v1';
+
+const STUDIO_THEMES: Array<{ id: StudioThemePreset; label: string; color: string }> = [
+  { id: 'cobalt', label: 'Cobalt Blue', color: '#3B82F6' },
+  { id: 'crimson', label: 'Crimson Studio', color: '#E5484D' },
+  { id: 'emerald', label: 'Emerald Pro', color: '#10B981' },
+  { id: 'amber', label: 'Amber Cinema', color: '#F59E0B' },
+];
 
 function loadInitialTheme(): StudioThemePreset {
   try {
@@ -928,7 +935,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Uniform Clean Navigation Links */}
-          <nav className="hidden md:flex items-center gap-6 text-[13px] font-medium" aria-label="Navigasi Utama">
+          <nav className="hidden md:flex items-center gap-5 text-[13px] font-medium" aria-label="Navigasi Utama">
             <button
               type="button"
               onClick={() => setViewMode('autopilot')}
@@ -936,7 +943,7 @@ export default function App() {
                 viewMode === 'autopilot' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Autopilot
+              Autopilot FYP
               {viewMode === 'autopilot' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
@@ -949,7 +956,7 @@ export default function App() {
                 viewMode === 'history' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Riwayat{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
+              Riwayat &amp; Seri{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
               {viewMode === 'history' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
@@ -962,7 +969,7 @@ export default function App() {
                 viewMode === 'editor' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Editor
+              Editor Tahap
               {viewMode === 'editor' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
@@ -971,11 +978,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('clipper')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative inline-flex items-center gap-1.5 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 viewMode === 'clipper' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Auto-Clipper
+              <Scissors className="h-3.5 w-3.5 text-[#E5484D]" />
+              Auto-Clipper AI
               {viewMode === 'clipper' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
@@ -988,18 +996,40 @@ export default function App() {
                 viewMode === 'export' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Ekspor &amp; Upload
+              Simpan &amp; Push
               {viewMode === 'export' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
           </nav>
 
-          {/* Zone 3: User Session + Settings */}
+          {/* Zone 3: Theme Swatches + User Session + Layanan & Key */}
           <div className="flex items-center gap-2 shrink-0">
+            <div
+              className="hidden xl:flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1"
+              title="Pilih Warna Tema Studio"
+            >
+              {STUDIO_THEMES.map((t) => {
+                const active = themePreset === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setThemePreset(t.id)}
+                    aria-label={`Tema ${t.label}`}
+                    title={`Tema ${t.label}`}
+                    style={{ backgroundColor: t.color }}
+                    className={`h-3.5 w-3.5 rounded-full transition-transform ${
+                      active ? 'ring-2 ring-white scale-110' : 'opacity-65 hover:opacity-100'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
             <div className="hidden lg:flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-3 py-1.5 text-xs text-[#94A0B2]">
               <User className="h-3.5 w-3.5 text-[#94A0B2] shrink-0" />
-              <span className="max-w-[150px] truncate text-[#EDF0F5]">{userSession.email}</span>
+              <span className="max-w-[140px] truncate text-[#EDF0F5]">{userSession.email}</span>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -1036,7 +1066,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-white/10 whitespace-nowrap shrink-0"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-[#E5484D]" />
-              <span>Pengaturan</span>
+              <span>Layanan &amp; Key</span>
             </button>
           </div>
         </div>
@@ -1050,7 +1080,7 @@ export default function App() {
               viewMode === 'autopilot' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Autopilot
+            Autopilot FYP
           </button>
           <button
             type="button"
@@ -1059,7 +1089,7 @@ export default function App() {
               viewMode === 'history' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Riwayat
+            Riwayat &amp; Seri
           </button>
           <button
             type="button"
@@ -1068,7 +1098,7 @@ export default function App() {
               viewMode === 'editor' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Editor
+            Editor Tahap
           </button>
           <button
             type="button"
@@ -1077,7 +1107,7 @@ export default function App() {
               viewMode === 'clipper' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Auto-Clipper
+            Auto-Clipper AI
           </button>
           <button
             type="button"
@@ -1086,7 +1116,7 @@ export default function App() {
               viewMode === 'export' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Ekspor
+            Simpan &amp; Push
           </button>
         </div>
       </header>

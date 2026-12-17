@@ -180,6 +180,7 @@ async function synthesizeGoogleTranslateTts(text: string, langCode: string): Pro
 
 const ALLOWED_IMAGE_HOSTS = new Set([
   'image.pollinations.ai',
+  'api.openverse.org',
   'upload.wikimedia.org',
   'thumb.wikimedia.org',
   'commons.wikimedia.org',
@@ -459,11 +460,8 @@ function extractDomainSafe(rawUrl: string): string {
 }
 
 function stripXmlCdataAndTags(raw: string): string {
-  return decodeHtmlEntitiesBasic(
-    raw
-      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-      .replace(/<[^>]+>/g, ' ')
-  );
+  const decoded = decodeHtmlEntitiesBasic(raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'));
+  return decoded.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function parseRssItems(xml: string, engineLabel: string, maxItems = 5): ServerSearchResultItem[] {
@@ -527,15 +525,17 @@ async function searchGoogleNewsRss(query: string, lang: 'id' | 'en'): Promise<Se
   return parseRssItems(xml, lang === 'id' ? 'Google News ID' : 'Google News Global', 5);
 }
 
-async function searchBingWebRss(query: string): Promise<ServerSearchResultItem[]> {
-  const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&format=rss`;
+async function searchBingWebRss(query: string, lang: 'id' | 'en' = 'id'): Promise<ServerSearchResultItem[]> {
+  const mkt = lang === 'id' ? 'cc=id&setlang=id&mkt=id-ID' : 'cc=us&setlang=en&mkt=en-US';
+  const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&${mkt}&format=rss`;
   const xml = await fetchTextSafe(url, 5200);
   if (!xml) return [];
   return parseRssItems(xml, 'Bing Web Search', 5);
 }
 
-async function searchBingNewsRss(query: string): Promise<ServerSearchResultItem[]> {
-  const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
+async function searchBingNewsRss(query: string, lang: 'id' | 'en' = 'id'): Promise<ServerSearchResultItem[]> {
+  const mkt = lang === 'id' ? 'cc=id&setlang=id&mkt=id-ID' : 'cc=us&setlang=en&mkt=en-US';
+  const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&${mkt}&format=rss`;
   const xml = await fetchTextSafe(url, 5200);
   if (!xml) return [];
   return parseRssItems(xml, 'Bing News', 5);
@@ -594,27 +594,121 @@ async function searchDuckDuckGoInstant(query: string): Promise<{
   }
 }
 
+const GENERIC_RESEARCH_STOPWORDS = new Set([
+  'yang', 'dan', 'atau', 'dari', 'untuk', 'dengan', 'pada', 'dalam', 'secara', 'bisa', 'dapat',
+  'akan', 'tidak', 'bukan', 'suka', 'sering', 'ternyata', 'diam', 'bikin', 'hancur', 'drastis',
+  'kecil', 'besar', 'paling', 'sangat', 'banyak', 'orang', 'hari', 'pagi', 'siang', 'sore', 'malam',
+  'waktu', 'saat', 'awal', 'akhir', 'cara', 'tips', 'trik', 'fakta', 'rahasia', 'kenapa', 'mengapa',
+  'bagaimana', 'tentang', 'karena', 'supaya', 'agar', 'sudah', 'kalau', 'jika', 'lebih', 'justru',
+  'membuat', 'menjadi', 'adalah', 'itu', 'ini', 'ada', 'the', 'and', 'for', 'with', 'that', 'this',
+  'how', 'why', 'what', 'when', 'where', 'from', 'into', 'your', 'about', 'small', 'secretly', 'ruin',
+  'make', 'more', 'most', 'very', 'some', 'things', 'mistakes', 'mistake', 'kesalahan',
+]);
+
+function extractRelevanceTokensServer(raw: string): string[] {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const rawWords = cleaned.split(/[\s-]+/).filter((w) => w.length >= 3 && !GENERIC_RESEARCH_STOPWORDS.has(w));
+  if (rawWords.length > 0) return Array.from(new Set(rawWords));
+  return Array.from(new Set(cleaned.split(/[\s-]+/).filter((w) => w.length >= 3)));
+}
+
+function scoreTopicRelevanceServer(queryTokens: string[], rawQuery: string, title: string, bodyText: string): number {
+  const tLower = title.toLowerCase();
+  const bLower = bodyText.toLowerCase();
+  const qLower = rawQuery.toLowerCase();
+  let score = 0;
+
+  let titleHits = 0;
+  let bodyHits = 0;
+  for (const tok of queryTokens) {
+    if (tLower.includes(tok)) {
+      titleHits += 1;
+      score += 6;
+    } else if (bLower.includes(tok)) {
+      bodyHits += 1;
+      score += 2;
+    }
+  }
+
+  // Reject unrelated bio/TV/geography/list pages when the query didn't ask for a person/show/list
+  const looksOffTopicEntity =
+    /\((acara televisi|sinetron|film|seri televisi|album|lagu|penyanyi|politikus|kecamatan|kabupaten|kelurahan|author|actor|singer|politician)\)|\b(adalah pemeran|penyanyi dangdut|pesepak bola|politikus indonesia|kecamatan di kabupaten|kunjungan kerja|sebagai presiden|born\s+\d{4}|born\s+[a-z]+\s+\d{1,2},?\s+\d{4}|age\s+\d{2}\s+in\s+\d{4}|is an?\s+[a-z\s]{2,32}(journalist|anchor|presenter|host|correspondent|comedian|musician|athlete|player|businessman|executive|personality|actor|actress|singer|therapist|politician|writer))\b/i.test(
+      `${title} ${bodyText.slice(0, 260)}`
+    ) ||
+    (/^(daftar|list of)\s+/i.test(title) && !/\b(daftar|list)\b/i.test(qLower));
+  if (looksOffTopicEntity && !qLower.includes(tLower.split('(')[0].trim())) {
+    return -20;
+  }
+
+  // Require at least 2 distinct core token matches whenever the query has 2+ core tokens
+  const totalMatchedTokens = titleHits + bodyHits;
+  if (queryTokens.length >= 2 && totalMatchedTokens < 2) {
+    return -5;
+  }
+  if (queryTokens.length === 1 && totalMatchedTokens === 0) {
+    return -5;
+  }
+  return score;
+}
+
+function extractCompactTopicKeywordsServer(raw: string): string {
+  const tokens = extractRelevanceTokensServer(raw);
+  return tokens.slice(0, 5).join(' ') || raw.trim();
+}
+
 async function searchWikipediaGlobal(
   lang: 'id' | 'en',
   query: string
 ): Promise<{ summary: string; facts: string[]; items: ServerSearchResultItem[] }> {
-  const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&srsearch=${encodeURIComponent(
-    query
-  )}&format=json`;
-  const searchRaw = await fetchTextSafe(searchUrl, 4800);
-  if (!searchRaw) return { summary: '', facts: [], items: [] };
-  try {
-    const searchData = JSON.parse(searchRaw) as {
-      query?: { search?: Array<{ title?: string }> };
-    };
-    const titles = (searchData?.query?.search || [])
-      .slice(0, 2)
-      .map((s) => s.title)
-      .filter((t): t is string => Boolean(t));
-    if (titles.length === 0) return { summary: '', facts: [], items: [] };
+  const compactQuery = extractCompactTopicKeywordsServer(query);
+  const queryTokens = extractRelevanceTokensServer(query);
+  const queriesToTry = compactQuery && compactQuery.toLowerCase() !== query.toLowerCase()
+    ? [query, compactQuery]
+    : [query];
 
-    const extUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=true&explaintext=true&exsentences=8&titles=${encodeURIComponent(
-      titles.join('|')
+  const candidateMap = new Map<string, { title: string; snippet: string }>();
+  for (const qTry of queriesToTry) {
+    const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srlimit=5&srsearch=${encodeURIComponent(
+      qTry
+    )}&format=json`;
+    const searchRaw = await fetchTextSafe(searchUrl, 4500);
+    if (!searchRaw) continue;
+    try {
+      const searchData = JSON.parse(searchRaw) as {
+        query?: { search?: Array<{ title?: string; snippet?: string }> };
+      };
+      for (const hit of searchData?.query?.search || []) {
+        if (!hit.title) continue;
+        const cleanSnippet = (hit.snippet || '').replace(/<[^>]+>/g, ' ');
+        if (!candidateMap.has(hit.title)) {
+          candidateMap.set(hit.title, { title: hit.title, snippet: cleanSnippet });
+        }
+      }
+      if (candidateMap.size >= 4) break;
+    } catch {
+      // Try next
+    }
+  }
+
+  const rankedTitles = Array.from(candidateMap.values())
+    .map((c) => ({
+      title: c.title,
+      score: scoreTopicRelevanceServer(queryTokens, query, c.title, c.snippet),
+    }))
+    .filter((c) => c.score >= 2)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2)
+    .map((c) => c.title);
+
+  if (rankedTitles.length === 0) return { summary: '', facts: [], items: [] };
+
+  try {
+    const extUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=true&exsentences=18&titles=${encodeURIComponent(
+      rankedTitles.join('|')
     )}&format=json`;
     const extRaw = await fetchTextSafe(extUrl, 4800);
     if (!extRaw) return { summary: '', facts: [], items: [] };
@@ -629,13 +723,18 @@ async function searchWikipediaGlobal(
 
     for (const p of pages) {
       const title = p.title?.trim();
-      const extract = decodeHtmlEntitiesBasic((p.extract || '').replace(/\[[0-9]+\]/g, ''));
+      const extract = decodeHtmlEntitiesBasic(
+        (p.extract || '').replace(/==+[^=]+==+/g, ' ').replace(/\[[0-9]+\]/g, '')
+      );
       if (!title || !extract) continue;
-      if (!summary) summary = extract.slice(0, 520);
+      if (scoreTopicRelevanceServer(queryTokens, query, title, extract.slice(0, 600)) < 2) {
+        continue;
+      }
+      if (!summary) summary = extract.slice(0, 560);
       const sentences = extract
         .split(/(?<=[.!?])\s+(?=[A-Z0-9"“])/)
         .map((s) => s.trim())
-        .filter((s) => s.length >= 28 && s.length <= 260);
+        .filter((s) => s.length >= 28 && s.length <= 280);
       for (const s of sentences) {
         if (!facts.includes(s)) facts.push(s);
       }
@@ -649,7 +748,7 @@ async function searchWikipediaGlobal(
         domain: `${lang}.wikipedia.org`,
       });
     }
-    return { summary, facts: facts.slice(0, 6), items };
+    return { summary, facts: facts.slice(0, 12), items };
   } catch {
     return { summary: '', facts: [], items: [] };
   }
@@ -892,7 +991,10 @@ async function translateQueryToEnglishServer(rawQuery: string): Promise<string> 
             'for', 'of', 'in', 'on', 'at', 'to', 'from', 'with', 'about', 'into',
             'fact', 'facts', 'secret', 'secrets', 'truth', 'reason', 'reasons',
             'can', 'could', 'would', 'should', 'that', 'this', 'these', 'those',
-            'hours', 'hour', 'minutes', 'seconds', 'day', 'days', 'many', 'most', 'really',
+            'hours', 'hour', 'minutes', 'seconds', 'day', 'days', 'many', 'most', 'really', 'your',
+            'small', 'little', 'big', 'huge', 'secretly', 'silently', 'mistake', 'mistakes',
+            'error', 'errors', 'thing', 'things', 'way', 'ways', 'ruin', 'ruins', 'destroy',
+            'make', 'makes', 'actually', 'bad', 'worst', 'best', 'top', 'easy', 'fast',
           ]);
           const keywords = translated
             .toLowerCase()
@@ -1224,8 +1326,10 @@ async function callUnifiedAiServer(params: {
   const tryPollinationsFree = async (preferredLabel: 'openai' | 'claude' | 'free-ai') => {
     const sysText =
       preferredLabel === 'claude'
-        ? `${params.systemInstruction || ''}\nWrite with crisp, nuanced, editorial storytelling depth and clear structure.`.trim()
-        : params.systemInstruction || '';
+        ? `${params.systemInstruction || ''}\nWrite with crisp, nuanced editorial storytelling depth and clear logical structure.`.trim()
+        : preferredLabel === 'openai'
+          ? `${params.systemInstruction || ''}\nWrite with sharp, high-retention ChatGPT pacing, concrete examples, and punchy hooks.`.trim()
+          : params.systemInstruction || '';
     const userText = params.jsonMode
       ? `${params.prompt}\n\nRespond strictly with valid JSON only (no markdown fences).`
       : params.prompt;
@@ -1235,7 +1339,7 @@ async function callUnifiedAiServer(params: {
     ];
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 24000);
+    const timer = setTimeout(() => controller.abort(), 7500);
     try {
       const resp = await fetch('https://text.pollinations.ai/', {
         method: 'POST',
@@ -1243,6 +1347,9 @@ async function callUnifiedAiServer(params: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages, jsonMode: Boolean(params.jsonMode) }),
       });
+      if (resp.status === 402 || resp.status === 429 || resp.status === 400) {
+        throw new Error('Free AI endpoint sedang batas antrean — langsung memakai mesin fakta lokal.');
+      }
       const raw = (await resp.text()).trim();
       if (
         !resp.ok ||
@@ -2073,25 +2180,66 @@ async function startServer() {
         ...arxiv.items,
       ];
 
+      const combinedTopicTokens = Array.from(
+        new Set([...extractRelevanceTokensServer(query), ...extractRelevanceTokensServer(intlQuery)])
+      );
+
       const seenUrls = new Set<string>();
-      const references: ServerSearchResultItem[] = [];
+      const scoredRefs: Array<{ item: ServerSearchResultItem; score: number }> = [];
       const enginesRespondedSet = new Set<string>();
 
       for (const item of rawPool) {
         if (!item.url || seenUrls.has(item.url)) continue;
         seenUrls.add(item.url);
         enginesRespondedSet.add(item.engine);
-        references.push(item);
+        const relScore = scoreTopicRelevanceServer(
+          combinedTopicTokens,
+          query,
+          item.title,
+          item.snippet || ''
+        );
+        if (relScore >= 0) {
+          scoredRefs.push({ item, score: relScore });
+        }
       }
+      scoredRefs.sort((a, b) => b.score - a.score);
+      const references: ServerSearchResultItem[] = scoredRefs.map((r) => r.item);
 
       const newsSnippets = [...googleNewsId, ...googleNewsGlobal, ...bingNews, ...bingWeb]
+        .filter(
+          (n) =>
+            scoreTopicRelevanceServer(combinedTopicTokens, query, n.title, n.snippet || '') >= 2
+        )
         .map((n) => (n.snippet ? `${n.title}: ${n.snippet}` : n.title))
         .filter((s) => s.length >= 28 && s.length <= 240);
 
+      const filterFactsByRelevance = (pool: string[]): string[] =>
+        pool.filter((f) =>
+          scoreTopicRelevanceServer(combinedTopicTokens, query, f.slice(0, 80), f) >= 2
+        );
+
       const orderedFacts: string[] = [];
       const factPools = preferEnglish
-        ? [geminiGrounded.facts, wikiEn.facts, wikidata.facts, ddg.facts, academic.facts, arxiv.facts, wikiId.facts, newsSnippets]
-        : [geminiGrounded.facts, wikiId.facts, wikiEn.facts, wikidata.facts, ddg.facts, academic.facts, arxiv.facts, newsSnippets];
+        ? [
+            geminiGrounded.facts,
+            newsSnippets,
+            filterFactsByRelevance(wikiEn.facts),
+            filterFactsByRelevance(wikidata.facts),
+            filterFactsByRelevance(ddg.facts),
+            filterFactsByRelevance(academic.facts),
+            filterFactsByRelevance(arxiv.facts),
+            filterFactsByRelevance(wikiId.facts),
+          ]
+        : [
+            geminiGrounded.facts,
+            filterFactsByRelevance(wikiId.facts),
+            newsSnippets,
+            filterFactsByRelevance(wikiEn.facts),
+            filterFactsByRelevance(wikidata.facts),
+            filterFactsByRelevance(ddg.facts),
+            filterFactsByRelevance(academic.facts),
+            filterFactsByRelevance(arxiv.facts),
+          ];
 
       for (const pool of factPools) {
         for (const f of pool) {
@@ -2168,10 +2316,27 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         new Set(references.map((r) => r.domain).filter((d): d is string => Boolean(d)))
       );
 
+      const wikiIdOk =
+        wikiId.summary &&
+        scoreTopicRelevanceServer(combinedTopicTokens, query, wikiId.items[0]?.title || '', wikiId.summary) >= 2
+          ? wikiId.summary
+          : '';
+      const wikiEnOk =
+        wikiEn.summary &&
+        scoreTopicRelevanceServer(combinedTopicTokens, query, wikiEn.items[0]?.title || '', wikiEn.summary) >= 2
+          ? wikiEn.summary
+          : '';
+
       const summary =
         aiSummary ||
-        (preferEnglish ? wikiEn.summary || wikiId.summary : wikiId.summary || wikiEn.summary) ||
+        (preferEnglish
+          ? wikiEnOk || newsSnippets.slice(0, 3).join(' ') || wikiIdOk
+          : wikiIdOk || newsSnippets.slice(0, 3).join(' ') || wikiEnOk) ||
         orderedFacts.slice(0, 3).join(' ') ||
+        references
+          .slice(0, 3)
+          .map((r) => (r.snippet ? `${r.title}: ${r.snippet}` : r.title))
+          .join(' · ') ||
         '';
 
       res.json({
@@ -2206,8 +2371,18 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         return;
       }
       const query = rawQuery.slice(0, 140);
-      const translatedQuery = await translateQueryToEnglishServer(query);
+      const [translatedQuery, translatedTopic] = await Promise.all([
+        translateQueryToEnglishServer(query),
+        rawTopic && rawTopic.toLowerCase() !== query.toLowerCase()
+          ? translateQueryToEnglishServer(rawTopic)
+          : Promise.resolve(''),
+      ]);
       const searchEn = translatedQuery || query;
+      const compactSearchEn = searchEn.split(/\s+/).slice(0, 3).join(' ').trim() || searchEn;
+      const fallbackSearchEn = (translatedTopic || extractCompactTopicKeywordsServer(searchEn) || searchEn)
+        .split(/\s+/)
+        .slice(0, 3)
+        .join(' ');
 
       interface MediaCandidate {
         id: string;
@@ -2231,13 +2406,13 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
           .filter((w) => w.length >= 3);
 
       const allQueryTokens = Array.from(
-        new Set([...tokenize(query), ...tokenize(searchEn), ...tokenize(rawTopic)])
+        new Set([...tokenize(query), ...tokenize(searchEn), ...tokenize(rawTopic), ...tokenize(translatedTopic)])
       );
       const coreTokens = Array.from(new Set([...tokenize(searchEn), ...tokenize(query)]));
 
       const isNoisyWikimediaAsset = (title: string) => {
         const low = title.toLowerCase();
-        if (/(flag of|coat of arms|emblem of|locator map|blank map|map of|diagram|icon|logo|signature|autograph|disambig)/.test(low)) {
+        if (/(flag of|coat of arms|emblem of|locator map|blank map|map of|diagram|icon|logo|signature|autograph|disambig|wikimedia commons)/.test(low)) {
           return !/(flag|map|logo|diagram|peta|bendera)/.test(query.toLowerCase());
         }
         return false;
@@ -2248,7 +2423,6 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         const lower = title.toLowerCase();
         const coreHits = coreTokens.filter((t) => lower.includes(t)).length;
         const topicHits = allQueryTokens.filter((t) => lower.includes(t)).length;
-        // Strict relevance gate: drop candidates with 0 query-token overlap unless explicitly matched
         if (coreHits === 0 && topicHits === 0 && exactMatchBonus === 0) {
           return null;
         }
@@ -2257,10 +2431,16 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         return Math.min(99, computed);
       };
 
-      const [commonsRaw, wikiEnRaw, wikiIdRaw, nasaRaw] = await Promise.all([
+      const [openverseRaw, commonsRaw, wikiEnRaw, wikiIdRaw, nasaRaw, archiveRaw] = await Promise.all([
+        fetchTextSafe(
+          `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+            compactSearchEn
+          )}&page_size=12&mature=false`,
+          5200
+        ),
         fetchTextSafe(
           `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
-            searchEn
+            compactSearchEn
           )}&gsrlimit=10&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`,
           5200
         ),
@@ -2280,11 +2460,58 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
           ? Promise.resolve(null)
           : fetchTextSafe(
               `https://images-api.nasa.gov/search?q=${encodeURIComponent(
-                searchEn
+                compactSearchEn
               )}&media_type=video,image&page_size=6`,
-              5200
+              5000
+            ),
+        mediaType === 'image'
+          ? Promise.resolve(null)
+          : fetchTextSafe(
+              `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+                `${compactSearchEn} AND mediatype:movies`
+              )}&fl[]=identifier,title&rows=4&output=json`,
+              4500
             ),
       ]);
+
+      // 0. Openverse Creative Commons High-Quality Photography (20,000/day free, fast HTTPS proxy on api.openverse.org)
+      if (openverseRaw) {
+        try {
+          const ovData = JSON.parse(openverseRaw) as {
+            results?: Array<{
+              id?: string;
+              title?: string;
+              url?: string;
+              thumbnail?: string;
+              foreign_landing_url?: string;
+              width?: number;
+              height?: number;
+              source?: string;
+            }>;
+          };
+          for (const [idx, item] of (ovData.results || []).entries()) {
+            const thumb = item.thumbnail || (item.id ? `https://api.openverse.org/v1/images/${item.id}/thumb/` : '');
+            if (!thumb || !thumb.startsWith('https://api.openverse.org/')) continue;
+            const cleanTitle = (item.title || compactSearchEn).trim();
+            const sc = scoreMatch(cleanTitle, 72, idx < 3 ? 8 : 2) ?? (idx < 4 ? 70 - idx * 3 : null);
+            if (sc === null) continue;
+            candidates.push({
+              id: `openverse-${item.id || idx + 1}`,
+              title: cleanTitle,
+              mediaType: 'image',
+              url: item.url || thumb,
+              previewUrl: `/api/image-proxy?url=${encodeURIComponent(thumb)}`,
+              source: `Openverse CC (${item.source || 'Photo'})`,
+              sourcePageUrl: item.foreign_landing_url || thumb,
+              width: item.width,
+              height: item.height,
+              score: sc,
+            });
+          }
+        } catch {
+          // Ignore parse error
+        }
+      }
 
       // 1. Wikimedia Commons high-resolution real photographs
       if (commonsRaw) {
@@ -2447,6 +2674,103 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
           );
         } catch {
           // Ignore
+        }
+      }
+
+      // Internet Archive Open Video Clips
+      if (archiveRaw && mediaType !== 'image') {
+        try {
+          const arc = JSON.parse(archiveRaw) as {
+            response?: { docs?: Array<{ identifier?: string; title?: string }> };
+          };
+          const docs = (arc.response?.docs || []).slice(0, 3);
+          await Promise.all(
+            docs.map(async (doc, idx) => {
+              if (!doc.identifier || !doc.title) return;
+              const sc = scoreMatch(doc.title, 66);
+              if (sc === null) return;
+              const metaRaw = await fetchTextSafe(
+                `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}/files`,
+                3500
+              );
+              if (!metaRaw) return;
+              try {
+                const filesData = JSON.parse(metaRaw) as {
+                  result?: Array<{ name?: string; size?: string; format?: string }>;
+                };
+                const mp4 = (filesData.result || []).find(
+                  (f) =>
+                    f.name &&
+                    /\.mp4$/i.test(f.name) &&
+                    Number(f.size || 0) > 50_000 &&
+                    Number(f.size || 0) < 22 * 1024 * 1024
+                );
+                if (mp4?.name) {
+                  const vidUrl = `https://archive.org/download/${encodeURIComponent(
+                    doc.identifier
+                  )}/${encodeURIComponent(mp4.name)}`;
+                  candidates.push({
+                    id: `archive-vid-${idx + 1}`,
+                    title: doc.title,
+                    mediaType: 'video',
+                    url: vidUrl,
+                    previewUrl: `/api/media-proxy?url=${encodeURIComponent(vidUrl)}`,
+                    source: 'Internet Archive Video',
+                    sourcePageUrl: `https://archive.org/details/${encodeURIComponent(doc.identifier)}`,
+                    score: sc,
+                  });
+                }
+              } catch {
+                // Ignore
+              }
+            })
+          );
+        } catch {
+          // Ignore
+        }
+      }
+
+      // Secondary Openverse query using broader topic keyword if strict pass returned fewer than 2 items
+      if (candidates.length < 2 && fallbackSearchEn && fallbackSearchEn !== compactSearchEn) {
+        const fbRaw = await fetchTextSafe(
+          `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+            fallbackSearchEn
+          )}&page_size=8&mature=false`,
+          4200
+        );
+        if (fbRaw) {
+          try {
+            const ovFb = JSON.parse(fbRaw) as {
+              results?: Array<{
+                id?: string;
+                title?: string;
+                url?: string;
+                thumbnail?: string;
+                foreign_landing_url?: string;
+                width?: number;
+                height?: number;
+                source?: string;
+              }>;
+            };
+            for (const [idx, item] of (ovFb.results || []).slice(0, 5).entries()) {
+              const thumb = item.thumbnail || (item.id ? `https://api.openverse.org/v1/images/${item.id}/thumb/` : '');
+              if (!thumb || !thumb.startsWith('https://api.openverse.org/')) continue;
+              candidates.push({
+                id: `openverse-fb-${item.id || idx + 1}`,
+                title: (item.title || fallbackSearchEn).trim(),
+                mediaType: 'image',
+                url: item.url || thumb,
+                previewUrl: `/api/image-proxy?url=${encodeURIComponent(thumb)}`,
+                source: `Openverse CC (${item.source || 'Topic'})`,
+                sourcePageUrl: item.foreign_landing_url || thumb,
+                width: item.width,
+                height: item.height,
+                score: 60 - idx * 2,
+              });
+            }
+          } catch {
+            // Ignore
+          }
         }
       }
 

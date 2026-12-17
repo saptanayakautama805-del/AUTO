@@ -112,30 +112,27 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     const isStaticHost =
       typeof window !== 'undefined' &&
       (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
-    const targets = isStaticHost
-      ? [rawUrl]
-      : [`/api/image-proxy?url=${encodeURIComponent(rawUrl)}`, rawUrl];
+    const target = isStaticHost
+      ? rawUrl
+      : `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
 
-    for (const target of targets) {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 16000);
-        const res = await fetch(target, { signal: controller.signal });
-        clearTimeout(timeoutId);
-        if (!res.ok) continue;
-        const blob = await res.blob();
-        if (!blob.type.startsWith('image/') || blob.size < 1200) continue;
-        return await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(new Error('Gagal memproses gambar.'));
-          reader.readAsDataURL(blob);
-        });
-      } catch {
-        // Try next
-      }
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5500);
+      const res = await fetch(target, { signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/') || blob.size < 1200) return null;
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Gagal memproses gambar.'));
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return null;
     }
-    return null;
   };
 
   const handleGenerateOpenImage = async (scene: SceneSegment) => {
@@ -149,8 +146,35 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
     setGeneratingImageId(scene.id);
     try {
-      let dataUrl = await fetchOpenImageDataUrl(scene);
-      let source: SceneSegment['imageSource'] = 'pollinations';
+      const query = (
+        scene.visualSearchQuery ||
+        scene.visualHint ||
+        scene.title ||
+        project.topic ||
+        ''
+      ).trim();
+
+      let dataUrl: string | null = null;
+      let source: SceneSegment['imageSource'] = 'uploaded';
+
+      const matched = await searchAccurateMediaForScene(
+        query,
+        project.aspectRatio,
+        false,
+        project.topic || project.selectedTitle
+      ).catch(() => [] as AccurateMediaItem[]);
+      if (matched.length > 0) {
+        const downloaded = await downloadMediaItemForCanvas(matched[0]).catch(() => null);
+        if (downloaded?.dataUrl) {
+          dataUrl = downloaded.dataUrl;
+          source = 'uploaded';
+        }
+      }
+
+      if (!dataUrl) {
+        dataUrl = await fetchOpenImageDataUrl(scene);
+        if (dataUrl) source = 'pollinations';
+      }
 
       if (!dataUrl) {
         const wikiImages = await fetchTopicRealImages(
@@ -182,8 +206,8 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
       onNotify(
         source === 'canvas-card' ? 'info' : 'success',
         source === 'canvas-card'
-          ? `Server gambar AI sedang padat — slide ilustrasi studio otomatis dipasang untuk "${scene.title}".`
-          : `Gambar visual untuk "${scene.title}" berhasil dibuat.`
+          ? `Slide ilustrasi studio otomatis dipasang untuk "${scene.title}".`
+          : `Gambar visual akurat untuk "${scene.title}" berhasil dipasang.`
       );
     } catch (err) {
       onNotify(
@@ -198,6 +222,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
   const handleGenerateAllVisuals = async () => {
     if (project.scenes.length === 0) return;
     setIsGeneratingAllVisuals(true);
+    const usedUrls = new Set<string>();
     try {
       const wikiImages = await fetchTopicRealImages(project.topic || project.selectedTitle || 'edukasi').catch(
         () => [] as string[]
@@ -210,6 +235,37 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
           batch.map(async (idx) => {
             const sc = nextScenes[idx];
             if (sc.videoDataUrl || (sc.imageDataUrl && sc.imageSource !== 'canvas-card')) return;
+            const query = (
+              sc.visualSearchQuery ||
+              sc.visualHint ||
+              sc.title ||
+              project.topic ||
+              ''
+            ).trim();
+            const items = await searchAccurateMediaForScene(
+              query,
+              project.aspectRatio,
+              true,
+              project.topic || project.selectedTitle
+            ).catch(() => [] as AccurateMediaItem[]);
+            const pick = items.find((m) => !usedUrls.has(m.url)) || items[0];
+            if (pick) {
+              usedUrls.add(pick.url);
+              const dl = await downloadMediaItemForCanvas(pick).catch(() => null);
+              if (dl?.dataUrl) {
+                nextScenes[idx] =
+                  dl.mediaType === 'video'
+                    ? {
+                        ...sc,
+                        videoDataUrl: dl.dataUrl,
+                        videoBlob: dl.blob,
+                        videoFileName: `${pick.source}: ${pick.title}`,
+                        imageSource: 'uploaded',
+                      }
+                    : { ...sc, imageDataUrl: dl.dataUrl, imageSource: 'uploaded' };
+                return;
+              }
+            }
             const openUrl = await fetchOpenImageDataUrl(sc);
             if (openUrl) {
               nextScenes[idx] = { ...sc, imageDataUrl: openUrl, imageSource: 'pollinations' };

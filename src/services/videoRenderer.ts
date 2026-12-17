@@ -188,7 +188,7 @@ function estimateWordSpeechSpan(word: string): {
  * Aligns spoken words precisely to 200Hz (5ms) smoothed voiced energy + syllable onset flux,
  * and locks punctuation-delimited clauses onto corresponding voiced speech islands so breath pauses never drift.
  */
-function computeWordTimingsFromAudio(
+export function computeWordTimingsFromAudio(
   narration: string,
   durationSec: number,
   audioBuffer: AudioBuffer | null
@@ -386,10 +386,8 @@ export function generateSrtFromProject(project: ScriptProject): string {
   for (const scene of scenes) {
     const text = (scene.narration || '').trim();
     const wordCount = text.split(/\s+/).filter(Boolean).length;
-    const fallbackDur = Math.max(2.0, Math.round((wordCount / 2.65 + 0.45) * 10) / 10);
-    const dur = scene.audioDurationSec
-      ? Math.max(1.2, scene.audioDurationSec)
-      : Math.max(2.0, Math.min(scene.durationSec || fallbackDur, fallbackDur + 1.0));
+    const wordBasedSec = Math.max(2.0, Math.round((wordCount / 2.65 + 0.45) * 10) / 10);
+    const dur = Math.max(2.0, scene.audioDurationSec || scene.durationSec || wordBasedSec);
 
     if (text) {
       const timings = computeWordTimingsFromAudio(text, dur, null);

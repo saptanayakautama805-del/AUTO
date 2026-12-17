@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  Clapperboard,
   Download,
   Globe,
   ListChecks,
@@ -11,8 +12,11 @@ import {
   Mic,
   Music,
   Play,
+  Scissors,
   SlidersHorizontal,
+  Sparkles,
   Square,
+  Trash2,
   Upload,
   Wand2,
   X,
@@ -27,8 +31,15 @@ import {
   generateScriptWithBestAi,
   generateSeoAndSocialKitsWithBestAi,
   generateVisualPromptsWithBestAi,
+  OPENAI_TTS_VOICES,
 } from '../services/multiAiClient';
-import { loadVoiceClones } from '../services/voiceCloneClient';
+import {
+  analyzeAudioSampleForVoiceClone,
+  deleteVoiceClone,
+  loadVoiceClones,
+  saveVoiceClone,
+} from '../services/voiceCloneClient';
+import { CapCutSyncStudio } from './CapCutSyncStudio';
 import { optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import {
   downloadMediaItemForCanvas,
@@ -202,8 +213,75 @@ let cachedImageProxyAvailable: boolean | null =
   (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:')
     ? false
     : null;
+let pollinationsTimedOutCount = 0;
+
+const QUICK_FORMAT_PRESETS: Array<{
+  id: string;
+  label: string;
+  sub: string;
+  aspectRatio: AspectRatio;
+  durationSec: number;
+  visualStyle: VisualStyle;
+  dialogueMode?: boolean;
+}> = [
+  {
+    id: 'shorts-fyp',
+    label: 'Shorts Viral FYP',
+    sub: '9:16 · 45 detik',
+    aspectRatio: '9:16',
+    durationSec: 45,
+    visualStyle: 'Cinematic',
+    dialogueMode: false,
+  },
+  {
+    id: 'tiktok-reels',
+    label: 'TikTok & IG Reels',
+    sub: '9:16 · 60 detik',
+    aspectRatio: '9:16',
+    durationSec: 60,
+    visualStyle: 'Cinematic',
+    dialogueMode: false,
+  },
+  {
+    id: 'yt-edu',
+    label: 'YouTube Edukasi',
+    sub: '16:9 · 90 detik',
+    aspectRatio: '16:9',
+    durationSec: 90,
+    visualStyle: 'Documentary',
+    dialogueMode: false,
+  },
+  {
+    id: 'yt-deep-180',
+    label: 'Bedah Tuntas 3 Menit',
+    sub: '16:9 · 180 detik',
+    aspectRatio: '16:9',
+    durationSec: 180,
+    visualStyle: 'Documentary',
+    dialogueMode: false,
+  },
+  {
+    id: 'yt-doc-300',
+    label: 'Dokumenter 5 Menit',
+    sub: '16:9 · 300 detik',
+    aspectRatio: '16:9',
+    durationSec: 300,
+    visualStyle: 'Realistic Photography',
+    dialogueMode: false,
+  },
+  {
+    id: 'podcast-duo',
+    label: 'Podcast 2 Suara',
+    sub: '9:16 · 60 detik',
+    aspectRatio: '9:16',
+    durationSec: 60,
+    visualStyle: 'Cinematic',
+    dialogueMode: true,
+  },
+];
 
 async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, style: VisualStyle): Promise<string | null> {
+  if (pollinationsTimedOutCount >= 2) return null;
   const w = aspectRatio === '16:9' ? 1280 : 720;
   const h = aspectRatio === '16:9' ? 720 : 1280;
   const cleanPrompt = prompt.trim().slice(0, 200);
@@ -211,36 +289,39 @@ async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, styl
     `${cleanPrompt}, ${style}, cinematic lighting, high detail, no text`
   );
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const seed = Math.floor(Math.random() * 999999) + attempt * 77;
-    const rawUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
-    const targets =
-      cachedImageProxyAvailable === false
-        ? [rawUrl]
-        : [`/api/image-proxy?url=${encodeURIComponent(rawUrl)}`, rawUrl];
-    for (const target of targets) {
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 16000);
-        const res = await fetch(target, { signal: controller.signal });
-        clearTimeout(timer);
-        if (target.startsWith('/api/image-proxy')) {
-          if (res.status === 404 || res.status === 405) {
-            cachedImageProxyAvailable = false;
-          } else if (res.ok) {
-            cachedImageProxyAvailable = true;
-          }
-        }
-        if (!res.ok) continue;
-        const blob = await res.blob();
-        if (!blob.type.startsWith('image/') || blob.size < 8500) continue;
-        return await blobToDataUrl(blob);
-      } catch {
-        // Try fallback
+  const seed = Math.floor(Math.random() * 999999);
+  const rawUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
+  const target =
+    cachedImageProxyAvailable === false
+      ? rawUrl
+      : `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(target, { signal: controller.signal });
+    clearTimeout(timer);
+    if (target.startsWith('/api/image-proxy')) {
+      if (res.status === 404 || res.status === 405) {
+        cachedImageProxyAvailable = false;
+      } else if (res.ok) {
+        cachedImageProxyAvailable = true;
       }
     }
+    if (!res.ok) {
+      pollinationsTimedOutCount += 1;
+      return null;
+    }
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/') || blob.size < 8500) {
+      pollinationsTimedOutCount += 1;
+      return null;
+    }
+    pollinationsTimedOutCount = 0;
+    return await blobToDataUrl(blob);
+  } catch {
+    pollinationsTimedOutCount += 1;
+    return null;
   }
-  return null;
 }
 
 export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
@@ -249,14 +330,14 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   voiceSettings,
   recentProjects = [],
   onUpdateConfig,
-  onUpdateVoiceSettings: _onUpdateVoiceSettings,
+  onUpdateVoiceSettings,
   onUpdateProject,
   onSetRenderResult,
   onUpdateSeo,
   onCompleteToExport,
   onOpenSettings,
   onOpenEditor,
-  onOpenClipper: _onOpenClipper,
+  onOpenClipper,
   onOpenHistory,
   onResumeProject,
   onStartNewProject,
@@ -265,7 +346,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   const [isRunning, setIsRunning] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showBatchQueue, setShowBatchQueue] = useState(false);
-  const [showSourceImporter, setShowSourceImporter] = useState(Boolean(project.sourceTextContext));
+  const [showCapCutStudio, setShowCapCutStudio] = useState(false);
+  const [showSourceImporter, setShowSourceImporter] = useState(true);
   const [visualSourceMode, setVisualSourceMode] = useState<VisualSourceMode>('hybrid');
   const [batchTextInput, setBatchTextInput] = useState('');
   const [batchPreset, setBatchPreset] = useState<BatchPresetId>('shorts-fyp');
@@ -282,12 +364,103 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   const [renderPercent, setRenderPercent] = useState(0);
   const [articleUrlInput, setArticleUrlInput] = useState(project.sourceUrl || '');
   const [isExtractingSource, setIsExtractingSource] = useState(false);
+  const [voiceClones, setVoiceClones] = useState(() => loadVoiceClones());
+  const [cloneNameQuick, setCloneNameQuick] = useState('');
+  const [isRecordingQuickClone, setIsRecordingQuickClone] = useState(false);
+  const [isAnalyzingQuickClone, setIsAnalyzingQuickClone] = useState(false);
+  const cloneRecorderRef = useRef<MediaRecorder | null>(null);
+  const cloneChunksRef = useRef<Blob[]>([]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const handleCancel = () => {
     abortRef.current?.abort();
+  };
+
+  const applySavedQuickClone = (profile: ReturnType<typeof loadVoiceClones>[number]) => {
+    const updated = saveVoiceClone(profile);
+    setVoiceClones(updated);
+    onUpdateConfig?.((prev) => ({ ...prev, ttsProvider: 'voice-clone' }));
+    if (voiceSettings && onUpdateVoiceSettings) {
+      onUpdateVoiceSettings({
+        ...voiceSettings,
+        activeVoiceCloneId: profile.id,
+        voiceCloneEq: profile.formantEq,
+        edgeVoice: profile.baseEdgeVoice,
+        geminiVoice: profile.baseGeminiVoice,
+        rate: profile.rateFactor,
+        pitch: profile.pitchFactor,
+      });
+    }
+    onNotify(
+      'success',
+      `AI Voice Clone "${profile.name}" (F0 ${profile.f0Hz} Hz) aktif! Semua video autopilot kini memakai karakter suara Anda.`
+    );
+  };
+
+  const handleQuickCloneUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsAnalyzingQuickClone(true);
+    try {
+      const profile = await analyzeAudioSampleForVoiceClone(
+        file,
+        cloneNameQuick.trim() || file.name.replace(/\.[^.]+$/, ''),
+        project.language
+      );
+      applySavedQuickClone(profile);
+      setCloneNameQuick('');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menganalisis sampel suara.');
+    } finally {
+      setIsAnalyzingQuickClone(false);
+    }
+  };
+
+  const handleToggleQuickCloneRecord = async () => {
+    if (isRecordingQuickClone) {
+      cloneRecorderRef.current?.stop();
+      setIsRecordingQuickClone(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      onNotify('error', 'Browser ini tidak mendukung perekaman mikrofon.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      cloneChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) cloneChunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(cloneChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        setIsAnalyzingQuickClone(true);
+        try {
+          const profile = await analyzeAudioSampleForVoiceClone(
+            blob,
+            cloneNameQuick.trim() || `Suara Kloning ${voiceClones.length + 1}`,
+            project.language
+          );
+          applySavedQuickClone(profile);
+          setCloneNameQuick('');
+        } catch (err) {
+          onNotify('error', err instanceof Error ? err.message : 'Gagal memproses rekaman kloning suara.');
+        } finally {
+          setIsAnalyzingQuickClone(false);
+        }
+      };
+      cloneRecorderRef.current = rec;
+      rec.start();
+      setIsRecordingQuickClone(true);
+      onNotify('info', 'Bicara normal 5–10 detik ke mikrofon, lalu klik "Stop & Simpan Clone".');
+    } catch {
+      onNotify('error', 'Izin mikrofon ditolak atau perangkat mic tidak ditemukan.');
+    }
   };
 
   const handleExtractUrl = async () => {
@@ -607,76 +780,50 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         sc.visualPrompt?.trim() ||
         `${workingProject.visualStyle} scene clearly depicting ${sceneSearchQuery}`;
 
-      const preferRealMedia =
-        visualSourceMode === 'factual-media' || i % 2 === 1;
+      const preferAiArtThisScene = visualSourceMode === 'hybrid' && i % 3 === 1 && pollinationsTimedOutCount < 2;
 
-      if (preferRealMedia) {
-        const sceneMatches = await searchAccurateMediaForScene(
-          sceneSearchQuery,
+      if (preferAiArtThisScene) {
+        const openImg = await fetchFreeOpenImage(
+          promptText,
           workingProject.aspectRatio,
-          true,
-          cleanTopic
-        ).catch(() => []);
-        const freshCandidate =
-          sceneMatches.find((m) => !usedMediaUrls.has(m.url)) || sceneMatches[0];
-        if (freshCandidate) {
-          usedMediaUrls.add(freshCandidate.url);
-          const downloaded = await downloadMediaItemForCanvas(freshCandidate).catch(() => null);
-          if (downloaded?.dataUrl) {
-            if (downloaded.mediaType === 'video') {
-              visualScenes[i] = {
-                ...sc,
-                visualPrompt: promptText,
-                visualSearchQuery: sceneSearchQuery,
-                videoDataUrl: downloaded.dataUrl,
-                videoBlob: downloaded.blob,
-                videoFileName: `${freshCandidate.source}: ${freshCandidate.title}`,
-                imageSource: 'uploaded',
-              };
-            } else {
-              visualScenes[i] = {
-                ...sc,
-                visualPrompt: promptText,
-                visualSearchQuery: sceneSearchQuery,
-                imageDataUrl: downloaded.dataUrl,
-                imageSource: 'uploaded',
-              };
-            }
-            continue;
-          }
+          workingProject.visualStyle
+        );
+        if (openImg) {
+          visualScenes[i] = {
+            ...sc,
+            visualPrompt: promptText,
+            visualSearchQuery: sceneSearchQuery,
+            imageDataUrl: openImg,
+            imageSource: 'pollinations',
+          };
+          continue;
         }
       }
 
-      const openImg = await fetchFreeOpenImage(
-        promptText,
+      // Primary fast factual media matching (Openverse CC + Wikimedia Commons + Wikipedia + NASA + Internet Archive)
+      const sceneMatches = await searchAccurateMediaForScene(
+        sceneSearchQuery,
         workingProject.aspectRatio,
-        workingProject.visualStyle
-      );
-      if (openImg) {
-        visualScenes[i] = {
-          ...sc,
-          visualPrompt: promptText,
-          visualSearchQuery: sceneSearchQuery,
-          imageDataUrl: openImg,
-          imageSource: 'pollinations',
-        };
-        continue;
-      }
-
-      // Secondary factual media try if AI image server timed out or skipped
-      if (!preferRealMedia) {
-        const fallbackMatches = await searchAccurateMediaForScene(
-          sceneSearchQuery,
-          workingProject.aspectRatio,
-          false,
-          cleanTopic
-        ).catch(() => []);
-        const freshFallback =
-          fallbackMatches.find((m) => !usedMediaUrls.has(m.url)) || fallbackMatches[0];
-        if (freshFallback) {
-          usedMediaUrls.add(freshFallback.url);
-          const downloaded = await downloadMediaItemForCanvas(freshFallback).catch(() => null);
-          if (downloaded?.dataUrl) {
+        true,
+        cleanTopic
+      ).catch(() => []);
+      const freshCandidate =
+        sceneMatches.find((m) => !usedMediaUrls.has(m.url)) || sceneMatches[0];
+      if (freshCandidate) {
+        usedMediaUrls.add(freshCandidate.url);
+        const downloaded = await downloadMediaItemForCanvas(freshCandidate).catch(() => null);
+        if (downloaded?.dataUrl) {
+          if (downloaded.mediaType === 'video') {
+            visualScenes[i] = {
+              ...sc,
+              visualPrompt: promptText,
+              visualSearchQuery: sceneSearchQuery,
+              videoDataUrl: downloaded.dataUrl,
+              videoBlob: downloaded.blob,
+              videoFileName: `${freshCandidate.source}: ${freshCandidate.title}`,
+              imageSource: 'uploaded',
+            };
+          } else {
             visualScenes[i] = {
               ...sc,
               visualPrompt: promptText,
@@ -684,8 +831,26 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
               imageDataUrl: downloaded.dataUrl,
               imageSource: 'uploaded',
             };
-            continue;
           }
+          continue;
+        }
+      }
+
+      if (!preferAiArtThisScene && pollinationsTimedOutCount < 2) {
+        const openImg = await fetchFreeOpenImage(
+          promptText,
+          workingProject.aspectRatio,
+          workingProject.visualStyle
+        );
+        if (openImg) {
+          visualScenes[i] = {
+            ...sc,
+            visualPrompt: promptText,
+            visualSearchQuery: sceneSearchQuery,
+            imageDataUrl: openImg,
+            imageSource: 'pollinations',
+          };
+          continue;
         }
       }
 
@@ -1004,24 +1169,24 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   ];
 
   const activeCloneProfile =
-    loadVoiceClones().find((c) => c.id === voiceSettings?.activeVoiceCloneId) ||
-    loadVoiceClones()[0] ||
+    voiceClones.find((c) => c.id === voiceSettings?.activeVoiceCloneId) ||
+    voiceClones[0] ||
     null;
 
   return (
     <div className="space-y-6">
-      {/* Minimal Studio Header */}
+      {/* Studio Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div className="max-w-2xl">
           <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-[26px]">
-            Studio Produksi Video Otomatis
+            Studio Produksi Video Otomatis (100% Gratis &amp; Layak FYP)
           </h1>
           <p className="mt-1.5 text-sm text-[#94A0B2]">
-            Tulis ide Anda, pilih rasio dan durasi target, lalu sistem menyusun naskah, narasi suara, visual adegan, hingga file MP4 siap upload.
+            Tulis ide, link artikel, atau PDF Anda — lalu Multi-AI (Gemini, ChatGPT, Claude) meriset fakta, membuat Voice Clone/Narasi, mencocokkan visual akurat, dan mengekspor 1 file MP4 siap upload ke YouTube, TikTok, IG &amp; FB.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {onStartNewProject && (
             <button
               type="button"
@@ -1034,12 +1199,36 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           )}
           <button
             type="button"
+            onClick={() => setShowCapCutStudio((v) => !v)}
+            disabled={isRunning}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              showCapCutStudio
+                ? 'border-[#E5484D] bg-[#E5484D]/15 text-white'
+                : 'border-white/10 bg-[#121722] text-[#EDF0F5] hover:bg-[#181E2C]'
+            }`}
+          >
+            <Clapperboard className="h-3.5 w-3.5 text-[#E5484D]" />
+            CapCut Text-to-Video
+          </button>
+          {onOpenClipper && (
+            <button
+              type="button"
+              onClick={onOpenClipper}
+              disabled={isRunning}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs font-medium text-[#EDF0F5] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Scissors className="h-3.5 w-3.5 text-[#E5484D]" />
+              Auto-Clipper AI
+            </button>
+          )}
+          <button
+            type="button"
             onClick={onOpenEditor}
             disabled={isRunning}
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs font-medium text-[#EDF0F5] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-[#94A0B2]" />
-            Editor Manual
+            Editor Tahap
           </button>
         </div>
       </div>
@@ -1241,8 +1430,52 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             )}
           </div>
 
-          {/* Section 2: Aspect Ratio, Target Duration, Visual & AI */}
-          <div className="space-y-4 border-t border-white/10 pt-5">
+          {/* Section 2: Quick Format Presets, Aspect Ratio, Duration, Visual & Multi-AI + Voice Clone */}
+          <div className="space-y-5 border-t border-white/10 pt-5">
+            {/* Quick 1-Click Format Presets */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-white">
+                  2. Pilih Format Video (1 Klik) &amp; Durasi Target
+                </span>
+                <span className="font-mono-tabular text-xs text-[#EDF0F5]">
+                  {project.aspectRatio} · {project.targetDurationSec} detik
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {QUICK_FORMAT_PRESETS.map((preset) => {
+                  const active =
+                    project.aspectRatio === preset.aspectRatio &&
+                    project.targetDurationSec === preset.durationSec &&
+                    Boolean(project.dialogueMode) === Boolean(preset.dialogueMode);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() =>
+                        onUpdateProject((prev) => ({
+                          ...prev,
+                          aspectRatio: preset.aspectRatio,
+                          targetDurationSec: preset.durationSec,
+                          visualStyle: preset.visualStyle,
+                          dialogueMode: Boolean(preset.dialogueMode),
+                        }))
+                      }
+                      className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                        active
+                          ? 'border-[#E5484D] bg-[#E5484D]/15 text-white'
+                          : 'border-white/10 bg-[#0B0E14] text-[#94A0B2] hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold text-white truncate">{preset.label}</p>
+                      <p className="mt-0.5 font-mono-tabular text-[11px] text-[#94A0B2]">{preset.sub}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-12">
               {/* Ratio */}
               <div className="sm:col-span-5">
@@ -1252,8 +1485,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      { ratio: '9:16', title: '9:16 Vertical', sub: 'Shorts / Reels' },
-                      { ratio: '16:9', title: '16:9 Wide', sub: 'YouTube' },
+                      { ratio: '9:16', title: '9:16 Vertical', sub: 'Shorts / TikTok / Reels' },
+                      { ratio: '16:9', title: '16:9 Wide', sub: 'YouTube Reguler' },
                     ] as const
                   ).map((item) => {
                     const active = project.aspectRatio === item.ratio;
@@ -1275,20 +1508,20 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                         }`}
                       >
                         <p className="text-xs font-medium text-white whitespace-nowrap">{item.title}</p>
-                        <p className="text-[11px] text-[#94A0B2] whitespace-nowrap">{item.sub}</p>
+                        <p className="text-[11px] text-[#94A0B2] truncate">{item.sub}</p>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Duration Presets (Independent & Visible!) */}
+              {/* Duration Presets (Independent & Exact!) */}
               <div className="sm:col-span-7">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-medium text-[#94A0B2]">
-                    Durasi Video Target
+                    Durasi Video Target (Dikunci Tepat)
                   </span>
-                  <span className="font-mono-tabular text-[11px] text-[#EDF0F5]">
+                  <span className="font-mono-tabular text-[11px] text-emerald-300">
                     {project.targetDurationSec} detik
                   </span>
                 </div>
@@ -1321,52 +1554,136 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
               </div>
             </div>
 
-            {/* Visual Strategy & AI/Voice Selectors */}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <label htmlFor="autopilot-visual-mode" className="mb-1.5 block text-xs font-medium text-[#94A0B2]">
-                  Strategi Visual
-                </label>
-                <select
-                  id="autopilot-visual-mode"
-                  disabled={isRunning}
-                  value={visualSourceMode}
-                  onChange={(e) => setVisualSourceMode(e.target.value as VisualSourceMode)}
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
+            {/* Dialogue 2 Suara Card */}
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] p-3.5 cursor-pointer hover:border-white/25 transition-colors">
+              <div className="flex items-start gap-2.5">
+                <Mic className="h-4 w-4 text-[#E5484D] mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs font-semibold text-white">
+                    Mode Dialog 2 Suara (Podcast Host A &amp; Host B Bergantian)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#94A0B2]">
+                    Naskah otomatis dibuat sebagai obrolan dinamis dua pembawa acara (suara pria &amp; wanita berbeda) agar retensi penonton meningkat.
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={isRunning}
+                checked={Boolean(project.dialogueMode)}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    dialogueMode: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 shrink-0 accent-[#E5484D]"
+              />
+            </label>
+
+            {/* Visual Strategy Selector Cards */}
+            <div className="space-y-2">
+              <span className="block text-xs font-medium text-[#94A0B2]">
+                Strategi Pemilihan Visual &amp; Footage Otomatis
+              </span>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {(
+                  [
+                    {
+                      id: 'hybrid',
+                      title: 'Hibrid Cerdas (Media Nyata + AI Art)',
+                      desc: 'Kombinasi foto Openverse CC, Wikimedia, klip NASA/Archive & ilustrasi AI sesuai narasi tiap beat.',
+                    },
+                    {
+                      id: 'factual-media',
+                      title: 'Prioritas 100% Media Nyata (Dokumenter)',
+                      desc: 'Memprioritaskan foto & video asli terverifikasi untuk setiap segmen tanpa gambar sintetis.',
+                    },
+                  ] as const
+                ).map((mode) => {
+                  const active = visualSourceMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() => setVisualSourceMode(mode.id)}
+                      className={`rounded-lg border p-3 text-left transition-colors ${
+                        active
+                          ? 'border-[#E5484D] bg-[#181E2C] text-white'
+                          : 'border-white/10 bg-[#0B0E14] text-[#94A0B2] hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold text-white">{mode.title}</p>
+                      <p className="mt-1 text-[11px] text-[#94A0B2] leading-snug">{mode.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Otak AI Penulis & Riset Cards (Gemini + ChatGPT + Claude + Free AI) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[#94A0B2]">
+                  Otak AI Penulis &amp; Riset Fakta (Gemini · ChatGPT · Claude · Free AI)
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="text-[11px] text-[#E5484D] hover:underline whitespace-nowrap"
                 >
-                  <option value="hybrid">Hibrid (AI + Media Nyata)</option>
-                  <option value="factual-media">Prioritas Foto &amp; Klip Nyata</option>
-                </select>
+                  Atur Model &amp; Key Opsional
+                </button>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {AI_PROVIDER_OPTIONS.map((opt) => {
+                  const active = (config.aiProvider || 'auto') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() =>
+                        onUpdateConfig?.((prev) => ({
+                          ...prev,
+                          aiProvider: opt.id as AiProvider,
+                        }))
+                      }
+                      className={`rounded-lg border p-2.5 text-left transition-colors ${
+                        active
+                          ? 'border-[#E5484D] bg-[#181E2C] text-white'
+                          : 'border-white/10 bg-[#0B0E14] text-[#94A0B2] hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold text-white truncate">{opt.label}</span>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-[#EDF0F5] shrink-0">
+                          {opt.badge}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10px] text-[#94A0B2] line-clamp-2">{opt.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Mesin Suara & AI Voice Cloning */}
+            <div className="space-y-3 rounded-lg border border-white/10 bg-[#0B0E14] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="autopilot-tts-provider" className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-[#E5484D]" />
+                  Mesin Suara Narator &amp; AI Voice Cloning
+                </label>
+                {activeCloneProfile && (
+                  <span className="font-mono-tabular text-[11px] text-emerald-300">
+                    Profil Clone Aktif: {activeCloneProfile.name} ({activeCloneProfile.f0Hz} Hz)
+                  </span>
+                )}
               </div>
 
-              <div>
-                <label htmlFor="autopilot-ai-provider" className="mb-1.5 block text-xs font-medium text-[#94A0B2]">
-                  Otak AI Penulis
-                </label>
-                <select
-                  id="autopilot-ai-provider"
-                  disabled={isRunning}
-                  value={config.aiProvider || 'auto'}
-                  onChange={(e) =>
-                    onUpdateConfig?.((prev) => ({
-                      ...prev,
-                      aiProvider: e.target.value as AiProvider,
-                    }))
-                  }
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
-                >
-                  {AI_PROVIDER_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="autopilot-tts-provider" className="mb-1.5 block text-xs font-medium text-[#94A0B2]">
-                  Suara Narator AI
-                </label>
+              <div className="grid gap-3 sm:grid-cols-2">
                 <select
                   id="autopilot-tts-provider"
                   disabled={isRunning}
@@ -1377,19 +1694,140 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                       ttsProvider: e.target.value as StudioConfig['ttsProvider'],
                     }))
                   }
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
+                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
                 >
-                  <option value="edge-tts">Edge Neural (Gratis)</option>
+                  <option value="edge-tts">Edge Neural Studio (100% Gratis &amp; Jernih)</option>
                   <option value="voice-clone">
                     {activeCloneProfile
-                      ? `Clone: ${activeCloneProfile.name}`
-                      : 'AI Voice Clone'}
+                      ? `AI Voice Clone: ${activeCloneProfile.name} (Gratis)`
+                      : 'AI Voice Cloning (Rekam/Upload Suara Anda)'}
                   </option>
-                  <option value="openai-tts">ChatGPT Voice</option>
-                  <option value="gemini-tts">Gemini 3.8 TTS</option>
-                  <option value="elevenlabs">ElevenLabs Studio</option>
+                  <option value="openai-tts">ChatGPT Smart Voice (OpenAI / Gratis Fallback)</option>
+                  <option value="gemini-tts">Gemini 3.8 Native TTS (Gratis Key AI Studio)</option>
+                  <option value="elevenlabs">ElevenLabs Studio (Opsional Key)</option>
                 </select>
+
+                {config.ttsProvider === 'openai-tts' && (
+                  <select
+                    aria-label="Pilih Suara ChatGPT"
+                    disabled={isRunning}
+                    value={voiceSettings?.openaiVoice || config.openaiTtsVoice || 'coral'}
+                    onChange={(e) => {
+                      const nextV = e.target.value;
+                      onUpdateConfig?.((prev) => ({ ...prev, openaiTtsVoice: nextV }));
+                      if (voiceSettings && onUpdateVoiceSettings) {
+                        onUpdateVoiceSettings({ ...voiceSettings, openaiVoice: nextV });
+                      }
+                    }}
+                    className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    {OPENAI_TTS_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {config.ttsProvider !== 'openai-tts' && (
+                  <button
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() =>
+                      onUpdateConfig?.((prev) => ({ ...prev, ttsProvider: 'voice-clone' }))
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-xs font-semibold text-white hover:bg-[#E5484D]/20 whitespace-nowrap"
+                  >
+                    <Mic className="h-3.5 w-3.5 text-[#E5484D]" />
+                    {activeCloneProfile ? `Pakai Clone "${activeCloneProfile.name}"` : 'Aktifkan AI Voice Cloning'}
+                  </button>
+                )}
               </div>
+
+              {/* Inline 1-Click Voice Clone Studio when voice-clone selected */}
+              {config.ttsProvider === 'voice-clone' && (
+                <div className="rounded-lg border border-white/10 bg-[#121722] p-3 space-y-2.5">
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      aria-label="Nama profil AI Voice Clone"
+                      disabled={isRunning || isAnalyzingQuickClone}
+                      value={cloneNameQuick}
+                      onChange={(e) => setCloneNameQuick(e.target.value)}
+                      placeholder="Nama profil kloning (mis. Suara Saya)"
+                      className="flex-1 min-w-[160px] rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-xs text-white placeholder-[#667285] focus:border-[#E5484D] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={isRunning || isAnalyzingQuickClone}
+                      onClick={handleToggleQuickCloneRecord}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                        isRecordingQuickClone
+                          ? 'bg-red-500 text-white'
+                          : 'bg-[#E5484D] text-white hover:bg-[#F2555A]'
+                      } disabled:opacity-50`}
+                    >
+                      {isAnalyzingQuickClone ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : isRecordingQuickClone ? (
+                        <Square className="h-3.5 w-3.5" />
+                      ) : (
+                        <Mic className="h-3.5 w-3.5" />
+                      )}
+                      {isAnalyzingQuickClone
+                        ? 'Menganalisis...'
+                        : isRecordingQuickClone
+                          ? 'Stop & Simpan Clone'
+                          : 'Rekam 5s Sampel'}
+                    </button>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap">
+                      <Upload className="h-3.5 w-3.5 text-[#E5484D]" />
+                      Upload Audio
+                      <input
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.ogg,.m4a,.webm"
+                        disabled={isRunning || isAnalyzingQuickClone}
+                        onChange={handleQuickCloneUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {voiceClones.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {voiceClones.map((vc) => {
+                        const isSel = activeCloneProfile?.id === vc.id;
+                        return (
+                          <div
+                            key={vc.id}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+                              isSel
+                                ? 'border-[#E5484D] bg-[#E5484D]/15 text-white'
+                                : 'border-white/10 bg-[#0B0E14] text-[#94A0B2]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => applySavedQuickClone(vc)}
+                              className="hover:text-white font-medium"
+                            >
+                              {vc.name} ({vc.f0Hz}Hz)
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Hapus clone ${vc.name}`}
+                              onClick={() => setVoiceClones(deleteVoiceClone(vc.id))}
+                              className="text-red-300 hover:text-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1732,14 +2170,26 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                 Batalkan Proses
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={handleRunAutopilot}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
-              >
-                <Wand2 className="h-4 w-4" />
-                Buat Video Sekarang
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {project.scenes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCapCutStudio((v) => !v)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+                  >
+                    <Play className="h-4 w-4 text-[#E5484D]" />
+                    {showCapCutStudio ? 'Tutup Sync CapCut' : 'Preview & Sync CapCut'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRunAutopilot}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+                >
+                  <Wand2 className="h-4 w-4" />
+                  Buat Video Sekarang
+                </button>
+              </div>
             )}
           </div>
         </section>
@@ -1811,6 +2261,17 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           )}
         </section>
       </div>
+
+      {/* CapCut Text-to-Video & Real-Time Multi-Track Sync Studio */}
+      {showCapCutStudio && (
+        <CapCutSyncStudio
+          project={project}
+          config={config}
+          voiceSettings={voiceSettings}
+          onUpdateProject={onUpdateProject}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* Multi-Topic Batch Automation Queue */}
       {showBatchQueue && (

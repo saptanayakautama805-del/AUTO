@@ -389,10 +389,14 @@ export function extractEnglishVisualQuery(rawText: string, fallbackEnglish?: str
 }
 
 function cleanTopicCore(rawTopic: string): string {
-  return rawTopic
-    .replace(/^(cara kerja|cara|bagaimana|kenapa|mengapa|apa itu|sejarah|fakta|rahasia|penjelasan|tips|panduan|strategi|tutorial)\s+/i, '')
+  const stripped = rawTopic
+    .replace(
+      /^(cara kerja|cara|bagaimana|kenapa|mengapa|apa itu|sejarah|fakta|rahasia|penjelasan|tips|panduan|strategi|tutorial|\d+\s+(kesalahan|kebiasaan|cara|tips|alasan|fakta|ide|langkah|strategi|manfaat|tanda|rahasia|hal)(\s+(kecil|besar|fatal|sepele|utama|penting))?(\s+(yang|untuk|agar))?(\s+(diam-diam|sering|ternyata|bisa|dapat))?(\s+(bikin|membuat|merusak|menghancurkan))?)\s+/i,
+      ''
+    )
     .replace(/[?!.]+$/g, '')
     .trim();
+  return stripped.length >= 6 ? stripped : rawTopic.replace(/[?!.]+$/g, '').trim();
 }
 
 function detectTopicCategory(topic: string): {
@@ -485,17 +489,20 @@ export function buildViralTemplateFallback(params: {
     let idx = 0;
     while (count < targetWords - 4 && idx < extensionBank.length) {
       const extra = extensionBank[idx++].trim();
-      if (extra && !out.includes(extra.slice(0, 28))) {
-        out = `${out}${/[.!?]$/.test(out) ? '' : '.'} ${extra}`;
-        count = out.split(/\s+/).filter(Boolean).length;
+      if (!extra || out.includes(extra.slice(0, 28))) continue;
+      const extraWords = extra.split(/\s+/).filter(Boolean).length;
+      if (count + extraWords > targetWords + 6 && count >= Math.max(16, targetWords - 10)) {
+        break;
       }
+      out = `${out}${/[.!?]$/.test(out) ? '' : '.'} ${extra}`;
+      count = out.split(/\s+/).filter(Boolean).length;
     }
     return out;
   };
 
   const wordRate = plan.wordsPerSec;
   const scenes: SceneSegment[] = [];
-  const targetBodyWords = Math.max(20, Math.round((plan.targetWords - 34) / bodyCount));
+  const targetBodyWords = Math.max(15, Math.round((plan.targetWords - 64) / bodyCount));
 
   // 1. HOOK SCENE (3-5 detik tajam, langsung menyinggung ide user)
   const hookFact = allFacts[0] || '';
@@ -516,27 +523,30 @@ export function buildViralTemplateFallback(params: {
     visualPrompt: `Dramatic cinematic focal shot directly depicting ${visualBase}, crisp studio lighting, high detail, zero text`,
   });
 
-  // 2. BODY SCENES (skala dinamis 2 s.d. 13 segmen agar durasi 45s / 90s / 180s / 300s pas)
+  // 2. BODY SCENES (skala dinamis 2 s.d. 13 segmen agar durasi 30s / 45s / 60s / 90s / 180s / 300s pas)
   const buildIdTopicAngles = (): Array<{ title: string; lead: string; ext: string[] }> => {
     const unitCap = intent.listUnit.charAt(0).toUpperCase() + intent.listUnit.slice(1);
     const angles: Array<{ title: string; lead: string; ext: string[] }> = [];
+    const summarySentences = params.knowledge?.summary
+      ? splitSourceSentences(params.knowledge.summary)
+      : [];
 
     if (intent.listCount && intent.listCount >= 2) {
       angles.push({
-        title: `Akar Masalah ${coreSubject}`,
-        lead: `Sebelum masuk ke ${intent.listCount} ${intent.listUnit} utama tentang ${topicLabel}, kita perlu memahami mengapa pola ini sering terjadi tanpa disadari.`,
+        title: `Pemicu Utama ${coreSubject}`,
+        lead: `Sebelum membahas ${intent.listCount} ${intent.listUnit} utama tentang ${topicLabel}, perhatikan bagaimana kebiasaan kecil sehari-hari membentuk pola ini secara otomatis.`,
         ext: [
-          `Dalam keseharian, kebanyakan orang terburu-buru mengejar hasil instan sehingga mengabaikan fondasi penting di balik ${coreSubject}.`,
-          `Begitu kita memetakan pemicu awalnya, barulah terlihat bagian mana yang harus diperbaiki lebih dulu agar dampaknya terasa konsisten.`,
+          `Kebanyakan orang berfokus pada hasil akhir dari ${coreSubject} tanpa mengecek langkah awal yang justru menjadi penentu utamanya.`,
+          `Saat pemicu awalnya dipetakan dengan jelas, setiap perbaikan berikutnya bekerja jauh lebih efektif.`,
         ],
       });
       for (let n = 1; n <= intent.listCount; n++) {
         angles.push({
-          title: `${unitCap} #${n}: Kunci ${coreSubject}`,
-          lead: `${unitCap} ke-${n} dalam pembahasan ${topicLabel} berkaitan langsung dengan keputusan kecil yang dilakukan berulang kali setiap hari.`,
+          title: `${unitCap} #${n}: ${coreSubject}`,
+          lead: `${unitCap} ke-${n} dalam ${topicLabel} terjadi ketika keputusan kecil diulang terus-menerus hingga memengaruhi produktivitas dan kualitas hasil.`,
           ext: [
-            `Saat bagian ke-${n} ini dibiarkan tanpa kontrol, efek dominonya langsung menurunkan kualitas keseluruhan dari ${coreSubject} yang sedang Anda bangun.`,
-            `Cara paling praktis memperbaikinya adalah memecahnya menjadi langkah sederhana yang bisa langsung dieksekusi mulai hari ini tanpa menunggu kondisi sempurna.`,
+            `Jika bagian ke-${n} pada ${coreSubject} ini dibiarkan tanpa koreksi, dampaknya langsung terasa pada alur kerja maupun target harian Anda.`,
+            `Langkah koreksi paling praktis adalah menggantinya dengan kebiasaan terukur yang bisa dijalankan dalam hitungan menit setiap hari.`,
           ],
         });
       }
@@ -545,129 +555,133 @@ export function buildViralTemplateFallback(params: {
     if (intent.isBusiness) {
       angles.push(
         {
-          title: `Peluang Pasar ${coreSubject}`,
-          lead: `Jika berbicara soal ${topicLabel}, hal pertama yang wajib dibedah adalah kebutuhan nyata pembeli dan celah pasar yang belum tergarap maksimal.`,
+          title: `Validasi Pasar ${coreSubject}`,
+          lead: `Untuk menjalankan ${topicLabel}, langkah pertama adalah memvalidasi kebutuhan pembeli nyata sebelum mengeluarkan modal besar.`,
           ext: [
-            `Banyak pemula gagal di tengah jalan karena langsung menyalin konsep orang lain tanpa menghitung margin bersih, biaya operasional, dan kecepatan perputaran modal.`,
-            `Dengan fokus pada satu segmen pembeli yang jelas, ${coreSubject} bisa mulai berjalan jauh lebih ramping dan risikonya tetap terkendali.`,
+            `Hitung struktur biaya pokok, margin bersih per unit, dan seberapa cepat modal dari ${coreSubject} bisa berputar kembali.`,
+            `Dengan fokus pada satu masalah spesifik pelanggan, penawaran Anda lebih mudah dipercaya dan direkomendasikan.`,
           ],
         },
         {
-          title: `Strategi Eksekusi & Modal ${coreSubject}`,
-          lead: `Agar ${topicLabel} menghasilkan arus kas yang sehat, alokasikan modal utama hanya pada kualitas inti produk dan pengujian pasar cepat.`,
+          title: `Eksekusi Operasional ${coreSubject}`,
+          lead: `Dalam praktik ${topicLabel}, konsistensi kualitas layanan dan pencatatan arus kas harian jauh lebih penting daripada tampilan mewah di awal.`,
           ext: [
-            `Hindari pengeluaran besar di awal untuk hal-hal kosmetik sebelum produk pertama Anda terbukti dibeli berulang kali oleh pelanggan nyata.`,
-            `Catat setiap masukan pembeli dari sepuluh transaksi pertama sebagai bahan perbaikan cepat untuk menaikkan nilai jual di minggu berikutnya.`,
+            `Gunakan umpan balik dari sepuluh pembeli pertama untuk menyempurnakan produk ${coreSubject} secara cepat.`,
+            `Pisahkan kas operasional dari kas pribadi agar pertumbuhan usaha mudah dipantau tiap minggu.`,
           ],
         },
         {
-          title: `Pemasaran & Skala ${coreSubject}`,
-          lead: `Kunci membuat ${topicLabel} cepat dikenal adalah memadukan cerita nilai produk yang jujur dengan konten pendek yang rutin dibagikan tiap hari.`,
+          title: `Distribusi & Pertumbuhan ${coreSubject}`,
+          lead: `Strategi agar ${topicLabel} cepat berkembang adalah memadukan konten pendek yang memperlihatkan proses asli dengan penawaran yang jelas.`,
           ext: [
-            `Tunjukkan proses nyata, keunggulan bahan, dan kepuasan pelanggan secara konsisten supaya kepercayaan terbangun secara organik tanpa bakar uang iklan.`,
-            `Ketika sistem pesan-antar dan pelayanan sudah rapi, barulah Anda menambah variasi produk yang margin keuntungannya paling tinggi.`,
+            `Tunjukkan bukti nyata proses pembuatan, manfaat produk, dan testimoni pelanggan supaya kepercayaan terbangun organik.`,
+            `Setelah pemesanan stabil, tingkatkan kapasitas produksi pada item dengan permintaan tertinggi.`,
           ],
         }
       );
     } else if (intent.isHowTo) {
       angles.push(
         {
-          title: `Fondasi Utama ${coreSubject}`,
-          lead: `Langkah pertama menguasai ${topicLabel} dimulai dari menyederhanakan target dan menyiapkan lingkungan yang mendukung eksekusi tanpa distraksi.`,
+          title: `Prinsip Kerja ${coreSubject}`,
+          lead: `Cara kerja ${topicLabel} bertumpu pada bagaimana setiap komponen utamanya saling terhubung dan memicu reaksi berantai yang terukur.`,
           ext: [
-            `Banyak orang gagal mempraktikkan ${coreSubject} bukan karena kurang niat, melainkan karena beban awalnya dibuat terlalu berat sejak hari pertama.`,
-            `Mulailah dari porsi terkecil yang tetap bisa Anda lakukan meski sedang sibuk agar ritme kebiasaan baru benar-benar terbentuk.`,
+            `Memahami mekanisme inti di balik ${coreSubject} membuat kita tidak hanya meniru langkah permukaan, tetapi tahu alasan setiap tahapannya.`,
+            `Dari sinilah penerapan ${coreSubject} dapat disesuaikan secara presisi dengan kondisi nyata di lapangan.`,
           ],
         },
         {
-          title: `Teknik Praktis ${coreSubject}`,
-          lead: `Inti penerapan ${topicLabel} terletak pada urutan langkah yang terukur dan bisa dievaluasi hasilnya secara langsung.`,
+          title: `Tahapan Teknis ${coreSubject}`,
+          lead: `Pada tahap inti ${topicLabel}, urutan eksekusi yang tepat menjaga efisiensi energi sekaligus meminimalkan kesalahan teknis.`,
           ext: [
-            `Fokuskan energi pada dua puluh persen tindakan paling berdampak di dalam ${coreSubject}, lalu singkirkan kebiasaan yang hanya menyita waktu tanpa hasil nyata.`,
-            `Setelah pola dasarnya terasa ringan, Anda bisa menaikkan intensitasnya secara bertahap supaya progres terus meningkat tanpa rasa jenuh.`,
+            `Fokuslah pada dua puluh persen variabel paling krusial dalam ${coreSubject} sebelum menambah variasi lanjutan.`,
+            `Begitu fondasinya stabil, peningkatan performa akan berjalan jauh lebih cepat dan konsisten.`,
           ],
         },
         {
-          title: `Kesalahan Umum Saat Mempraktikkan ${coreSubject}`,
-          lead: `Salah satu jebakan terbesar dalam ${topicLabel} adalah mengharapkan perubahan drastis dalam semalam lalu berhenti saat hasilnya belum terlihat.`,
+          title: `Kesalahan Kritis Saat Menerapkan ${coreSubject}`,
+          lead: `Jebakan paling sering dalam mempraktikkan ${topicLabel} adalah terburu-buru melompati tahap dasar demi hasil instan.`,
           ext: [
-            `Padahal, konsistensi harian memberi efek majemuk yang jauh lebih besar dibandingkan usaha keras sesekali namun tidak berkesinambungan.`,
-            `Dengan mencatat progres harian secara jujur, Anda dapat langsung mendeteksi hambatan kecil dan memperbaikinya sebelum berubah menjadi kegagalan besar.`,
+            `Akibatnya proses menjadi tidak stabil dan mudah gagal saat menghadapi kondisi atau tekanan yang lebih kompleks.`,
+            `Solusinya adalah melakukan evaluasi singkat berkala untuk memastikan indikator utama tetap berada di jalur yang benar.`,
           ],
         }
       );
     } else if (intent.isStory) {
       angles.push(
         {
-          title: `Latar Belakang ${coreSubject}`,
-          lead: `Kisah di balik ${topicLabel} berawal dari titik balik penting yang mengubah cara pandang banyak orang pada masanya.`,
+          title: `Awal Mula ${coreSubject}`,
+          lead: `Latar belakang ${topicLabel} bermula dari kondisi dan tantangan spesifik yang memicu perubahan besar pada masanya.`,
           ext: [
-            `Kondisi saat itu penuh keterbatasan dan tantangan nyata yang memaksa lahirnya keputusan berani di luar kebiasaan umum.`,
-            `Dari fase awal itulah benih perubahan besar mulai terbentuk perlahan sebelum akhirnya menarik perhatian luas.`,
+            `Tekanan keterbatasan saat itu justru mendorong lahirnya pendekatan baru yang sebelumnya dianggap mustahil.`,
+            `Jejak historis inilah yang menjelaskan mengapa dampak ${coreSubject} masih terasa hingga sekarang.`,
           ],
         },
         {
-          title: `Titik Balik & Dinamika ${coreSubject}`,
-          lead: `Momen paling krusial dalam perjalanan ${topicLabel} terjadi ketika tekanan terbesar justru memicu terobosan yang tidak terduga.`,
+          title: `Titik Balik ${coreSubject}`,
+          lead: `Titik balik paling menentukan dalam ${topicLabel} muncul saat keputusan krusial mengubah arah perkembangan selanjutnya secara permanen.`,
           ext: [
-            `Keputusan yang diambil pada fase genting tersebut menjadi pembeda antara sekadar bertahan dan menciptakan jejak yang dikenang panjang.`,
-            `Detail peristiwa ini menunjukkan betapa eratnya hubungan antara ketekunan, momentum waktu, dan keberanian mengambil langkah.`,
+            `Peristiwa kunci ini memperlihatkan bagaimana ketepatan momentum dan strategi saling menguatkan.`,
+            `Pelajaran terpenting dari fase ini menjadi rujukan penting bagi generasi setelahnya.`,
           ],
         }
       );
     }
 
-    const universalTopicAngles: Array<{ title: string; lead: string; ext: string[] }> = [
+    const analyticalAnglesId: Array<{ title: string; lead: string; ext: string[] }> = [
       {
-        title: `Gambaran Inti ${coreSubject}`,
-        lead: `Mari kita bedah inti utama dari ${topicLabel} dengan bahasa yang sederhana dan langsung menyentuh kenyataan di lapangan.`,
+        title: `Definisi & Fakta Inti ${coreSubject}`,
+        lead:
+          summarySentences[0] ||
+          `Secara mendasar, ${topicLabel} bekerja melalui mekanisme spesifik yang menghubungkan penyebab utama dengan dampak nyatanya di lapangan.`,
         ext: [
-          `Sering kali informasi seputar ${coreSubject} terdengar rumit karena disampaikan terpotong-potong tanpa konteks yang utuh.`,
-          `Jika dirangkai secara utuh, Anda bisa langsung melihat bagaimana setiap elemennya saling mendukung satu sama lain.`,
+          summarySentences[1] ||
+            `Ketika kita membedah komponen utama di balik ${coreSubject}, terlihat jelas bagaimana satu perubahan kecil memengaruhi keseluruhan sistem.`,
+          `Inilah yang membedakan pemahaman faktual mengenai ${topicLabel} dengan sekadar asumsi populer yang sering keliru.`,
         ],
       },
       {
-        title: `Faktor Penentu di Balik ${coreSubject}`,
-        lead: `Ada faktor penentu tersembunyi dalam ${topicLabel} yang jarang diperhatikan, padahal perannya sangat besar dalam menentukan hasil akhir.`,
+        title: `Mekanisme di Balik ${coreSubject}`,
+        lead: `Jika dilihat lebih dekat, ${topicLabel} digerakkan oleh proses bertahap yang memiliki aturan dan batasan terukur.`,
         ext: [
-          `Perbedaan antara hasil biasa saja dan hasil maksimal sering muncul dari ketelitian mengurus detail kecil tersebut secara konsisten.`,
-          `Saat faktor ini dipahami dengan benar, Anda tidak lagi sekadar menebak-nebak, melainkan punya pegangan yang jelas.`,
+          `Setiap elemen dalam ${coreSubject} memainkan peran saling melengkapi sehingga hasilnya bisa diprediksi apabila parameternya dijaga.`,
+          `Banyak riset modern menyoroti bagian mekanisme ini karena di sanalah kunci peningkatan efisiensi ditemukan.`,
         ],
       },
       {
-        title: `Dampak Nyata ${coreSubject}`,
-        lead: `Ketika prinsip ${topicLabel} diterapkan secara tepat, perubahan nyata mulai terasa pada efektivitas waktu, kualitas hasil, dan ketenangan berpikir.`,
+        title: `Data & Bukti Nyata ${coreSubject}`,
+        lead: `Berbagai pengamatan lapangan menunjukkan bahwa pengelolaan ${topicLabel} secara terstruktur menghasilkan selisih performa yang signifikan.`,
         ext: [
-          `Anda dapat melihat perbedaannya dari keputusan yang lebih terarah serta berkurangnya kesalahan berulang yang sebelumnya menguras energi.`,
-          `Inilah alasan mengapa topik ${coreSubject} terus relevan dan penting untuk dipelajari lebih dalam.`,
+          `Perbedaan antara pendekatan biasa dan pendekatan berbasis fakta terlihat jelas pada stabilitas hasil jangka menengah.`,
+          `Mengukur indikator utama dari ${coreSubject} membantu kita mengambil keputusan berdasarkan bukti, bukan tebakan.`,
         ],
       },
       {
-        title: `Contoh Penerapan ${coreSubject}`,
-        lead: `Sebagai gambaran konkret untuk ${topicLabel}, bayangkan situasi sehari-hari ketika Anda harus mengambil keputusan cepat di bawah tekanan.`,
+        title: `Aplikasi Sehari-hari ${coreSubject}`,
+        lead: `Dalam skenario nyata, prinsip ${topicLabel} dapat langsung diterapkan untuk memecahkan kendala praktis di pekerjaan maupun keseharian.`,
         ext: [
-          `Dengan menerapkan kerangka berpikir dari ${coreSubject}, langkah yang diambil menjadi jauh lebih tenang, terstruktur, dan tepat sasaran.`,
-          `Pola yang sama bisa langsung diadaptasi sesuai kebutuhan pribadi, pekerjaan, maupun target jangka panjang Anda.`,
+          `Ambil satu contoh konkret dari ${coreSubject}, uji selama satu minggu penuh, lalu catat perubahan paling terasa.`,
+          `Pendekatan bertahap semacam ini membuat teori langsung berubah menjadi hasil nyata yang mudah diulang.`,
         ],
       },
       {
-        title: `Evaluasi & Optimasi ${coreSubject}`,
-        lead: `Agar pemahaman tentang ${topicLabel} terus bertumbuh, lakukan evaluasi singkat setiap akhir minggu untuk melihat bagian mana yang paling efektif.`,
+        title: `Tantangan & Batasan ${coreSubject}`,
+        lead: `Selain keunggulannya, ${topicLabel} juga memiliki batasan dan risiko teknis yang wajib diantisipasi sejak awal.`,
         ext: [
-          `Pertahankan kebiasaan yang terbukti memberi hasil positif, lalu perbaiki bagian yang masih tersendat dengan penyesuaian kecil namun terukur.`,
-          `Langkah sederhana ini memastikan seluruh proses ${coreSubject} tetap relevan mengikuti perkembangan kondisi terbaru.`,
+          `Mengenali batas aman pada ${coreSubject} mencegah kesalahan berulang sekaligus menghemat banyak waktu serta sumber daya.`,
+          `Keseimbangan antara inovasi dan pengendalian risiko adalah kunci menjaga kualitas tetap tinggi.`,
         ],
       },
       {
-        title: `Rangkuman Strategis ${coreSubject}`,
-        lead: `Singkatnya, keberhasilan dalam ${topicLabel} tidak membutuhkan langkah yang rumit, melainkan kejelasan arah dan konsistensi eksekusi.`,
+        title: `Masa Depan & Tren ${coreSubject}`,
+        lead: `Ke depan, perkembangan ${topicLabel} terus bergerak ke arah metode yang lebih cepat, akurat, dan mudah diakses oleh lebih banyak orang.`,
         ext: [
-          `Mulailah dari satu poin yang paling relevan dengan situasi Anda hari ini, praktikkan selama tujuh hari berturut-turut, dan rasakan perubahannya.`,
+          `Siapa yang lebih dulu memahami fondasi ${coreSubject} akan memiliki keunggulan adaptasi jauh lebih siap dibanding rata-rata.`,
+          `Karena itu, memperbarui wawasan dengan sumber terpercaya menjadi investasi jangka panjang yang sangat bernilai.`,
         ],
       },
     ];
 
-    return [...angles, ...universalTopicAngles];
+    return [...angles, ...analyticalAnglesId];
   };
 
   const idAngles = buildIdTopicAngles();
@@ -676,6 +690,7 @@ export function buildViralTemplateFallback(params: {
     const factIndex = b + 1;
     const factText = allFacts[factIndex];
     const extraFact = allFacts[factIndex + bodyCount];
+    const thirdFact = allFacts[factIndex + bodyCount * 2];
     const speaker: 'A' | 'B' | undefined = isDialogue ? (b % 2 === 0 ? 'B' : 'A') : undefined;
     const mod = visualModifiersEn[(b + 1) % visualModifiersEn.length];
 
@@ -685,34 +700,34 @@ export function buildViralTemplateFallback(params: {
     if (isEnglish) {
       const enAngles = [
         {
-          title: `Core Context: ${coreSubject}`,
-          lead: factText || `To truly understand ${topicLabel}, we have to look past surface hype and examine what actually happens beneath.`,
+          title: `Core Mechanism: ${coreSubject}`,
+          lead: factText || `At its core, ${topicLabel} relies on a specific mechanism connecting cause and measurable effect.`,
           ext: [
-            extraFact || `Most breakthroughs around ${coreSubject} come down to small, repeatable mechanisms working together over time.`,
-            `Once you see how these pieces connect, the entire pattern behind ${topicLabel} becomes remarkably clear.`,
+            extraFact || `Breaking ${coreSubject} down step by step reveals why small adjustments trigger outsized changes.`,
+            thirdFact || `Once you understand this mechanism in ${topicLabel}, outdated myths fall apart immediately.`,
           ],
         },
         {
-          title: `Key Mechanism #${b + 1}`,
-          lead: factText || `Here is the decisive factor in ${topicLabel} that separates lasting outcomes from short-lived trends.`,
+          title: `Key Evidence #${b + 1}`,
+          lead: factText || `Research and field testing around ${topicLabel} point to one critical factor most people overlook.`,
           ext: [
-            extraFact || `Instead of guessing blindly, focusing on this single lever inside ${coreSubject} delivers measurable improvements right away.`,
-            `Notice how applying it step by step keeps momentum steady without unnecessary complexity.`,
+            extraFact || `Focusing on this specific variable inside ${coreSubject} produces reliable improvements without guesswork.`,
+            thirdFact || `Notice how tracking concrete metrics keeps execution consistent week after week.`,
           ],
         },
         {
-          title: `Real-World Application`,
-          lead: factText || `In everyday practice, ${topicLabel} shapes results far faster when paired with clear priorities and consistent execution.`,
+          title: `Real-World Impact`,
+          lead: factText || `In practical application, ${topicLabel} changes outcomes fastest when paired with disciplined execution.`,
           ext: [
-            extraFact || `Look closely at how high performers approach ${coreSubject}: they remove friction early and double down on what works.`,
-            `Even modest adjustments here compound into a massive advantage over weeks and months.`,
+            extraFact || `Top practitioners treat ${coreSubject} as a repeatable system rather than a one-off trick.`,
+            thirdFact || `Applying these principles systematically turns short-term gains into a lasting advantage.`,
           ],
         },
       ];
       const chosen = enAngles[b % enAngles.length];
       title = chosen.title.slice(0, 64);
       const baseLine = isDialogue
-        ? `${b % 2 === 0 ? 'Exactly! ' : 'And look at this next part: '}${chosen.lead}`
+        ? `${b % 2 === 0 ? 'Exactly! ' : 'And look at this next detail: '}${chosen.lead}`
         : chosen.lead;
       narration = padSceneWords(baseLine, targetBodyWords, chosen.ext);
     } else {
@@ -721,19 +736,19 @@ export function buildViralTemplateFallback(params: {
       let lead = angle.lead;
       if (factText && factText.length >= 28) {
         lead = isDialogue
-          ? `${b % 2 === 0 ? 'Betul! Menariknya, ' : 'Nah, lanjut ke poin berikutnya: '}${factText}`
+          ? `${b % 2 === 0 ? 'Menariknya, ' : 'Nah, lanjut ke fakta berikutnya: '}${factText}`
           : factText;
       }
       const extPool = [
         ...(extraFact ? [extraFact] : []),
+        ...(thirdFact ? [thirdFact] : []),
         ...angle.ext,
-        `Hal ini membuktikan bahwa memahami ${coreSubject} secara menyeluruh membuat setiap langkah terasa jauh lebih terukur.`,
       ];
       narration = padSceneWords(lead, targetBodyWords, extPool);
     }
 
     const words = narration.split(/\s+/).filter(Boolean).length;
-    const dur = Math.max(5, Math.round(words / wordRate + 0.5));
+    const dur = Math.max(4, Math.round(words / wordRate));
     const sceneSpecific = extractEnglishVisualQuery(`${title} ${narration.slice(0, 120)}`, visualBase);
     const sceneQuery = `${sceneSpecific} ${mod}`.trim().split(/\s+/).slice(0, 5).join(' ');
 
