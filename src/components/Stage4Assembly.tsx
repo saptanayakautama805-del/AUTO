@@ -13,6 +13,7 @@ import {
   VoiceSettings,
 } from '../types/studio';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
+import { SafeZoneGuide, SafeZoneToggleButton } from './SafeZoneOverlay';
 
 interface Stage4AssemblyProps {
   project: ScriptProject;
@@ -77,6 +78,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
   ]);
 
   const [autoFillMissingVoice, setAutoFillMissingVoice] = useState(true);
+  const [showSafeZone, setShowSafeZone] = useState(false);
   const [renderPhaseText, setRenderPhaseText] = useState('');
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState({
@@ -357,7 +359,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
                 <select
                   id="transition-style"
                   disabled={isRendering}
-                  value={options.transitionStyle || 'fade'}
+                  value={options.transitionStyle || 'auto'}
                   onChange={(e) => {
                     const nextStyle = e.target.value as SceneTransitionStyle;
                     setOptions({
@@ -435,7 +437,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
                 <select
                   id="color-grade"
                   disabled={isRendering}
-                  value={options.colorGrade || 'natural'}
+                  value={options.colorGrade || 'vivid-shorts'}
                   onChange={(e) => {
                     const nextGrade = e.target.value as ColorGradePreset;
                     setOptions({ ...options, colorGrade: nextGrade });
@@ -534,7 +536,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
 
         {/* Preview & Output Viewport */}
         <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-white">
               {isRendering
                 ? 'Live Canvas Rendering'
@@ -542,11 +544,17 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
                 ? 'Hasil Video Siap Putar'
                 : 'Pratinjau Studio'}
             </h2>
-            {renderResult && !isRendering && (
-              <span className="text-xs font-mono-tabular text-[#9AA4B2]">
-                {(renderResult.sizeBytes / (1024 * 1024)).toFixed(2)} MB · {Math.round(renderResult.durationSec)}s
-              </span>
-            )}
+            <div className="flex items-center gap-2.5">
+              {renderResult && !isRendering && (
+                <span className="text-xs font-mono-tabular text-[#9AA4B2]">
+                  {(renderResult.sizeBytes / (1024 * 1024)).toFixed(2)} MB · {Math.round(renderResult.durationSec)}s
+                </span>
+              )}
+              <SafeZoneToggleButton
+                visible={showSafeZone}
+                onToggle={() => setShowSafeZone((v) => !v)}
+              />
+            </div>
           </div>
 
           {/* Live Canvas (shown while rendering or before first render) */}
@@ -580,6 +588,8 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
                 className="h-full w-full object-contain bg-black"
               />
             )}
+
+            <SafeZoneGuide aspectRatio={project.aspectRatio} visible={showSafeZone} />
           </div>
 
           {!isRendering && renderResult && (

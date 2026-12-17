@@ -1,15 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
   ExternalLink,
   Loader2,
+  RefreshCw,
   Upload,
   UploadCloud,
   Wand2,
   Youtube,
 } from 'lucide-react';
-import { buildAutoTimestamps, generateYouTubeSeoWithGemini } from '../services/geminiClient';
+import {
+  buildAutoTimestamps,
+  buildLocalSeoFallback,
+  generateYouTubeSeoWithGemini,
+} from '../services/geminiClient';
 import { uploadThumbnailToYouTube, uploadVideoToYouTube } from '../services/youtubeClient';
 import {
   PrivacyStatus,
@@ -64,20 +69,35 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
   const [uploadPercent, setUploadPercent] = useState(0);
   const [uploadBytesText, setUploadBytesText] = useState('');
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
+  const lastAutoTimestampsRef = useRef<string>('');
 
   useEffect(() => {
     const autoTimestamps = buildAutoTimestamps(project.scenes);
-    if (!seo.timestampsText && autoTimestamps) {
+    if (!autoTimestamps) return;
+
+    const shouldAutoSync =
+      !seo.timestampsText.trim() || seo.timestampsText === lastAutoTimestampsRef.current;
+
+    if (shouldAutoSync && autoTimestamps !== seo.timestampsText) {
+      const prevTs = lastAutoTimestampsRef.current;
+      let nextDesc = seo.description;
+      if (!nextDesc.trim()) {
+        nextDesc = `${project.selectedTitle || project.topic}\n\nChapters:\n${autoTimestamps}`;
+      } else if (prevTs && nextDesc.includes(prevTs)) {
+        nextDesc = nextDesc.replace(prevTs, autoTimestamps);
+      }
+
+      lastAutoTimestampsRef.current = autoTimestamps;
       onUpdateSeo({
         ...seo,
         title: seo.title || project.selectedTitle || project.topic,
         timestampsText: autoTimestamps,
-        description:
-          seo.description ||
-          `${project.selectedTitle || project.topic}\n\nChapters:\n${autoTimestamps}`,
+        description: nextDesc,
       });
+    } else if (!lastAutoTimestampsRef.current) {
+      lastAutoTimestampsRef.current = autoTimestamps;
     }
-  }, [project.scenes]);
+  }, [project.scenes, project.selectedTitle, project.topic]);
 
   const handleCopy = async (key: string, value: string) => {
     if (!value.trim()) return;
@@ -86,13 +106,44 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
     setTimeout(() => setCopiedField(null), 1600);
   };
 
+  const handleApplyLocalSeo = () => {
+    const localSeo = buildLocalSeoFallback({
+      topic: project.topic || project.selectedTitle || 'Video Edukasi',
+      selectedTitle: project.selectedTitle,
+      aspectRatio: project.aspectRatio,
+      language: project.language,
+      scenes: project.scenes,
+    });
+    lastAutoTimestampsRef.current = localSeo.timestampsText;
+    onUpdateSeo(localSeo);
+    onNotify('success', 'SEO Lokal (0 Kuota API) & Chapters terbaru berhasil diterapkan.');
+  };
+
+  const handleRefreshChapters = () => {
+    const autoTimestamps = buildAutoTimestamps(project.scenes);
+    if (!autoTimestamps) {
+      onNotify('warning', 'Belum ada adegan untuk dihitung durasinya.');
+      return;
+    }
+    const prevTs = lastAutoTimestampsRef.current;
+    let nextDesc = seo.description;
+    if (prevTs && nextDesc.includes(prevTs)) {
+      nextDesc = nextDesc.replace(prevTs, autoTimestamps);
+    } else if (!nextDesc.trim()) {
+      nextDesc = `${project.selectedTitle || project.topic}\n\nChapters:\n${autoTimestamps}`;
+    }
+    lastAutoTimestampsRef.current = autoTimestamps;
+    onUpdateSeo({
+      ...seo,
+      timestampsText: autoTimestamps,
+      description: nextDesc,
+    });
+    onNotify('info', 'Chapters / Timestamps diperbarui mengikuti durasi adegan terbaru.');
+  };
+
   const handleGenerateSeo = async () => {
     if (!config.geminiApiKey.trim()) {
-      onNotify(
-        'warning',
-        'Gemini API Key belum diisi. Buka "Settings (Free Mode)" atau isi judul dan deskripsi secara manual.'
-      );
-      onOpenSettings();
+      handleApplyLocalSeo();
       return;
     }
 
@@ -107,6 +158,7 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
         language: project.language,
         scenes: project.scenes,
       });
+      lastAutoTimestampsRef.current = result.timestampsText;
       onUpdateSeo(result);
       onNotify('success', 'Metadata SEO YouTube dan Timestamps berhasil dibuat.');
     } catch (err) {
@@ -223,24 +275,41 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
                 Timestamps otomatis dihitung dari durasi aktual setiap segmen.
               </p>
             </div>
-            <button
-              type="button"
-              disabled={isGeneratingSeo}
-              onClick={handleGenerateSeo}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              {isGeneratingSeo ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Menyusun SEO...
-                </>
-              ) : (
-                <>
-                  <Wand2 className="h-3.5 w-3.5" />
-                  Generate SEO dengan Gemini
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleApplyLocalSeo}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/10 whitespace-nowrap shrink-0"
+              >
+                SEO Lokal (0 Kuota)
+              </button>
+              <button
+                type="button"
+                onClick={handleRefreshChapters}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/10 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Perbarui Chapters
+              </button>
+              <button
+                type="button"
+                disabled={isGeneratingSeo}
+                onClick={handleGenerateSeo}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {isGeneratingSeo ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Menyusun SEO...
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="h-3.5 w-3.5" />
+                    Generate SEO Gemini
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="space-y-4">

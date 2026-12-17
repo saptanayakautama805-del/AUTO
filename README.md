@@ -1,87 +1,54 @@
 # Free AI Video Studio
 
-Aplikasi web statis **100% client-side** (tanpa backend berbayar) untuk membuat video YouTube/Shorts dari ide hingga publikasi langsung menggunakan **Gemini Free Tier**, **Web Speech API**, **HTML5 Canvas + MediaRecorder**, dan **YouTube Data API v3**.
+Suite produksi video AI & Auto-Clipper **100% BYOK (Bring Your Own Key)** tanpa database atau kunci pengembang tertanam. Tersedia dalam dua mode deploy: **Mode Server Full-Stack (Node.js + Express + FFmpeg)** untuk Edge Neural TTS tanpa key & transcode format video eksotis, serta **Mode Statis 100% Client-Side** untuk hosting gratis di GitHub Pages, Vercel, atau Netlify.
 
 ---
 
-## Struktur File Siap GitHub Pages
+## Fitur Utama (Edisi 2026)
 
-Gunakan isi folder `github-pages/` (atau letakkan langsung di root repository GitHub Anda) yang memakai path relatif `./`:
-
-- `index.html` — Antarmuka 5 tahap berbasis Dark Mode + Tailwind CSS CDN + Google Identity Services.
-- `style.css` — Token tema gelap, gaya navigasi aktif, dan scrollbar studio.
-- `app.js` — Seluruh logika 5 tahap (Ideation, Voiceover, Storyboard Visuals, Canvas Video Assembly, YouTube SEO & Resumable Upload) + penyimpanan aman di `localStorage`.
-- `README.md` — Panduan setup OAuth 2.0 gratis, deploy GitHub Pages, dan batas kuota gratis.
-
-> **Keamanan Zero Hardcoded Secrets:** Aplikasi ini tidak menyimpan API Key atau OAuth Client ID di dalam kode sumber. Seluruh kredensial dimasukkan melalui tombol **Settings (Free Mode)** dan hanya disimpan di `localStorage` browser Anda (tersedia fitur **Export/Import Config (.json)** dan **Reset/Clear Keys**).
-
----
-
-## Cara Deploy Gratis ke GitHub Pages
-
-1. Ubah nama repository `AUTO` Anda (atau buat repository baru) di GitHub menjadi **`Aivideo.github.io`**.
-2. Salin `index.html`, `style.css`, `app.js`, dan `README.md` ke root repository tersebut, lalu `git push` ke branch `main`.
-3. Buka **Settings → Pages** pada repository GitHub Anda.
-4. Di bagian **Build and deployment**, pilih **Source: Deploy from a branch**, lalu pilih branch `main` dan folder `/ (root)`, klik **Save**.
-5. Tunggu ~1 menit hingga URL GitHub Pages aktif di:
-   `https://saptanayakautama805-del.github.io/Aivideo.github.io/`
-   *(Catatan: apabila Anda ingin domain root `https://Aivideo.github.io/`, buat GitHub Organization bernama `Aivideo` dan tempatkan repository `Aivideo.github.io` di dalamnya).*
+1. **Autopilot FYP 1-Klik & Editor 5 Tahap**:
+   - **Tahap 1 — Ide, Riset & Naskah**: Integrasi Gemini 2026 (`gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`), riset referensi Web/Wikipedia, serta generator template lokal 0 kuota.
+   - **Tahap 2 — Studio Voiceover Multi-Bahasa**: Edge Neural TTS (0 API Key di mode server), ElevenLabs Ultra-Natural Studio, Gemini 3.8 / 2.5 Flash TTS (24+ bahasa), Rekam Mikrofon, VoiceRSS, Hugging Face, dan Web Speech + **Audio FX Mastering** (Reverb, Studio EQ, Auto-Ducking BGM).
+   - **Tahap 3 — Visual, Video B-Roll & Transisi**: Gambar AI + proxy anti-CORS, upload gambar/video lokal persisten di IndexedDB, Ken Burns motion, serta transisi antar-adegan (*Smooth Fade*, *Slide*, *Wipe*, *Zoom Punch*).
+   - **Tahap 4 — Assembly Canvas + MediaRecorder**: Subtitle Karaoke & Hormozi Word-Pop presisi waktu audio, Color Grading sinematik, pratinjau **Safe-Zone Shorts/Reels/16:9**, watermark channel, dan ekspor `.srt`.
+   - **Tahap 5 — SEO & Direct Upload YouTube**: Generator judul/deskripsi/chapters otomatis + Upload Resumable langsung ke YouTube Data API v3 + Thumbnail High-CTR.
+2. **AI Auto-Clipper Studio**:
+   - Mendukung file video besar (hingga 2–4 GB lokal di browser) + auto-transcode MKV/AVI/FLV/MOV via FFmpeg di mode server.
+   - Deteksi momen viral 4-dimensi (*Hook, Flow, Engagement, Trend*), Auto-Reframe wajah 9:16 (*Auto-Track, Fit+Blur, Split Screen*), efek viral, dan subtitle Hormozi.
+3. **White-Label & Siap Jual Putus**:
+   - Tanpa kunci rahasia tertanam (*Zero Hardcoded Secrets*), kredensial tersimpan lokal di `localStorage` pengguna akhir, mendukung multi-tema aksen studio, serta ekspor langsung paket statis 4 file (`index.html`, `style.css`, `app.js`, `README.md`).
 
 ---
 
-## Cara Membuat OAuth 2.0 Client ID Gratis di Google Cloud Console
+## Cara Deploy Gratis ke GitHub Pages (Mode Statis)
 
-Agar aplikasi dapat login ke akun Google Anda dan mengunggah video langsung ke YouTube tanpa server:
-
-1. Buka [Google Cloud Console](https://console.cloud.google.com/) menggunakan akun Google Anda.
-   > **Penting (Anti-Billing):** Jangan mengaktifkan **Cloud Billing** atau memasukkan kartu kredit jika hanya ingin memakai kuota gratis YouTube Data API & Gemini Free Tier.
-2. Buat proyek baru (misal: `Free AI Video Studio`).
-3. Aktifkan API:
-   - Buka menu **APIs & Services → Library**.
-   - Cari **YouTube Data API v3**, lalu klik **Enable**.
-4. Konfigurasi **OAuth consent screen**:
-   - Buka **APIs & Services → OAuth consent screen**.
-   - Pilih **External**, klik **Create**.
-   - Isi **App name** (`Free AI Video Studio`), **User support email**, dan **Developer contact email**.
-   - Di langkah **Scopes**, tambahkan 2 scope berikut:
-     - `https://www.googleapis.com/auth/youtube.upload`
-     - `https://www.googleapis.com/auth/youtube.readonly`
-   - Di langkah **Test users**, tambahkan alamat email Gmail / akun YouTube Anda sendiri (wajib selama aplikasi berstatus *Testing* agar bisa login tanpa verifikasi publik berbayar).
-5. Buat **OAuth 2.0 Client ID**:
-   - Buka **APIs & Services → Credentials → + CREATE CREDENTIALS → OAuth client ID**.
-   - Pilih **Application type: Web application**.
-   - Pada bagian **Authorized JavaScript origins**, daftarkan URL tempat aplikasi berjalan **tanpa trailing slash `/`**, misalnya:
-     - Untuk GitHub Pages Anda: `https://saptanayakautama805-del.github.io`
-     - Untuk testing lokal: `http://localhost:3000` atau `http://127.0.0.1:5500`
-   - Kosongkan *Authorized redirect URIs* (karena alur Google Identity Services menggunakan token popup sisi klien).
-   - Klik **Create**, lalu salin **Client ID** (`...apps.googleusercontent.com`) dan tempel ke menu **Settings (Free Mode)** di aplikasi.
+1. Gunakan isi folder `public/github-pages/` (atau gunakan tombol **Export Paket GitHub Pages** di footer aplikasi untuk push otomatis ke akun GitHub Anda).
+2. Buka **Settings → Pages** pada repository GitHub Anda.
+3. Pada **Build and deployment**, pilih **Source: Deploy from a branch**, pilih branch `main` dan folder `/ (root)`, lalu klik **Save**.
+4. Tunggu ~1 menit hingga URL GitHub Pages aktif.
 
 ---
 
-## Cara Mendapatkan Gemini API Key Gratis (Tanpa Billing)
+## Cara Menjalankan Mode Full-Stack (Node.js + FFmpeg)
 
-1. Buka [Google AI Studio](https://aistudio.google.com/apikey).
-2. Klik **Create API Key** pada proyek tanpa Cloud Billing.
-3. Salin API Key dan masukkan ke menu **Settings (Free Mode)** di aplikasi.
-4. Aplikasi memprioritaskan model free-tier seperti `gemini-3.8-flash` dan `gemini-3.6-flash`.
+```bash
+npm install
+npm run build
+npm start
+```
+
+Mode server mengaktifkan:
+- `/api/tts` & `/api/tts/edge` — Edge Neural TTS gratis tanpa API Key.
+- `/api/tts/elevenlabs` & `/api/tts/elevenlabs/voices` — Proxy ElevenLabs Studio dengan API Key milik pengguna dari header.
+- `/api/video/transcode` — Konversi MKV/AVI/FLV/WMV ke MP4 lewat FFmpeg lokal.
+- `/api/image-proxy` — Proxy gambar eksternal agar bebas blokir CORS saat render Canvas.
 
 ---
 
-## Batas Kuota Gratis (Free Tier Limits)
+## Setup OAuth 2.0 & Gemini API Key Gratis (Tanpa Billing)
 
-1. **Gemini API (Free Tier Google AI Studio)**
-   - Memiliki batas permintaan per menit (RPM) dan per hari (RPD) yang dapat berubah mengikuti kebijakan Google AI Studio.
-   - Jika muncul error **HTTP 429 (Resource Exhausted)**:
-     - Tunggu 30–60 detik sebelum mencoba kembali, atau
-     - Pindah ke model free-tier alternatif di menu **Settings (Free Mode)**, atau
-     - Gunakan tombol **Buat Template Manual** dan fitur edit/upload manual di setiap tahap agar produksi video tetap berjalan tanpa kuota API.
-   - *Catatan privasi Free Tier:* Pada tier gratis Google AI Studio, prompt dapat ditinjau sesuai ketentuan layanan Google—jangan masukkan data rahasia atau sensitif.
-
-2. **YouTube Data API v3**
-   - Kuota gratis default: **10.000 unit per hari** per proyek Google Cloud.
-   - Operasi `videos.insert` (upload 1 video) menghabiskan sekitar **1.600 unit** (sekitar **6 kali upload video per hari** pada kuota gratis).
-   - Operasi `channels.list` (membaca profil channel) menghabiskan **1 unit**.
-   - Selama aplikasi OAuth berada di status **Testing**, video yang diunggah tetap aman di mode **Private** (default) atau **Unlisted** untuk akun Test User Anda.
-
-3. **Tahap Voiceover, Visual & Rendering**
-   - **Web Speech API**, **Rekam Mikrofon**, **Upload Audio/Gambar Manual**, dan **HTML5 Canvas + MediaRecorder** berjalan 100% lokal di browser tanpa batas kuota harian.
+1. **Gemini API Key**: Buat gratis di [Google AI Studio](https://aistudio.google.com/apikey) pada proyek tanpa Cloud Billing, lalu tempel ke menu **Settings**.
+2. **YouTube Upload (OAuth 2.0)**:
+   - Buka [Google Cloud Console](https://console.cloud.google.com/) → Aktifkan **YouTube Data API v3**.
+   - Konfigurasi **OAuth consent screen** (*External*) dengan scope `youtube.upload` dan `youtube.readonly`, lalu tambahkan email akun Anda di **Test users**.
+   - Buat **OAuth client ID** bertipe **Web application**, masukkan domain aplikasi Anda di **Authorized JavaScript origins** (tanpa trailing slash `/`), lalu tempel Client ID ke **Settings**.

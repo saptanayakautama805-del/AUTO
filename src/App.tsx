@@ -35,6 +35,7 @@ import {
   SeoPackage,
   StudioConfig,
   StudioStage,
+  StudioThemePreset,
   StudioViewMode,
   VoiceSettings,
   YouTubeChannel,
@@ -45,6 +46,26 @@ const STORAGE_CONFIG_KEY = 'faivs_config_v1';
 const STORAGE_PROJECT_KEY = 'faivs_project_v1';
 const STORAGE_HISTORY_KEY = 'faivs_projects_history_v1';
 const STORAGE_KNOWN_GOOGLE_CLIENT_ID = 'faivs_known_google_client_id_v1';
+const STORAGE_THEME_KEY = 'faivs_studio_theme_v1';
+
+const STUDIO_THEMES: Array<{ id: StudioThemePreset; label: string; swatch: string }> = [
+  { id: 'crimson', label: 'Crimson Studio', swatch: '#E5484D' },
+  { id: 'cobalt', label: 'Electric Cobalt', swatch: '#3B82F6' },
+  { id: 'emerald', label: 'Emerald Creator', swatch: '#10B981' },
+  { id: 'amber', label: 'Amber Cinema', swatch: '#F59E0B' },
+];
+
+function loadInitialTheme(): StudioThemePreset {
+  try {
+    const saved = localStorage.getItem(STORAGE_THEME_KEY);
+    if (saved === 'cobalt' || saved === 'emerald' || saved === 'amber' || saved === 'crimson') {
+      return saved;
+    }
+  } catch {
+    // Ignore
+  }
+  return 'crimson';
+}
 
 function getConfigStorageKey(email?: string): string {
   return email ? `${STORAGE_CONFIG_KEY}::${email.toLowerCase()}` : STORAGE_CONFIG_KEY;
@@ -157,12 +178,13 @@ function compactProjectForStorage(p: ScriptProject): ScriptProject {
     ...p,
     id: p.id || createProjectId(),
     thumbnailDataUrl: undefined,
-    scenes: Array.isArray(p.scenes)
+        scenes: Array.isArray(p.scenes)
       ? p.scenes.filter(Boolean).map((s) => ({
           ...s,
           imageDataUrl: undefined,
           audioDataUrl: undefined,
           videoDataUrl: undefined,
+          videoBlob: undefined,
         }))
       : [],
   };
@@ -400,6 +422,16 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [notice, setNotice] = useState<NoticeBanner | null>(null);
+  const [themePreset, setThemePreset] = useState<StudioThemePreset>(loadInitialTheme);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-studio-theme', themePreset);
+    try {
+      localStorage.setItem(STORAGE_THEME_KEY, themePreset);
+    } catch {
+      // Ignore
+    }
+  }, [themePreset]);
 
   useEffect(() => {
     try {
@@ -439,7 +471,8 @@ export default function App() {
             orig &&
               ((s.imageDataUrl && !orig.imageDataUrl) ||
                 (s.audioDataUrl && !orig.audioDataUrl) ||
-                (s.videoDataUrl && !orig.videoDataUrl))
+                (s.videoDataUrl && !orig.videoDataUrl) ||
+                (s.videoBlob && !orig.videoBlob))
           );
         });
       if (hadNewMedia) {
@@ -456,6 +489,7 @@ export default function App() {
                         imageDataUrl: sc.imageDataUrl || m.imageDataUrl,
                         audioDataUrl: sc.audioDataUrl || m.audioDataUrl,
                         videoDataUrl: sc.videoDataUrl || m.videoDataUrl,
+                        videoBlob: sc.videoBlob || m.videoBlob,
                       }
                     : sc;
                 }),
@@ -944,6 +978,30 @@ export default function App() {
                 <span className="sm:hidden">YouTube</span>
               </button>
             )}
+
+            <div
+              className="hidden xl:flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5"
+              role="group"
+              aria-label="Tema Aksen Studio"
+            >
+              {STUDIO_THEMES.map((t) => {
+                const active = themePreset === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    title={t.label}
+                    aria-label={`Tema ${t.label}`}
+                    aria-pressed={active}
+                    onClick={() => setThemePreset(t.id)}
+                    className={`h-4 w-4 rounded-sm transition-transform ${
+                      active ? 'scale-110 ring-2 ring-white/80' : 'opacity-65 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: t.swatch }}
+                  />
+                );
+              })}
+            </div>
 
             <button
               type="button"

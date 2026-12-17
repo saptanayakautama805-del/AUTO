@@ -8,8 +8,8 @@ import {
   Play,
   Scissors,
   SlidersHorizontal,
-  Sparkles,
   Square,
+  Wand2,
 } from 'lucide-react';
 import {
   buildLocalSeoFallback,
@@ -989,7 +989,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                   <select
                     id="autopilot-color-grade"
                     disabled={isRunning}
-                    value={project.colorGrade || 'natural'}
+                    value={project.colorGrade || 'vivid-shorts'}
                     onChange={(e) =>
                       onUpdateProject((prev) => ({
                         ...prev,
@@ -1012,7 +1012,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                   <select
                     id="autopilot-transition"
                     disabled={isRunning}
-                    value={project.transitionStyle || 'fade'}
+                    value={project.transitionStyle || 'auto'}
                     onChange={(e) =>
                       onUpdateProject((prev) => ({
                         ...prev,
@@ -1086,7 +1086,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                 onClick={handleRunAutopilot}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
               >
-                <Sparkles className="h-4 w-4" />
+                <Wand2 className="h-4 w-4" />
                 Buat Video Sekarang (Otomatis)
               </button>
             )}

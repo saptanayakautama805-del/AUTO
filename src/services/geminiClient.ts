@@ -616,6 +616,7 @@ export async function tryGeminiFreeTts(params: {
   if (!cleanKey || !cleanText) return null;
 
   const ttsModels = [
+    'gemini-3.8-flash-lite-tts',
     'gemini-2.5-flash-preview-tts',
   ];
   for (const model of ttsModels) {

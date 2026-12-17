@@ -11,7 +11,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { FREE_TIER_GEMINI_MODELS } from '../services/geminiClient';
+import { FREE_TIER_GEMINI_MODELS, normalizeFreeGeminiModel } from '../services/geminiClient';
 import { ELEVENLABS_MODELS, fetchElevenLabsAccountInfo } from '../services/ttsClient';
 import { ElevenLabsModelId, StudioConfig } from '../types/studio';
 
@@ -58,7 +58,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       elevenLabsApiKey: draft.elevenLabsApiKey.trim(),
       elevenLabsModel: draft.elevenLabsModel || 'eleven_multilingual_v2',
       externalTtsApiKey: draft.externalTtsApiKey.trim(),
-      geminiModel: draft.geminiModel.trim() || 'gemini-4-hydrogen',
+      geminiModel: normalizeFreeGeminiModel(draft.geminiModel),
     });
     onNotify('success', 'Konfigurasi Settings disimpan ke localStorage browser.');
     onClose();
@@ -115,7 +115,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const imported = parsed.config ?? parsed;
       const merged: StudioConfig = {
         geminiApiKey: String(imported.geminiApiKey ?? ''),
-        geminiModel: String(imported.geminiModel ?? 'gemini-4-hydrogen'),
+        geminiModel: normalizeFreeGeminiModel(String(imported.geminiModel ?? 'gemini-4-hydrogen')),
         googleClientId: String(imported.googleClientId ?? ''),
         ttsProvider:
           imported.ttsProvider === 'edge-tts' ||
@@ -361,7 +361,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <option value="edge-tts">Edge TTS Neural (Gratis &amp; Natural, 0 API Key)</option>
                   <option value="elevenlabs">ElevenLabs AI (Ultra-Natural Studio)</option>
                   <option value="webspeech">Web Speech API (Bawaan Browser Gratis)</option>
-                  <option value="gemini-tts">Gemini 2.5 Flash TTS (Gratis via Gemini Key)</option>
+                  <option value="gemini-tts">Gemini 3.8 / 2.5 Flash TTS (Gratis via Gemini Key)</option>
                   <option value="voicerss">VoiceRSS Free Tier (350 req/hari)</option>
                   <option value="huggingface">Hugging Face Router (Free Token)</option>
                 </select>

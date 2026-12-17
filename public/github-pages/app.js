@@ -711,7 +711,7 @@
   async function tryFreeGeminiTts(text, voiceOverride) {
     const key = state.config.geminiApiKey.trim();
     if (!key || !text.trim()) return null;
-    const models = ['gemini-2.5-flash-preview-tts'];
+    const models = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
     const chosenVoice = voiceOverride || state.geminiVoice || 'Kore';
     for (let i = 0; i < models.length; i++) {
       try {
@@ -2731,7 +2731,9 @@
       if (!f) return;
       try {
         const d = JSON.parse(await f.text());
-        state.config = { ...DEFAULT_CONFIG, ...(d.config || d) };
+        const merged = { ...DEFAULT_CONFIG, ...(d.config || d) };
+        merged.geminiModel = normalizeFreeGeminiModel(merged.geminiModel);
+        state.config = merged;
         saveConfig();
         openSettings();
       } catch {

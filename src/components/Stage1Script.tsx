@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, FileText, Flame, Loader2, Plus, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, FileText, Flame, Loader2, Plus, Trash2, Wand2 } from 'lucide-react';
 import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import { buildViralTemplateFallback, generateScriptWithGemini } from '../services/geminiClient';
 import { researchTopicKnowledge } from '../services/knowledgeClient';
@@ -346,7 +346,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
             onClick={handleOptimizeFyp}
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 whitespace-nowrap shrink-0"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#E5484D]" />
+            <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />
             Optimasi FYP &amp; Hapus Jeda (1 Klik)
           </button>
         </section>

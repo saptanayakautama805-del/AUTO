@@ -11,7 +11,6 @@ import {
   Play,
   RefreshCw,
   Sliders,
-  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -1114,7 +1113,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                 </>
               ) : (
                 <>
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <AudioLines className="h-3.5 w-3.5" />
                   {activeEngine === 'elevenlabs'
                     ? 'Generate Semua Suara ElevenLabs'
                     : activeEngine === 'gemini-tts'
@@ -1130,7 +1129,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         {activeEngine === 'gemini-tts' && (
           <div className="space-y-4">
             <p className="text-xs text-[#9AA4B2] leading-relaxed">
-              Gemini AI TTS (<code className="font-mono-tabular">gemini-2.5-flash-preview-tts</code>) mendukung 24+ bahasa (Indonesia, Inggris, Arab, Jepang, Korea, Mandarin, Eropa) dan berjalan 100% langsung di browser maupun GitHub Pages.
+              Gemini AI TTS (<code className="font-mono-tabular">gemini-3.8-flash-lite-tts</code> &amp; <code className="font-mono-tabular">gemini-2.5-flash-preview-tts</code>) mendukung 24+ bahasa (Indonesia, Inggris, Arab, Jepang, Korea, Mandarin, Eropa) dan berjalan 100% langsung di browser maupun GitHub Pages.
             </p>
             <div className="grid gap-4 md:grid-cols-2">
               <div>

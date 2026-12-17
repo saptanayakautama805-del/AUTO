@@ -15,6 +15,21 @@
     --accent-hover: #F2555A;
   }
 
+  :root[data-studio-theme="cobalt"] {
+    --accent-primary: #3B82F6;
+    --accent-hover: #60A5FA;
+  }
+
+  :root[data-studio-theme="emerald"] {
+    --accent-primary: #10B981;
+    --accent-hover: #34D399;
+  }
+
+  :root[data-studio-theme="amber"] {
+    --accent-primary: #F59E0B;
+    --accent-hover: #FBBF24;
+  }
+
   html {
     color-scheme: dark;
     font-family: "DM Sans", system-ui, -apple-system, sans-serif;
@@ -30,6 +45,49 @@
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Dynamic Studio Theme Accent Mapping for Cobalt / Emerald / Amber Presets */
+:root[data-studio-theme="cobalt"] .bg-\[\#E5484D\],
+:root[data-studio-theme="emerald"] .bg-\[\#E5484D\],
+:root[data-studio-theme="amber"] .bg-\[\#E5484D\] {
+  background-color: var(--accent-primary) !important;
+}
+
+:root[data-studio-theme="cobalt"] .hover\:bg-\[\#F2555A\]:hover,
+:root[data-studio-theme="emerald"] .hover\:bg-\[\#F2555A\]:hover,
+:root[data-studio-theme="amber"] .hover\:bg-\[\#F2555A\]:hover {
+  background-color: var(--accent-hover) !important;
+}
+
+:root[data-studio-theme="cobalt"] .text-\[\#E5484D\],
+:root[data-studio-theme="emerald"] .text-\[\#E5484D\],
+:root[data-studio-theme="amber"] .text-\[\#E5484D\] {
+  color: var(--accent-primary) !important;
+}
+
+:root[data-studio-theme="cobalt"] .border-\[\#E5484D\],
+:root[data-studio-theme="emerald"] .border-\[\#E5484D\],
+:root[data-studio-theme="amber"] .border-\[\#E5484D\] {
+  border-color: var(--accent-primary) !important;
+}
+
+:root[data-studio-theme="cobalt"] .focus\:border-\[\#E5484D\]:focus,
+:root[data-studio-theme="emerald"] .focus\:border-\[\#E5484D\]:focus,
+:root[data-studio-theme="amber"] .focus\:border-\[\#E5484D\]:focus {
+  border-color: var(--accent-primary) !important;
+}
+
+:root[data-studio-theme="cobalt"] .decoration-\[\#E5484D\],
+:root[data-studio-theme="emerald"] .decoration-\[\#E5484D\],
+:root[data-studio-theme="amber"] .decoration-\[\#E5484D\] {
+  text-decoration-color: var(--accent-primary) !important;
+}
+
+:root[data-studio-theme="cobalt"] .accent-\[\#E5484D\],
+:root[data-studio-theme="emerald"] .accent-\[\#E5484D\],
+:root[data-studio-theme="amber"] .accent-\[\#E5484D\] {
+  accent-color: var(--accent-primary) !important;
 }
 
 /* Custom subtle scrollbars for dark studio surfaces */

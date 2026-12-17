@@ -29,12 +29,31 @@ interface GitHubExportModalProps {
 type ExportFileKey = 'index.html' | 'style.css' | 'app.js' | 'README.md';
 
 const GH_TOKEN_STORAGE_KEY = 'faivs_gh_pat_v1';
+const GH_TARGET_STORAGE_KEY = 'faivs_gh_target_v1';
+
+function loadSavedGhTarget(): { user: string; repo: string; renameFrom: string } {
+  try {
+    const raw = localStorage.getItem(GH_TARGET_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { user?: string; repo?: string; renameFrom?: string };
+      return {
+        user: String(parsed.user || ''),
+        repo: String(parsed.repo || 'studio-video-ai'),
+        renameFrom: String(parsed.renameFrom || ''),
+      };
+    }
+  } catch {
+    // Ignore
+  }
+  return { user: '', repo: 'studio-video-ai', renameFrom: '' };
+}
 
 export const GitHubExportModal: React.FC<GitHubExportModalProps> = ({ isOpen, onClose }) => {
+  const initialTarget = loadSavedGhTarget();
   const [activeFile, setActiveFile] = useState<ExportFileKey>('index.html');
-  const [githubUser, setGithubUser] = useState('saptanayakautama805-del');
-  const [repoName, setRepoName] = useState('Aivideo.github.io');
-  const [renameFromRepo, setRenameFromRepo] = useState('AUTO');
+  const [githubUser, setGithubUser] = useState(initialTarget.user);
+  const [repoName, setRepoName] = useState(initialTarget.repo);
+  const [renameFromRepo, setRenameFromRepo] = useState(initialTarget.renameFrom);
   const [ghToken, setGhToken] = useState(() => {
     try {
       return localStorage.getItem(GH_TOKEN_STORAGE_KEY) || '';
@@ -104,10 +123,21 @@ export const GitHubExportModal: React.FC<GitHubExportModalProps> = ({ isOpen, on
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        GH_TARGET_STORAGE_KEY,
+        JSON.stringify({ user: githubUser, repo: repoName, renameFrom: renameFromRepo })
+      );
+    } catch {
+      // Ignore
+    }
+  }, [githubUser, repoName, renameFromRepo]);
+
   if (!isOpen) return null;
 
-  const cleanUser = githubUser.trim().replace(/[^a-zA-Z0-9-]/g, '') || 'saptanayakautama805-del';
-  const cleanRepo = repoName.trim().replace(/[^a-zA-Z0-9._-]/g, '') || 'Aivideo.github.io';
+  const cleanUser = githubUser.trim().replace(/[^a-zA-Z0-9-]/g, '') || 'username-anda';
+  const cleanRepo = repoName.trim().replace(/[^a-zA-Z0-9._-]/g, '') || 'studio-video-ai';
   const isUserSite = cleanRepo.toLowerCase() === `${cleanUser.toLowerCase()}.github.io`;
   const githubPagesOrigin = `https://${cleanUser}.github.io`;
   const githubPagesUrl = isUserSite ? `${githubPagesOrigin}/` : `${githubPagesOrigin}/${cleanRepo}/`;
@@ -335,7 +365,8 @@ export const GitHubExportModal: React.FC<GitHubExportModalProps> = ({ isOpen, on
                   type="text"
                   value={githubUser}
                   onChange={(e) => setGithubUser(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                  placeholder="username-anda"
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                 />
               </div>
               <div>
@@ -347,8 +378,8 @@ export const GitHubExportModal: React.FC<GitHubExportModalProps> = ({ isOpen, on
                   type="text"
                   value={renameFromRepo}
                   onChange={(e) => setRenameFromRepo(e.target.value)}
-                  placeholder="AUTO"
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                  placeholder="Opsional (kosongkan jika baru)"
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                 />
               </div>
               <div>
@@ -360,7 +391,8 @@ export const GitHubExportModal: React.FC<GitHubExportModalProps> = ({ isOpen, on
                   type="text"
                   value={repoName}
                   onChange={(e) => setRepoName(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                  placeholder="studio-video-ai"
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                 />
               </div>
             </div>

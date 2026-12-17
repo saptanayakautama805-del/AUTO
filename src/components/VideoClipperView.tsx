@@ -8,11 +8,11 @@ import {
   Mic,
   Play,
   Scissors,
-  Sparkles,
   Square,
   Upload,
   Youtube,
 } from 'lucide-react';
+import { SafeZoneGuide, SafeZoneToggleButton } from './SafeZoneOverlay';
 import {
   analyzeUploadedVideoForViralClips,
   formatClipTime,
@@ -73,6 +73,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
   const [cuttingPct, setCuttingPct] = useState(0);
   const [renderedClips, setRenderedClips] = useState<RenderedClipResult[]>([]);
   const [listeningClipId, setListeningClipId] = useState<string | null>(null);
+  const [showSafeZone, setShowSafeZone] = useState(false);
 
   const sourcePreviewRef = useRef<HTMLVideoElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -726,7 +727,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
               </>
             ) : (
               <>
-                <Sparkles className="h-4 w-4" />
+                <Scissors className="h-4 w-4" />
                 Analisis &amp; Deteksi {clipCount} Momen Viral
               </>
             )}
@@ -1076,14 +1077,20 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={downloadAllClips}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#181E2C] border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 whitespace-nowrap shrink-0"
-            >
-              <Download className="h-4 w-4 text-[#E5484D]" />
-              Download Semua ({renderedClips.length} Klip)
-            </button>
+            <div className="flex items-center gap-2">
+              <SafeZoneToggleButton
+                visible={showSafeZone}
+                onToggle={() => setShowSafeZone((v) => !v)}
+              />
+              <button
+                type="button"
+                onClick={downloadAllClips}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#181E2C] border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-4 w-4 text-[#E5484D]" />
+                Download Semua ({renderedClips.length} Klip)
+              </button>
+            </div>
           </div>
 
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
@@ -1098,7 +1105,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                 </div>
 
                 <div
-                  className={`overflow-hidden rounded-lg border border-white/10 bg-black ${
+                  className={`relative overflow-hidden rounded-lg border border-white/10 bg-black ${
                     outputRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[340px] mx-auto w-full'
                   }`}
                 >
@@ -1108,6 +1115,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                     playsInline
                     className="h-full w-full object-contain"
                   />
+                  <SafeZoneGuide aspectRatio={outputRatio} visible={showSafeZone} />
                 </div>
 
                 <p className="text-xs font-medium text-white line-clamp-2">{item.title}</p>

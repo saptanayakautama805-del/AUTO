@@ -9,6 +9,7 @@ interface StoredSceneMedia {
   imageDataUrl?: string;
   audioDataUrl?: string;
   videoDataUrl?: string;
+  videoBlob?: Blob;
 }
 
 interface StoredProjectMedia {
@@ -66,11 +67,14 @@ export async function saveProjectMediaToVault(project: ScriptProject): Promise<v
 
   const scenesMedia: Record<string, StoredSceneMedia> = {};
   for (const s of project.scenes) {
-    if (s.imageDataUrl || s.audioDataUrl || s.videoDataUrl) {
+    if (s.imageDataUrl || s.audioDataUrl || s.videoDataUrl || s.videoBlob) {
+      const safeVideoUrl =
+        s.videoDataUrl && !s.videoDataUrl.startsWith('blob:') ? s.videoDataUrl : undefined;
       scenesMedia[s.id] = {
         ...(s.imageDataUrl ? { imageDataUrl: s.imageDataUrl } : {}),
         ...(s.audioDataUrl ? { audioDataUrl: s.audioDataUrl } : {}),
-        ...(s.videoDataUrl ? { videoDataUrl: s.videoDataUrl } : {}),
+        ...(safeVideoUrl ? { videoDataUrl: safeVideoUrl } : {}),
+        ...(s.videoBlob ? { videoBlob: s.videoBlob } : {}),
       };
     }
   }
@@ -122,11 +126,18 @@ export async function hydrateProjectMediaFromVault(
     scenes: project.scenes.map((s) => {
       const media = stored.scenesMedia?.[s.id];
       if (!media) return s;
+      const hydratedVideoUrl =
+        s.videoDataUrl && !s.videoDataUrl.startsWith('blob:')
+          ? s.videoDataUrl
+          : media.videoBlob
+          ? URL.createObjectURL(media.videoBlob)
+          : s.videoDataUrl || (media.videoDataUrl && !media.videoDataUrl.startsWith('blob:') ? media.videoDataUrl : undefined);
       return {
         ...s,
         imageDataUrl: s.imageDataUrl || media.imageDataUrl,
         audioDataUrl: s.audioDataUrl || media.audioDataUrl,
-        videoDataUrl: s.videoDataUrl || media.videoDataUrl,
+        videoDataUrl: hydratedVideoUrl,
+        videoBlob: s.videoBlob || media.videoBlob,
       };
     }),
   };

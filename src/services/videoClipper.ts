@@ -1457,6 +1457,13 @@ export async function renderSingleClipFromVideo(params: {
     await audioCtx.resume().catch(() => undefined);
   }
   const audioDest = audioCtx.createMediaStreamDestination();
+  const keepAliveOsc = audioCtx.createOscillator();
+  const keepAliveGain = audioCtx.createGain();
+  keepAliveOsc.frequency.value = 180;
+  keepAliveGain.gain.value = 0.00001;
+  keepAliveOsc.connect(keepAliveGain);
+  keepAliveGain.connect(audioDest);
+  keepAliveOsc.start();
 
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Timeout memuat video sumber klip.')), 20000);
@@ -1556,6 +1563,13 @@ export async function renderSingleClipFromVideo(params: {
       try {
         vid.pause();
         vid.src = '';
+      } catch {
+        // Ignore
+      }
+      try {
+        keepAliveOsc.stop();
+        keepAliveOsc.disconnect();
+        keepAliveGain.disconnect();
       } catch {
         // Ignore
       }

@@ -59,6 +59,7 @@ export interface SceneSegment {
   imageDataUrl?: string;
   imageSource?: 'uploaded' | 'pollinations' | 'canvas-card';
   videoDataUrl?: string;
+  videoBlob?: Blob;
   videoFileName?: string;
   audioDataUrl?: string;
   audioFileName?: string;
@@ -85,6 +86,7 @@ export type ReverbPreset = 'none' | 'studio' | 'room' | 'cinema';
 export type VoiceEqPreset = 'natural' | 'broadcast' | 'podcast';
 export type SubtitleStylePreset = 'karaoke-pill' | 'hormozi-bold' | 'cinema-clean';
 export type ColorGradePreset = 'natural' | 'cinema-teal' | 'warm-film' | 'vivid-shorts';
+export type StudioThemePreset = 'crimson' | 'cobalt' | 'emerald' | 'amber';
 
 export interface ScriptProject {
   id?: string;

@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Clapperboard,
   Copy,
   Film,
   Image as ImageIcon,
   Layers,
   Loader2,
-  Sparkles,
   Trash2,
   Upload,
   Wand2,
@@ -237,11 +237,18 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
       onUpdateProject((prev) => ({
         ...prev,
-        scenes: prev.scenes.map((s) =>
-          s.id === sceneId
-            ? { ...s, imageDataUrl: dataUrl, imageSource: 'uploaded', videoDataUrl: undefined, videoFileName: undefined }
-            : s
-        ),
+        scenes: prev.scenes.map((s) => {
+          if (s.id !== sceneId) return s;
+          if (s.videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(s.videoDataUrl);
+          return {
+            ...s,
+            imageDataUrl: dataUrl,
+            imageSource: 'uploaded',
+            videoDataUrl: undefined,
+            videoBlob: undefined,
+            videoFileName: undefined,
+          };
+        }),
       }));
       onNotify('success', `Gambar "${file.name}" berhasil dipasang.`);
     } catch (err) {
@@ -257,13 +264,13 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     const objUrl = URL.createObjectURL(file);
     onUpdateProject((prev) => ({
       ...prev,
-      scenes: prev.scenes.map((s) =>
-        s.id === sceneId
-          ? { ...s, videoDataUrl: objUrl, videoFileName: file.name }
-          : s
-      ),
+      scenes: prev.scenes.map((s) => {
+        if (s.id !== sceneId) return s;
+        if (s.videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(s.videoDataUrl);
+        return { ...s, videoDataUrl: objUrl, videoBlob: file, videoFileName: file.name };
+      }),
     }));
-    onNotify('success', `Klip video "${file.name}" dipasang ke adegan.`);
+    onNotify('success', `Klip video "${file.name}" dipasang ke adegan dan disimpan ke brankas lokal.`);
     e.target.value = '';
   };
 
@@ -283,11 +290,18 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
   const clearImage = (sceneId: string) => {
     onUpdateProject((prev) => ({
       ...prev,
-      scenes: prev.scenes.map((s) =>
-        s.id === sceneId
-          ? { ...s, imageDataUrl: undefined, imageSource: undefined, videoDataUrl: undefined, videoFileName: undefined }
-          : s
-      ),
+      scenes: prev.scenes.map((s) => {
+        if (s.id !== sceneId) return s;
+        if (s.videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(s.videoDataUrl);
+        return {
+          ...s,
+          imageDataUrl: undefined,
+          imageSource: undefined,
+          videoDataUrl: undefined,
+          videoBlob: undefined,
+          videoFileName: undefined,
+        };
+      }),
     }));
   };
 
@@ -366,7 +380,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
               </label>
               <select
                 id="stage3-transition-style"
-                value={project.transitionStyle || 'fade'}
+                value={project.transitionStyle || 'auto'}
                 onChange={(e) => {
                   const nextStyle = e.target.value as SceneTransitionStyle;
                   onUpdateProject((prev) => ({
@@ -376,8 +390,8 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                 }}
                 className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
               >
-                <option value="fade">Smooth Fade (Otomatis Semua Scene)</option>
                 <option value="auto">Dinamis (Fade + Slide + Zoom + Wipe)</option>
+                <option value="fade">Smooth Fade (Otomatis Semua Scene)</option>
                 <option value="slide-left">Slide Horizontal (Geser Kanan → Kiri)</option>
                 <option value="slide-up">Slide Vertikal (Gaya Shorts)</option>
                 <option value="wipe">Dynamic Wipe + Garis Glow</option>
@@ -390,7 +404,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
               <label htmlFor="stage3-transition-dur" className="mb-1.5 flex justify-between text-xs font-medium text-[#E6E9EF]">
                 <span>Durasi Transisi Fade/Slide</span>
                 <span className="font-mono-tabular text-[#9AA4B2]">
-                  {(project.transitionDurationSec ?? 0.45).toFixed(2)}s
+                  {(project.transitionDurationSec ?? 0.6).toFixed(2)}s
                 </span>
               </label>
               <input
@@ -399,8 +413,8 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                 min={0.25}
                 max={1.2}
                 step={0.05}
-                disabled={(project.transitionStyle || 'fade') === 'none'}
-                value={project.transitionDurationSec ?? 0.45}
+                disabled={(project.transitionStyle || 'auto') === 'none'}
+                value={project.transitionDurationSec ?? 0.6}
                 onChange={(e) =>
                   onUpdateProject((prev) => ({
                     ...prev,
@@ -435,7 +449,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                 </>
               ) : (
                 <>
-                  <Sparkles className="h-4 w-4" />
+                  <Clapperboard className="h-4 w-4" />
                   Generate Semua Visual Adegan
                 </>
               )}
@@ -559,7 +573,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                     }
                     className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-2.5 py-1.5 text-xs text-white focus:border-[#E5484D] focus:outline-none"
                   >
-                    <option value="">Ikuti Pengaturan Utama ({project.transitionStyle || 'fade'})</option>
+                  <option value="">Ikuti Pengaturan Utama ({project.transitionStyle || 'auto'})</option>
                     <option value="fade">Smooth Fade</option>
                     <option value="slide-left">Slide Horizontal</option>
                     <option value="slide-up">Slide Vertikal</option>
@@ -577,7 +591,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   onClick={() => handleGenerateOpenImage(scene)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
-                  {isGenImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#E5484D]" />}
+                  {isGenImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5 text-[#E5484D]" />}
                   Generate Gambar Gratis
                 </button>
 

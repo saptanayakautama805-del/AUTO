@@ -13,12 +13,12 @@ import {
   Loader2,
   Play,
   RefreshCw,
-  Sparkles,
   UploadCloud,
   Volume2,
   VolumeX,
   Youtube,
 } from 'lucide-react';
+import { SafeZoneGuide, SafeZoneToggleButton } from './SafeZoneOverlay';
 import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import { generateHighCtrThumbnail, generateSrtFromProject } from '../services/videoRenderer';
 import { uploadThumbnailToYouTube, uploadVideoToYouTube } from '../services/youtubeClient';
@@ -68,6 +68,7 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
   const [isRegenThumb, setIsRegenThumb] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showSafeZone, setShowSafeZone] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const {
@@ -346,18 +347,24 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
         {/* Left: Video Preview + Thumbnail Studio + FYP Checklist */}
         <section className="lg:col-span-5 space-y-6">
           <div className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-white">Pratinjau Video Hasil Render</h3>
-              {renderResult && (
-                <span className="font-mono-tabular text-xs text-[#9AA4B2]">
-                  {Math.round(renderResult.durationSec)}s ·{' '}
-                  {(renderResult.sizeBytes / (1024 * 1024)).toFixed(2)} MB
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {renderResult && (
+                  <span className="font-mono-tabular text-xs text-[#9AA4B2]">
+                    {Math.round(renderResult.durationSec)}s ·{' '}
+                    {(renderResult.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                  </span>
+                )}
+                <SafeZoneToggleButton
+                  visible={showSafeZone}
+                  onToggle={() => setShowSafeZone((v) => !v)}
+                />
+              </div>
             </div>
 
             <div
-              className={`overflow-hidden rounded-lg border border-white/10 bg-black ${
+              className={`relative overflow-hidden rounded-lg border border-white/10 bg-black ${
                 project.aspectRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[420px] mx-auto'
               }`}
             >
@@ -368,6 +375,7 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
                   Belum ada hasil render. Jalankan Autopilot terlebih dahulu.
                 </div>
               )}
+              <SafeZoneGuide aspectRatio={project.aspectRatio} visible={showSafeZone} />
             </div>
 
             {renderResult && (
@@ -500,7 +508,7 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
                   onClick={handleOptimizeFyp}
                   className="inline-flex items-center gap-1 rounded-md border border-[#E5484D]/40 bg-[#E5484D]/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#E5484D]/25 whitespace-nowrap"
                 >
-                  <Sparkles className="h-3 w-3 text-[#E5484D]" />
+                  <Flame className="h-3 w-3 text-[#E5484D]" />
                   Optimasi FYP
                 </button>
               </div>
