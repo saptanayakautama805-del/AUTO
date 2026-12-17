@@ -189,7 +189,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               elevenLabsSimilarity: voiceSettings?.elevenLabsSimilarity,
               elevenLabsStyle: voiceSettings?.elevenLabsStyle,
               rate: isHostB ? hostB?.rate ?? voiceSettings?.rate : voiceSettings?.rate,
-              pitch: isHostB ? hostB?.pitch ?? 2 : voiceSettings?.pitch,
+              pitch: isHostB ? hostB?.pitch ?? voiceSettings?.pitch : voiceSettings?.pitch,
               requireBakeableAudio: true,
             });
           } catch {
