@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowRight, Captions, CheckCircle2, Download, Film, Loader2, Play, RefreshCw, Square, Volume2, VolumeX } from 'lucide-react';
 import { convertVideoBlobToMp4Best } from '../services/browserFfmpeg';
 import { generateVoiceoverForScene } from '../services/ttsClient';
+import { loadVoiceClones } from '../services/voiceCloneClient';
 import { generateSrtFromProject, renderVideoInBrowser } from '../services/videoRenderer';
 import { downloadProjectZipBundle } from '../services/zipExporter';
 import {
   ColorGradePreset,
   RenderOptions,
   RenderResult,
+  SafeZonePlatform,
   SceneTransitionStyle,
   ScriptProject,
   StudioConfig,
@@ -83,6 +85,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
 
   const [autoFillMissingVoice, setAutoFillMissingVoice] = useState(true);
   const [showSafeZone, setShowSafeZone] = useState(false);
+  const [safeZonePlatform, setSafeZonePlatform] = useState<SafeZonePlatform>('universal');
   const [renderPhaseText, setRenderPhaseText] = useState('');
   const [isRendering, setIsRendering] = useState(false);
   const [isConvertingMp4, setIsConvertingMp4] = useState(false);
@@ -153,6 +156,14 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     });
 
     try {
+      const savedClones = loadVoiceClones();
+      const activeClone =
+        savedClones.find((c) => c.id === voiceSettings?.activeVoiceCloneId) || savedClones[0] || null;
+      const effectiveVoiceCloneEq =
+        config.ttsProvider === 'voice-clone' && activeClone
+          ? activeClone.formantEq
+          : voiceSettings?.voiceCloneEq;
+
       let scenesToRender = [...project.scenes];
       const missingVoiceIndices = scenesToRender
         .map((s, idx) => (!s.audioDataUrl && s.narration.trim() ? idx : -1))
@@ -180,6 +191,9 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               geminiApiKey: config.geminiApiKey,
               geminiVoice: isHostB ? hostB?.geminiVoice || 'Puck' : voiceSettings?.geminiVoice,
               ttsProvider: config.ttsProvider,
+              openaiApiKey: config.openaiApiKey,
+              openaiVoice: voiceSettings?.openaiVoice || config.openaiTtsVoice || 'coral',
+              voiceCloneProfile: config.ttsProvider === 'voice-clone' ? activeClone : null,
               externalTtsApiKey: config.externalTtsApiKey,
               elevenLabsApiKey: config.elevenLabsApiKey,
               elevenLabsModel: config.elevenLabsModel,
@@ -216,15 +230,16 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           customBgmDataUrl: project.customBgmDataUrl,
           customBgmName: project.customBgmName,
           references: project.references,
-          audioFx: voiceSettings
+          audioFx: voiceSettings || effectiveVoiceCloneEq
             ? {
-                reverbPreset: voiceSettings.reverbPreset,
-                reverbMix: voiceSettings.reverbMix,
-                autoDucking: voiceSettings.autoDucking,
-                duckingDepth: voiceSettings.duckingDepth,
-                voiceEqPreset: voiceSettings.voiceEqPreset,
-                bgmVolume: voiceSettings.bgmVolume,
-                transitionSfx: voiceSettings.transitionSfx,
+                reverbPreset: voiceSettings?.reverbPreset,
+                reverbMix: voiceSettings?.reverbMix,
+                autoDucking: voiceSettings?.autoDucking,
+                duckingDepth: voiceSettings?.duckingDepth,
+                voiceEqPreset: voiceSettings?.voiceEqPreset,
+                bgmVolume: voiceSettings?.bgmVolume,
+                transitionSfx: voiceSettings?.transitionSfx,
+                voiceCloneEq: effectiveVoiceCloneEq,
               }
             : undefined,
         },
@@ -687,6 +702,8 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               <SafeZoneToggleButton
                 visible={showSafeZone}
                 onToggle={() => setShowSafeZone((v) => !v)}
+                platform={safeZonePlatform}
+                onChangePlatform={setSafeZonePlatform}
               />
             </div>
           </div>
@@ -723,7 +740,11 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               />
             )}
 
-            <SafeZoneGuide aspectRatio={project.aspectRatio} visible={showSafeZone} />
+            <SafeZoneGuide
+              aspectRatio={project.aspectRatio}
+              visible={showSafeZone}
+              platform={safeZonePlatform}
+            />
           </div>
 
           {!isRendering && renderResult && (

@@ -31,8 +31,14 @@ import {
   pushFilesToGitHubRepo,
   verifyGitHubToken,
 } from '../services/githubClient';
+import {
+  AI_PROVIDER_OPTIONS,
+  CLAUDE_MODELS,
+  OPENAI_MODELS,
+  OPENAI_TTS_VOICES,
+} from '../services/multiAiClient';
 import { ELEVENLABS_MODELS, fetchElevenLabsAccountInfo } from '../services/ttsClient';
-import { ElevenLabsModelId, StudioConfig, YouTubeChannel } from '../types/studio';
+import { AiProvider, ElevenLabsModelId, StudioConfig, YouTubeChannel } from '../types/studio';
 
 export type IntegrationHubTab = 'all' | 'ai' | 'youtube' | 'github';
 
@@ -88,6 +94,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activeTab, setActiveTab] = useState<IntegrationHubTab>(initialTab);
   const [draft, setDraft] = useState<StudioConfig>(config);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showOpenaiKey, setShowOpenaiKey] = useState(false);
+  const [showClaudeKey, setShowClaudeKey] = useState(false);
   const [showElevenKey, setShowElevenKey] = useState(false);
   const [showTtsKey, setShowTtsKey] = useState(false);
   const [showGhToken, setShowGhToken] = useState(false);
@@ -189,7 +197,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const commitDraftToApp = (closeAfter = false) => {
     const cleaned: StudioConfig = {
       ...draft,
+      aiProvider: draft.aiProvider || 'auto',
       geminiApiKey: draft.geminiApiKey.trim(),
+      openaiApiKey: (draft.openaiApiKey || '').trim(),
+      openaiModel: draft.openaiModel || 'gpt-4o-mini',
+      claudeApiKey: (draft.claudeApiKey || '').trim(),
+      claudeModel: draft.claudeModel || 'claude-sonnet-4-20250514',
+      openaiTtsVoice: draft.openaiTtsVoice || 'coral',
       googleClientId: draft.googleClientId.trim(),
       elevenLabsApiKey: draft.elevenLabsApiKey.trim(),
       elevenLabsModel: draft.elevenLabsModel || 'eleven_multilingual_v2',
@@ -198,7 +212,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
     onSaveConfig(cleaned);
     if (closeAfter) {
-      onNotify('success', 'Semua pengaturan layanan pihak ke-3 disimpan ke browser.');
+      onNotify('success', 'Semua pengaturan layanan & kunci Multi-AI disimpan ke browser.');
       onClose();
     }
     return cleaned;
@@ -271,11 +285,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const parsed = JSON.parse(text) as { config?: Partial<StudioConfig> } & Partial<StudioConfig>;
       const imported = parsed.config ?? parsed;
       const merged: StudioConfig = {
+        aiProvider:
+          imported.aiProvider === 'gemini' ||
+          imported.aiProvider === 'openai' ||
+          imported.aiProvider === 'claude' ||
+          imported.aiProvider === 'free-ai'
+            ? imported.aiProvider
+            : 'auto',
         geminiApiKey: String(imported.geminiApiKey ?? ''),
         geminiModel: normalizeFreeGeminiModel(String(imported.geminiModel ?? 'gemini-4-hydrogen')),
+        openaiApiKey: String(imported.openaiApiKey ?? ''),
+        openaiModel: String(imported.openaiModel ?? 'gpt-4o-mini'),
+        claudeApiKey: String(imported.claudeApiKey ?? ''),
+        claudeModel: String(imported.claudeModel ?? 'claude-sonnet-4-20250514'),
+        openaiTtsVoice: String(imported.openaiTtsVoice ?? 'coral'),
         googleClientId: String(imported.googleClientId ?? ''),
         ttsProvider:
           imported.ttsProvider === 'edge-tts' ||
+          imported.ttsProvider === 'voice-clone' ||
+          imported.ttsProvider === 'openai-tts' ||
           imported.ttsProvider === 'elevenlabs' ||
           imported.ttsProvider === 'gemini-tts' ||
           imported.ttsProvider === 'voicerss' ||
@@ -304,8 +332,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleResetAll = () => {
     onResetKeys();
     setDraft({
+      aiProvider: 'auto',
       geminiApiKey: '',
       geminiModel: 'gemini-4-hydrogen',
+      openaiApiKey: '',
+      openaiModel: 'gpt-4o-mini',
+      claudeApiKey: '',
+      claudeModel: 'claude-sonnet-4-20250514',
+      openaiTtsVoice: 'coral',
       googleClientId: '',
       ttsProvider: 'edge-tts',
       elevenLabsApiKey: '',
@@ -474,6 +508,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const showGithub = activeTab === 'all' || activeTab === 'github';
 
   const geminiReady = Boolean(draft.geminiApiKey.trim());
+  const multiAiKeyReady = Boolean(
+    geminiReady || draft.openaiApiKey?.trim() || draft.claudeApiKey?.trim()
+  );
   const elevenReady = Boolean(draft.elevenLabsApiKey.trim());
   const youtubeReady = Boolean(youtubeChannel || draft.googleClientId.trim());
   const githubReady = Boolean(connectedUser || ghToken.trim());
@@ -537,14 +574,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Sparkles className="h-4 w-4 text-[#E5484D]" />
                   <span
                     className={`text-[10px] font-semibold ${
-                      geminiReady ? 'text-emerald-400' : 'text-[#9AA4B2]'
+                      multiAiKeyReady ? 'text-emerald-400' : 'text-sky-300'
                     }`}
                   >
-                    {geminiReady ? 'Aktif' : 'Opsional'}
+                    {multiAiKeyReady ? 'Key Aktif' : 'Free AI Aktif'}
                   </span>
                 </div>
-                <p className="mt-1.5 text-xs font-semibold text-white">1. Gemini AI</p>
-                <p className="text-[11px] text-[#9AA4B2]">Naskah &amp; suara pintar</p>
+                <p className="mt-1.5 text-xs font-semibold text-white">1. Multi-AI</p>
+                <p className="text-[11px] text-[#9AA4B2]">Gemini · ChatGPT · Claude</p>
               </button>
 
               <button
@@ -559,11 +596,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       elevenReady ? 'text-emerald-400' : 'text-sky-300'
                     }`}
                   >
-                    {elevenReady ? 'ElevenLabs' : 'Gratis Aktif'}
+                    {draft.ttsProvider === 'voice-clone'
+                      ? 'Voice Clone'
+                      : elevenReady
+                      ? 'ElevenLabs'
+                      : 'Gratis Aktif'}
                   </span>
                 </div>
-                <p className="mt-1.5 text-xs font-semibold text-white">2. Suara AI</p>
-                <p className="text-[11px] text-[#9AA4B2]">Edge gratis / ElevenLabs</p>
+                <p className="mt-1.5 text-xs font-semibold text-white">2. Suara &amp; Kloning</p>
+                <p className="text-[11px] text-[#9AA4B2]">Clone · Edge · ChatGPT</p>
               </button>
 
               <button
@@ -637,15 +678,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* SECTION 1 & 2: AI Gemini + Voice Engines */}
           {showAi && (
             <div className="space-y-5">
-              {/* Card 1: Gemini AI */}
+              {/* Card 1: Multi-AI (Auto Gratis + Gemini + ChatGPT + Claude) */}
               <section className="rounded-xl border border-white/10 bg-[#0B0E14] p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-white">
-                      1. AI Penulis Naskah &amp; Suara — Google Gemini (Opsional · Gratis)
+                      1. Otak AI Naskah &amp; Riset — Multi-AI (Auto Gratis · Gemini · ChatGPT · Claude)
                     </h3>
                     <p className="mt-0.5 text-xs text-[#9AA4B2]">
-                      Membuat ide, naskah otomatis, riset, suara Gemini TTS, &amp; judul/tag SEO YouTube. Jika dikosongkan, studio tetap berjalan memakai template lokal.
+                      Semua key bersifat <strong>opsional</strong>. Jika dibiarkan kosong, studio tetap menyusun naskah &amp; riset lewat <strong>100% Free AI Engine</strong>. Isi key bila ingin memakai akun pribadi Gemini, OpenAI (ChatGPT), atau Anthropic (Claude).
                     </p>
                   </div>
                   <a
@@ -654,63 +695,171 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121722] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-[#E5484D] hover:text-white whitespace-nowrap shrink-0"
                   >
-                    Ambil Key Gratis <ExternalLink className="h-3.5 w-3.5" />
+                    Key Gemini Gratis <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>
 
                 <div>
-                  <label htmlFor="gemini-api-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
-                    Gemini API Key
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="gemini-api-key"
-                      type={showGeminiKey ? 'text' : 'password'}
-                      value={draft.geminiApiKey}
-                      onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
-                      placeholder="AIzaSy... (kosongkan jika ingin pakai mode gratis tanpa key)"
-                      autoComplete="off"
-                      className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowGeminiKey((v) => !v)}
-                      className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-3 text-[#9AA4B2] hover:text-white"
-                      aria-label={showGeminiKey ? 'Sembunyikan Gemini API Key' : 'Tampilkan Gemini API Key'}
-                    >
-                      {showGeminiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="gemini-model" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                    Model Gemini (Otomatis pilih varian gratis tercepat)
+                  <label htmlFor="ai-provider-select" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                    Prioritas Otak AI Utama
                   </label>
                   <select
-                    id="gemini-model"
-                    value={draft.geminiModel}
-                    onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
-                    className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                    id="ai-provider-select"
+                    value={draft.aiProvider || 'auto'}
+                    onChange={(e) =>
+                      setDraft({ ...draft, aiProvider: e.target.value as AiProvider })
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
                   >
-                    {FREE_TIER_GEMINI_MODELS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
+                    {AI_PROVIDER_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label} — {opt.description}
                       </option>
                     ))}
                   </select>
                 </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="gemini-api-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                      Gemini API Key (Opsional)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="gemini-api-key"
+                        type={showGeminiKey ? 'text' : 'password'}
+                        value={draft.geminiApiKey}
+                        onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
+                        placeholder="AIzaSy... (opsional)"
+                        autoComplete="off"
+                        className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowGeminiKey((v) => !v)}
+                        className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-2.5 text-[#9AA4B2] hover:text-white"
+                        aria-label={showGeminiKey ? 'Sembunyikan Gemini API Key' : 'Tampilkan Gemini API Key'}
+                      >
+                        {showGeminiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="gemini-model" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                      Model Gemini AI
+                    </label>
+                    <select
+                      id="gemini-model"
+                      value={draft.geminiModel}
+                      onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
+                      className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                    >
+                      {FREE_TIER_GEMINI_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="openai-api-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                      ChatGPT / OpenAI API Key (Opsional)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="openai-api-key"
+                        type={showOpenaiKey ? 'text' : 'password'}
+                        value={draft.openaiApiKey || ''}
+                        onChange={(e) => setDraft({ ...draft, openaiApiKey: e.target.value })}
+                        placeholder="sk-proj-... (kosongkan untuk mode gratis)"
+                        autoComplete="off"
+                        className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowOpenaiKey((v) => !v)}
+                        className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-2.5 text-[#9AA4B2] hover:text-white"
+                        aria-label={showOpenaiKey ? 'Sembunyikan OpenAI Key' : 'Tampilkan OpenAI Key'}
+                      >
+                        {showOpenaiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="openai-model" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                      Model ChatGPT (OpenAI)
+                    </label>
+                    <select
+                      id="openai-model"
+                      value={draft.openaiModel || 'gpt-4o-mini'}
+                      onChange={(e) => setDraft({ ...draft, openaiModel: e.target.value })}
+                      className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                    >
+                      {OPENAI_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="claude-api-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                      Claude / Anthropic API Key (Opsional)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="claude-api-key"
+                        type={showClaudeKey ? 'text' : 'password'}
+                        value={draft.claudeApiKey || ''}
+                        onChange={(e) => setDraft({ ...draft, claudeApiKey: e.target.value })}
+                        placeholder="sk-ant-... (kosongkan untuk mode gratis)"
+                        autoComplete="off"
+                        className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowClaudeKey((v) => !v)}
+                        className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-2.5 text-[#9AA4B2] hover:text-white"
+                        aria-label={showClaudeKey ? 'Sembunyikan Claude Key' : 'Tampilkan Claude Key'}
+                      >
+                        {showClaudeKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="claude-model" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                      Model Claude AI
+                    </label>
+                    <select
+                      id="claude-model"
+                      value={draft.claudeModel || 'claude-sonnet-4-20250514'}
+                      onChange={(e) => setDraft({ ...draft, claudeModel: e.target.value })}
+                      className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                    >
+                      {CLAUDE_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </section>
 
-              {/* Card 2: Suara AI Studio (Edge Default + ElevenLabs + Advanced collapsed) */}
+              {/* Card 2: Suara AI Studio (Edge Default + Voice Cloning + ChatGPT Voice + ElevenLabs) */}
               <section className="rounded-xl border border-white/10 bg-[#0B0E14] p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-white">
-                      2. Mesin Suara Narator — Edge Gratis &amp; ElevenLabs (Opsional)
+                      2. Mesin Suara Narator &amp; AI Voice Cloning
                     </h3>
                     <p className="mt-0.5 text-xs text-[#9AA4B2]">
-                      Secara default sudah memakai <strong>Edge TTS Neural (Gratis tanpa key)</strong>. Tambahkan ElevenLabs hanya jika ingin kualitas suara premium studio.
+                      Default memakai <strong>Edge TTS Neural (Gratis tanpa key)</strong>, atau pilih <strong>AI Voice Cloning</strong> (kloning suara sendiri gratis di Tahap 2), <strong>ChatGPT Smart Voice</strong>, Gemini TTS, maupun ElevenLabs.
                     </p>
                   </div>
                   <button
@@ -745,8 +894,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
                     >
                       <option value="edge-tts">Edge TTS Neural (Gratis · Tanpa API Key)</option>
+                      <option value="voice-clone">AI Voice Cloning (Suara Sendiri Gratis / ElevenLabs)</option>
+                      <option value="openai-tts">ChatGPT / OpenAI Smart Voice</option>
                       <option value="gemini-tts">Gemini AI TTS (Gratis via Gemini Key)</option>
-                      <option value="elevenlabs">ElevenLabs AI (Studio · Butuh Key ElevenLabs)</option>
+                      <option value="elevenlabs">ElevenLabs AI (Studio · Opsional Key)</option>
                       <option value="webspeech">Suara Bawaan Browser (Web Speech)</option>
                       <option value="voicerss">VoiceRSS (Lanjutan)</option>
                       <option value="huggingface">Hugging Face Router (Lanjutan)</option>
@@ -777,6 +928,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                     </div>
                   </div>
+                </div>
+
+                <div>
+                  <label htmlFor="openai-tts-voice" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                    Karakter Suara ChatGPT (OpenAI TTS)
+                  </label>
+                  <select
+                    id="openai-tts-voice"
+                    value={draft.openaiTtsVoice || 'coral'}
+                    onChange={(e) => setDraft({ ...draft, openaiTtsVoice: e.target.value })}
+                    className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                  >
+                    {OPENAI_TTS_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 {elevenStatusMsg && (

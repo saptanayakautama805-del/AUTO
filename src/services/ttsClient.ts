@@ -1,5 +1,11 @@
 import { tryGeminiFreeTts } from './geminiClient';
-import { ElevenLabsModelId, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
+import {
+  ElevenLabsModelId,
+  SceneSegment,
+  ScriptProject,
+  StudioConfig,
+  VoiceCloneProfile,
+} from '../types/studio';
 
 export type VoiceLanguageGroup = 'all' | 'id' | 'en' | 'ar' | 'asia' | 'eu';
 
@@ -455,12 +461,78 @@ export async function synthesizeWithElevenLabs(params: {
   }
 }
 
+export async function synthesizeWithOpenAiTts(params: {
+  text: string;
+  voice?: string;
+  rate?: number;
+  apiKey?: string;
+}): Promise<{ blob: Blob; source: 'openai-tts'; ext: string }> {
+  const cleanText = params.text.trim();
+  if (!cleanText) throw new Error('Teks narasi kosong.');
+  const cleanKey = (params.apiKey || '').trim();
+  const chosenVoice = (params.voice || 'coral').trim().toLowerCase();
+  const speed = Math.max(0.5, Math.min(2.0, params.rate ?? 1.0));
+
+  if (cachedBackendTtsAvailable === false) {
+    if (!cleanKey) {
+      throw new Error('Masukkan OpenAI API Key untuk ChatGPT Voice di mode statis.');
+    }
+    const resp = await fetch('https://api.openai.com/v1/audio/speech', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cleanKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini-tts',
+        voice: chosenVoice,
+        input: cleanText.slice(0, 2400),
+        speed,
+        response_format: 'mp3',
+      }),
+    });
+    if (!resp.ok) throw new Error(`OpenAI TTS HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    if (blob.size < 300) throw new Error('Audio OpenAI TTS kosong.');
+    return { blob, source: 'openai-tts', ext: 'mp3' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 24000);
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (cleanKey) headers['x-openai-api-key'] = cleanKey;
+    const res = await fetch('/api/tts/openai', {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({ text: cleanText, voice: chosenVoice, rate: speed }),
+    });
+    if (res.status === 404 || res.status === 405) {
+      cachedBackendTtsAvailable = false;
+      throw new Error('Endpoint OpenAI TTS tidak tersedia di host statis.');
+    }
+    if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(json.error || `OpenAI TTS HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    if (blob.size < 300) throw new Error('Audio OpenAI TTS kosong.');
+    return { blob, source: 'openai-tts', ext: 'mp3' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function synthesizeFreeSpeechBlob(params: {
   text: string;
   language: ScriptProject['language'];
   geminiApiKey?: string;
   geminiVoice?: string;
   ttsProvider?: StudioConfig['ttsProvider'];
+  openaiApiKey?: string;
+  openaiVoice?: string;
+  voiceCloneProfile?: VoiceCloneProfile | null;
   elevenLabsApiKey?: string;
   elevenLabsModel?: ElevenLabsModelId;
   externalTtsApiKey?: string;
@@ -478,6 +550,71 @@ export async function synthesizeFreeSpeechBlob(params: {
 
   const allowBakeableFallback = params.ttsProvider !== 'webspeech' || params.requireBakeableAudio === true;
   const resolvedElevenKey = (params.elevenLabsApiKey || params.externalTtsApiKey || '').trim();
+
+  // 0. AI Voice Cloning (ElevenLabs Instant Clone OR 100% Free Neural Acoustic Voiceprint)
+  if (params.ttsProvider === 'voice-clone' && params.voiceCloneProfile) {
+    const clone = params.voiceCloneProfile;
+    if (clone.mode === 'elevenlabs' && clone.elevenLabsVoiceId && resolvedElevenKey) {
+      try {
+        const res = await synthesizeWithElevenLabs({
+          text: cleanText,
+          voiceId: clone.elevenLabsVoiceId,
+          apiKey: resolvedElevenKey,
+          modelId: params.elevenLabsModel,
+          stability: params.elevenLabsStability,
+          similarityBoost: 0.85,
+          style: params.elevenLabsStyle,
+        });
+        return { ...res, source: 'voice-clone' };
+      } catch {
+        // Fall through to free local neural voiceprint synthesis
+      }
+    }
+
+    if (cachedBackendTtsAvailable !== false && allowBakeableFallback) {
+      try {
+        const edgeRes = await synthesizeWithEdgeTts({
+          text: cleanText,
+          language: params.language,
+          voice: clone.baseEdgeVoice,
+          rate: clone.rateFactor || params.rate,
+          pitch: clone.pitchFactor || params.pitch,
+        });
+        return { ...edgeRes, source: 'voice-clone' };
+      } catch {
+        // Fall through
+      }
+    }
+
+    if (params.geminiApiKey?.trim() && allowBakeableFallback) {
+      try {
+        const gemBlob = await tryGeminiFreeTts({
+          apiKey: params.geminiApiKey,
+          text: cleanText,
+          voiceName: clone.baseGeminiVoice,
+        });
+        if (gemBlob && gemBlob.size > 400) {
+          return { blob: gemBlob, source: 'voice-clone', ext: 'wav' };
+        }
+      } catch {
+        // Fall through
+      }
+    }
+  }
+
+  // 0b. OpenAI ChatGPT Smart Voice TTS (falls back to free Edge Neural if OpenAI key is missing)
+  if (params.ttsProvider === 'openai-tts') {
+    try {
+      return await synthesizeWithOpenAiTts({
+        text: cleanText,
+        voice: params.openaiVoice,
+        rate: params.rate,
+        apiKey: params.openaiApiKey,
+      });
+    } catch {
+      // Fall through seamlessly to free Edge Neural TTS so generation never breaks
+    }
+  }
 
   // 1. Honor explicit ElevenLabs selection (or fallback when provider is elevenlabs)
   if (params.ttsProvider === 'elevenlabs') {
@@ -648,6 +785,9 @@ export async function generateVoiceoverForScene(params: {
   geminiApiKey?: string;
   geminiVoice?: string;
   ttsProvider?: StudioConfig['ttsProvider'];
+  openaiApiKey?: string;
+  openaiVoice?: string;
+  voiceCloneProfile?: VoiceCloneProfile | null;
   elevenLabsApiKey?: string;
   elevenLabsModel?: ElevenLabsModelId;
   externalTtsApiKey?: string;
@@ -674,6 +814,9 @@ export async function generateVoiceoverForScene(params: {
     geminiApiKey: params.geminiApiKey,
     geminiVoice: params.geminiVoice,
     ttsProvider: params.ttsProvider,
+    openaiApiKey: params.openaiApiKey,
+    openaiVoice: params.openaiVoice,
+    voiceCloneProfile: params.voiceCloneProfile,
     elevenLabsApiKey: params.elevenLabsApiKey,
     elevenLabsModel: params.elevenLabsModel,
     externalTtsApiKey: params.externalTtsApiKey,

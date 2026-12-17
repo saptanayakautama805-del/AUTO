@@ -10,6 +10,7 @@ import {
   SceneTransitionStyle,
   ScriptProject,
   SubtitleStylePreset,
+  VoiceCloneEq,
   VoiceEqPreset,
 } from '../types/studio';
 
@@ -460,12 +461,14 @@ export function createVoiceMasteringChain(
     reverbPreset?: ReverbPreset;
     reverbMix?: number;
     outputGain?: number;
+    voiceCloneEq?: VoiceCloneEq;
   }
 ): VoiceMasteringChain {
   const eqPreset = opts?.voiceEqPreset || 'broadcast';
   const reverbPreset = opts?.reverbPreset || 'none';
   const reverbMix = Math.max(0, Math.min(0.65, opts?.reverbMix ?? (reverbPreset === 'none' ? 0 : 0.22)));
   const nodes: AudioNode[] = [];
+  const cloneEq = opts?.voiceCloneEq;
 
   const highpass = audioCtx.createBiquadFilter();
   highpass.type = 'highpass';
@@ -474,13 +477,28 @@ export function createVoiceMasteringChain(
   const lowShelf = audioCtx.createBiquadFilter();
   lowShelf.type = 'lowshelf';
   lowShelf.frequency.value = 165;
-  lowShelf.gain.value = eqPreset === 'podcast' ? 3.2 : eqPreset === 'broadcast' ? 1.8 : 0.5;
+  lowShelf.gain.value =
+    (eqPreset === 'podcast' ? 3.2 : eqPreset === 'broadcast' ? 1.8 : 0.5) +
+    (cloneEq?.lowGainDb ?? 0);
+
+  const midFormant = audioCtx.createBiquadFilter();
+  midFormant.type = 'peaking';
+  midFormant.frequency.value = cloneEq?.midFreqHz || 1000;
+  midFormant.Q.value = 1.05;
+  midFormant.gain.value = cloneEq?.midGainDb ?? 0;
 
   const presence = audioCtx.createBiquadFilter();
   presence.type = 'peaking';
   presence.frequency.value = eqPreset === 'broadcast' ? 3200 : eqPreset === 'podcast' ? 3800 : 2800;
   presence.Q.value = 1.1;
-  presence.gain.value = eqPreset === 'broadcast' ? 3.4 : eqPreset === 'podcast' ? 2.6 : 1.0;
+  presence.gain.value =
+    (eqPreset === 'broadcast' ? 3.4 : eqPreset === 'podcast' ? 2.6 : 1.0) +
+    (cloneEq?.presenceGainDb ?? 0);
+
+  const airShelf = audioCtx.createBiquadFilter();
+  airShelf.type = 'highshelf';
+  airShelf.frequency.value = 6800;
+  airShelf.gain.value = cloneEq?.airGainDb ?? 0;
 
   const compressor = audioCtx.createDynamicsCompressor();
   compressor.threshold.value = eqPreset === 'natural' ? -18 : -22;
@@ -493,9 +511,11 @@ export function createVoiceMasteringChain(
   masterVoiceGain.gain.value = opts?.outputGain ?? 1.24;
 
   highpass.connect(lowShelf);
-  lowShelf.connect(presence);
-  presence.connect(compressor);
-  nodes.push(highpass, lowShelf, presence, compressor, masterVoiceGain);
+  lowShelf.connect(midFormant);
+  midFormant.connect(presence);
+  presence.connect(airShelf);
+  airShelf.connect(compressor);
+  nodes.push(highpass, lowShelf, midFormant, presence, airShelf, compressor, masterVoiceGain);
 
   const dryGain = audioCtx.createGain();
   dryGain.gain.value = 1;
@@ -2028,6 +2048,7 @@ export async function renderVideoInBrowser(params: {
     reverbPreset: audioFx?.reverbPreset || 'none',
     reverbMix: audioFx?.reverbMix,
     outputGain: shouldNormalize ? 1.32 : 1.24,
+    voiceCloneEq: audioFx?.voiceCloneEq,
   });
 
   const totalEnvBins = Math.max(10, Math.ceil(totalDurationSec * envelopeBinsPerSec));

@@ -752,6 +752,598 @@ async function searchAcademicGlobal(query: string): Promise<{
   return { facts: facts.slice(0, 4), items: items.slice(0, 5) };
 }
 
+function buildLocalEnglishVisualFallback(rawQuery: string): string {
+  const idToEn: Record<string, string> = {
+    kucing: 'cat',
+    anjing: 'dog',
+    manusia: 'human',
+    otak: 'human brain',
+    jantung: 'human heart',
+    tidur: 'sleeping',
+    malam: 'night',
+    pagi: 'morning sunrise',
+    hutan: 'forest',
+    laut: 'ocean underwater',
+    samudra: 'deep ocean',
+    angkasa: 'outer space',
+    luar: 'outer',
+    bumi: 'planet earth',
+    bulan: 'moon',
+    matahari: 'sun',
+    bintang: 'stars galaxy',
+    planet: 'planet cosmos',
+    sejarah: 'history ancient',
+    perang: 'historical battle',
+    indonesia: 'indonesia',
+    jakarta: 'jakarta city skyline',
+    teknologi: 'futuristic technology',
+    robot: 'robotics artificial intelligence',
+    uang: 'finance money currency',
+    bisnis: 'business office',
+    saham: 'stock market trading',
+    emas: 'gold bullion',
+    kesehatan: 'medical health science',
+    makanan: 'culinary food',
+    kopi: 'coffee beans',
+    mobil: 'modern car',
+    pesawat: 'commercial airplane',
+    kereta: 'high speed train',
+    gunung: 'mountain landscape',
+    gunungberapi: 'volcano eruption',
+    api: 'fire flames',
+    air: 'water',
+    es: 'glacier ice',
+    dinosaurs: 'dinosaur fossil',
+    dinosaurus: 'dinosaur fossil',
+    piramida: 'egyptian pyramid',
+    mesir: 'ancient egypt',
+    roma: 'ancient rome',
+    jepang: 'japan tokyo',
+    korea: 'seoul korea',
+    amerika: 'united states',
+    islam: 'islamic architecture mosque',
+    masjid: 'grand mosque',
+    sains: 'science laboratory',
+    fisika: 'physics quantum',
+    kimia: 'chemistry lab',
+    biologi: 'microscope biology cell',
+    iklim: 'climate change earth',
+    listrik: 'electricity lightning energy',
+    nuklir: 'nuclear power plant',
+    kapal: 'ship ocean',
+    titanic: 'titanic ship',
+    bencana: 'natural disaster storm',
+    gempa: 'earthquake damage',
+    tsunami: 'ocean wave tsunami',
+  };
+  const stop = new Set([
+    'kenapa', 'mengapa', 'bagaimana', 'apakah', 'fakta', 'rahasia', 'dibalik',
+    'yang', 'dan', 'atau', 'dari', 'untuk', 'dengan', 'tentang', 'pada',
+    'dalam', 'secara', 'paling', 'sangat', 'bisa', 'dapat', 'akan', 'tidak',
+    'bukan', 'suka', 'sering', 'selalu', 'ternyata', 'viral', 'terbaru',
+    'the', 'and', 'for', 'with', 'about', 'why', 'how', 'what', 'fact', 'facts',
+  ]);
+  const tokens = rawQuery
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !stop.has(t));
+  const mapped = tokens.map((t) => idToEn[t] || t);
+  return Array.from(new Set(mapped)).slice(0, 5).join(' ') || rawQuery;
+}
+
+const visualQueryTranslationCache = new Map<string, string>();
+
+async function translateQueryToEnglishServer(rawQuery: string): Promise<string> {
+  const clean = rawQuery.replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (!clean) return '';
+  const cacheKey = clean.toLowerCase();
+  const cached = visualQueryTranslationCache.get(cacheKey);
+  if (cached) return cached;
+
+  const hasIndonMarkers =
+    /\b(kenapa|mengapa|bagaimana|fakta|rahasia|dibalik|sejarah|cara|kucing|anjing|tidur|bumi|laut|teknologi|manusia|otak|uang|bisnis|hutan|gunung|indonesia|misteri|penyakit|olahraga|makanan|luar\s+angkasa|dunia|hewan|tumbuhan)\b/i.test(
+      clean
+    );
+
+  // Use fast zero-key translation + English noun/keyword extraction (keeps LLM quota free for script generation)
+  if (hasIndonMarkers || clean.split(/\s+/).length > 2) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    try {
+      const resp = await fetch(
+        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=id|en`,
+        { signal: controller.signal }
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          responseData?: { translatedText?: string };
+        };
+        const translated = (data.responseData?.translatedText || '').trim();
+        if (translated && !/MYMEMORY WARNING/i.test(translated)) {
+          const enStop = new Set([
+            'why', 'how', 'what', 'when', 'where', 'who', 'which', 'do', 'does', 'did',
+            'is', 'are', 'was', 'were', 'be', 'been', 'the', 'a', 'an', 'and', 'or',
+            'for', 'of', 'in', 'on', 'at', 'to', 'from', 'with', 'about', 'into',
+            'fact', 'facts', 'secret', 'secrets', 'truth', 'reason', 'reasons',
+            'can', 'could', 'would', 'should', 'that', 'this', 'these', 'those',
+            'hours', 'hour', 'minutes', 'seconds', 'day', 'days', 'many', 'most', 'really',
+          ]);
+          const keywords = translated
+            .toLowerCase()
+            .replace(/[^a-z0-9\s-]/g, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !enStop.has(w));
+          const compact = Array.from(new Set(keywords)).slice(0, 5).join(' ').trim();
+          if (compact.length >= 3) {
+            if (visualQueryTranslationCache.size > 200) {
+              const firstKey = visualQueryTranslationCache.keys().next().value;
+              if (firstKey) visualQueryTranslationCache.delete(firstKey);
+            }
+            visualQueryTranslationCache.set(cacheKey, compact);
+            return compact;
+          }
+        }
+      }
+    } catch {
+      // Fallback to dictionary mapper below
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const fallback = buildLocalEnglishVisualFallback(clean);
+  if (visualQueryTranslationCache.size > 200) {
+    const firstKey = visualQueryTranslationCache.keys().next().value;
+    if (firstKey) visualQueryTranslationCache.delete(firstKey);
+  }
+  visualQueryTranslationCache.set(cacheKey, fallback);
+  return fallback;
+}
+
+async function searchWikidataEntities(query: string): Promise<{
+  facts: string[];
+  items: ServerSearchResultItem[];
+}> {
+  const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
+    query
+  )}&language=en&limit=4&format=json`;
+  const raw = await fetchTextSafe(url, 4200);
+  if (!raw) return { facts: [], items: [] };
+  try {
+    const data = JSON.parse(raw) as {
+      search?: Array<{ id?: string; label?: string; description?: string; concepturi?: string }>;
+    };
+    const items: ServerSearchResultItem[] = [];
+    const facts: string[] = [];
+    for (const ent of data.search || []) {
+      if (!ent.id || !ent.label) continue;
+      const entityUrl = ent.concepturi || `https://www.wikidata.org/wiki/${encodeURIComponent(ent.id)}`;
+      const desc = ent.description ? decodeHtmlEntitiesBasic(ent.description) : '';
+      items.push({
+        title: ent.label,
+        url: entityUrl,
+        source: 'Wikidata Knowledge Graph',
+        engine: 'Wikidata',
+        snippet: desc || undefined,
+        domain: 'wikidata.org',
+      });
+      if (desc && desc.length >= 16) {
+        facts.push(`${ent.label}: ${desc}.`);
+      }
+    }
+    return { facts: facts.slice(0, 3), items };
+  } catch {
+    return { facts: [], items: [] };
+  }
+}
+
+async function searchArxivPapers(query: string): Promise<{
+  facts: string[];
+  items: ServerSearchResultItem[];
+}> {
+  const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(
+    query
+  )}&start=0&max_results=3`;
+  const xml = await fetchTextSafe(url, 4800);
+  if (!xml) return { facts: [], items: [] };
+  const items: ServerSearchResultItem[] = [];
+  const facts: string[] = [];
+  const entryRegex = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = entryRegex.exec(xml)) !== null) {
+    const block = m[1];
+    const title = stripXmlCdataAndTags(block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').slice(0, 180);
+    const idUrl = stripXmlCdataAndTags(block.match(/<id\b[^>]*>([\s\S]*?)<\/id>/i)?.[1] || '').trim();
+    const summary = stripXmlCdataAndTags(block.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/i)?.[1] || '').slice(0, 240);
+    const published = stripXmlCdataAndTags(block.match(/<published\b[^>]*>([\s\S]*?)<\/published>/i)?.[1] || '').slice(0, 10);
+    if (!title || !idUrl || !/^https?:\/\//i.test(idUrl)) continue;
+    items.push({
+      title,
+      url: idUrl,
+      source: 'arXiv Preprint',
+      engine: 'arXiv',
+      snippet: summary || undefined,
+      publishedAt: published || undefined,
+      domain: 'arxiv.org',
+    });
+    if (summary.length >= 35) {
+      facts.push(`arXiv (${published || 'riset'}): ${title} — ${summary.slice(0, 140)}.`);
+    }
+  }
+  return { facts: facts.slice(0, 2), items };
+}
+
+type UnifiedAiProvider = 'auto' | 'gemini' | 'openai' | 'claude' | 'free-ai';
+
+function normalizeGeminiServerModel(requested?: string): string {
+  const clean = (requested || '').trim();
+  const blocked = new Set([
+    'gemini-1.5-flash',
+    'gemini-1.5-pro',
+    'gemini-pro',
+    'gemini-2.0-flash',
+    'gemini-2.0-pro',
+    'gemini-2.0-flash-thinking',
+  ]);
+  if (!clean || blocked.has(clean)) return 'gemini-4-hydrogen';
+  if (clean === 'gemini-2.5-flash' || clean === 'gemini-2.5-flash-lite') {
+    return 'gemini-4-hydrogen';
+  }
+  return clean;
+}
+
+async function callGeminiServerAi(params: {
+  apiKey: string;
+  model?: string;
+  prompt: string;
+  systemInstruction?: string;
+  jsonMode?: boolean;
+  useSearch?: boolean;
+}): Promise<{ text: string; modelUsed: string; references: ServerSearchResultItem[] }> {
+  const ai = new GoogleGenAI({
+    apiKey: params.apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  const model = normalizeGeminiServerModel(params.model);
+  const interaction = await ai.interactions.create({
+    model,
+    input: params.prompt,
+    ...(params.systemInstruction ? { system_instruction: params.systemInstruction } : {}),
+    ...(params.useSearch ? { tools: [{ type: 'google_search' }] } : {}),
+    ...(params.jsonMode && !params.useSearch
+      ? { response_format: { type: 'text', mime_type: 'application/json' } }
+      : {}),
+    store: false,
+  });
+
+  const text = (interaction.output_text || '').trim();
+  if (!text) {
+    throw new Error('Gemini tidak mengembalikan output teks.');
+  }
+
+  const references: ServerSearchResultItem[] = [];
+  for (const step of interaction.steps ?? []) {
+    if (step.type === 'model_output') {
+      for (const block of step.content ?? []) {
+        if (block.type === 'text') {
+          for (const ann of block.annotations ?? []) {
+            if (ann.type === 'url_citation' && ann.url) {
+              references.push({
+                title: ann.title || extractDomainSafe(ann.url) || 'Google Search Source',
+                url: ann.url,
+                source: 'Google Search Grounding',
+                engine: 'Google Search',
+                domain: extractDomainSafe(ann.url),
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { text, modelUsed: model, references };
+}
+
+async function callOpenAiCompatibleServer(params: {
+  endpoint: string;
+  apiKey?: string;
+  model: string;
+  prompt: string;
+  systemInstruction?: string;
+  jsonMode?: boolean;
+  timeoutMs?: number;
+}): Promise<{ text: string; modelUsed: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 28000);
+  try {
+    const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
+    if (params.systemInstruction) {
+      messages.push({ role: 'system', content: params.systemInstruction });
+    }
+    messages.push({
+      role: 'user',
+      content: params.jsonMode
+        ? `${params.prompt}\n\nRespond strictly with valid JSON only (no markdown fences).`
+        : params.prompt,
+    });
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (params.apiKey) {
+      headers.Authorization = `Bearer ${params.apiKey}`;
+    }
+
+    const isPollinations = params.endpoint.includes('text.pollinations.ai');
+    const resp = await fetch(params.endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers,
+      body: JSON.stringify({
+        model: params.model,
+        messages,
+        ...(!isPollinations ? { temperature: 0.7 } : {}),
+        ...(params.jsonMode && params.endpoint.includes('api.openai.com')
+          ? { response_format: { type: 'json_object' } }
+          : {}),
+      }),
+    });
+
+    if (!resp.ok) {
+      throw new Error(
+        resp.status === 401
+          ? 'API Key OpenAI/ChatGPT ditolak (HTTP 401).'
+          : `OpenAI upstream HTTP ${resp.status}`
+      );
+    }
+
+    const data = (await resp.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      model?: string;
+    };
+    const text = (data.choices?.[0]?.message?.content || '').trim();
+    if (!text) {
+      throw new Error('Model tidak mengembalikan respons teks.');
+    }
+    return { text, modelUsed: data.model || params.model };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callClaudeServerAi(params: {
+  apiKey: string;
+  model?: string;
+  prompt: string;
+  systemInstruction?: string;
+  jsonMode?: boolean;
+}): Promise<{ text: string; modelUsed: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  const model = (params.model || '').trim() || 'claude-sonnet-4-20250514';
+  try {
+    const resp = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'x-api-key': params.apiKey,
+        'anthropic-version': '2023-06-01',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 4096,
+        ...(params.systemInstruction ? { system: params.systemInstruction } : {}),
+        messages: [
+          {
+            role: 'user',
+            content: params.jsonMode
+              ? `${params.prompt}\n\nRespond strictly with valid JSON only (no markdown explanation).`
+              : params.prompt,
+          },
+        ],
+      }),
+    });
+
+    if (!resp.ok) {
+      throw new Error(
+        resp.status === 401
+          ? 'API Key Claude AI ditolak (HTTP 401).'
+          : `Claude upstream HTTP ${resp.status}`
+      );
+    }
+
+    const data = (await resp.json()) as {
+      content?: Array<{ type?: string; text?: string }>;
+      model?: string;
+    };
+    const text = (data.content || [])
+      .filter((b) => b.type === 'text' && b.text)
+      .map((b) => b.text)
+      .join('\n')
+      .trim();
+    if (!text) {
+      throw new Error('Claude AI tidak mengembalikan output teks.');
+    }
+    return { text, modelUsed: data.model || model };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callUnifiedAiServer(params: {
+  provider: UnifiedAiProvider;
+  prompt: string;
+  systemInstruction?: string;
+  jsonMode?: boolean;
+  useSearch?: boolean;
+  geminiKey?: string;
+  geminiModel?: string;
+  openaiKey?: string;
+  openaiModel?: string;
+  claudeKey?: string;
+  claudeModel?: string;
+}): Promise<{
+  text: string;
+  providerUsed: 'gemini' | 'openai' | 'claude' | 'free-ai';
+  modelUsed: string;
+  tier: 'official-key' | 'free-tier';
+  references: ServerSearchResultItem[];
+}> {
+  const geminiKey = (params.geminiKey || process.env.GEMINI_API_KEY || '').trim();
+  const openaiKey = (params.openaiKey || process.env.OPENAI_API_KEY || '').trim();
+  const claudeKey = (params.claudeKey || process.env.ANTHROPIC_API_KEY || '').trim();
+
+  const tryPollinationsFree = async (preferredLabel: 'openai' | 'claude' | 'free-ai') => {
+    const sysText =
+      preferredLabel === 'claude'
+        ? `${params.systemInstruction || ''}\nWrite with crisp, nuanced, editorial storytelling depth and clear structure.`.trim()
+        : params.systemInstruction || '';
+    const userText = params.jsonMode
+      ? `${params.prompt}\n\nRespond strictly with valid JSON only (no markdown fences).`
+      : params.prompt;
+    const messages: Array<{ role: 'system' | 'user'; content: string }> = [
+      ...(sysText ? [{ role: 'system' as const, content: sysText }] : []),
+      { role: 'user' as const, content: userText },
+    ];
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 24000);
+    try {
+      const resp = await fetch('https://text.pollinations.ai/', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages, jsonMode: Boolean(params.jsonMode) }),
+      });
+      const raw = (await resp.text()).trim();
+      if (
+        !resp.ok ||
+        !raw ||
+        /^Free limit reached:/i.test(raw) ||
+        raw.startsWith('{"status":') ||
+        raw.startsWith('{"success":false')
+      ) {
+        throw new Error('Free AI engine sedang batas antrean sementara, beralih ke mesin naskah lokal.');
+      }
+      return {
+        text: raw,
+        providerUsed: preferredLabel,
+        modelUsed:
+          preferredLabel === 'openai'
+            ? 'gpt-free-engine'
+            : preferredLabel === 'claude'
+              ? 'claude-free-engine'
+              : 'pollinations-free-engine',
+        tier: 'free-tier' as const,
+        references: [],
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  if (params.provider === 'gemini') {
+    if (geminiKey) {
+      const res = await callGeminiServerAi({
+        apiKey: geminiKey,
+        model: params.geminiModel,
+        prompt: params.prompt,
+        systemInstruction: params.systemInstruction,
+        jsonMode: params.jsonMode,
+        useSearch: params.useSearch,
+      });
+      return { ...res, providerUsed: 'gemini', tier: 'official-key' };
+    }
+    return tryPollinationsFree('free-ai');
+  }
+
+  if (params.provider === 'openai') {
+    if (openaiKey) {
+      const res = await callOpenAiCompatibleServer({
+        endpoint: 'https://api.openai.com/v1/chat/completions',
+        apiKey: openaiKey,
+        model: (params.openaiModel || '').trim() || 'gpt-4o-mini',
+        prompt: params.prompt,
+        systemInstruction: params.systemInstruction,
+        jsonMode: params.jsonMode,
+      });
+      return { ...res, providerUsed: 'openai', tier: 'official-key', references: [] };
+    }
+    // 100% Free zero-key ChatGPT-compatible engine
+    return tryPollinationsFree('openai');
+  }
+
+  if (params.provider === 'claude') {
+    if (claudeKey) {
+      const res = await callClaudeServerAi({
+        apiKey: claudeKey,
+        model: params.claudeModel,
+        prompt: params.prompt,
+        systemInstruction: params.systemInstruction,
+        jsonMode: params.jsonMode,
+      });
+      return { ...res, providerUsed: 'claude', tier: 'official-key', references: [] };
+    }
+    // 100% Free zero-key fallback with Claude-style editorial framing
+    return tryPollinationsFree('claude');
+  }
+
+  if (params.provider === 'free-ai') {
+    return tryPollinationsFree('free-ai');
+  }
+
+  // 'auto': try configured official keys in best order, then 100% free Pollinations AI
+  if (geminiKey) {
+    try {
+      const res = await callGeminiServerAi({
+        apiKey: geminiKey,
+        model: params.geminiModel,
+        prompt: params.prompt,
+        systemInstruction: params.systemInstruction,
+        jsonMode: params.jsonMode,
+        useSearch: params.useSearch,
+      });
+      return { ...res, providerUsed: 'gemini', tier: 'official-key' };
+    } catch {
+      // Fall through to next provider
+    }
+  }
+  if (openaiKey) {
+    try {
+      const res = await callOpenAiCompatibleServer({
+        endpoint: 'https://api.openai.com/v1/chat/completions',
+        apiKey: openaiKey,
+        model: (params.openaiModel || '').trim() || 'gpt-4o-mini',
+        prompt: params.prompt,
+        systemInstruction: params.systemInstruction,
+        jsonMode: params.jsonMode,
+      });
+      return { ...res, providerUsed: 'openai', tier: 'official-key', references: [] };
+    } catch {
+      // Fall through
+    }
+  }
+  if (claudeKey) {
+    try {
+      const res = await callClaudeServerAi({
+        apiKey: claudeKey,
+        model: params.claudeModel,
+        prompt: params.prompt,
+        systemInstruction: params.systemInstruction,
+        jsonMode: params.jsonMode,
+      });
+      return { ...res, providerUsed: 'claude', tier: 'official-key', references: [] };
+    } catch {
+      // Fall through
+    }
+  }
+
+  return tryPollinationsFree('free-ai');
+}
+
 async function searchWithGeminiGroundingServer(
   query: string,
   language: string,
@@ -808,13 +1400,218 @@ async function searchWithGeminiGroundingServer(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '16mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
+      hasGeminiEnv: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      hasOpenAiEnv: Boolean(process.env.OPENAI_API_KEY?.trim()),
+      hasClaudeEnv: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
       hasElevenLabsEnv: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
     });
+  });
+
+  app.post('/api/ai/generate', async (req, res) => {
+    try {
+      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+      if (!prompt || prompt.length < 2) {
+        res.status(400).json({ error: 'Prompt AI wajib diisi.' });
+        return;
+      }
+
+      const rawProvider = typeof req.body?.provider === 'string' ? req.body.provider : 'auto';
+      const provider: UnifiedAiProvider =
+        rawProvider === 'gemini' ||
+        rawProvider === 'openai' ||
+        rawProvider === 'claude' ||
+        rawProvider === 'free-ai'
+          ? rawProvider
+          : 'auto';
+
+      const systemInstruction =
+        typeof req.body?.systemInstruction === 'string' ? req.body.systemInstruction.slice(0, 4000) : undefined;
+      const jsonMode = Boolean(req.body?.jsonMode);
+      const useSearch = Boolean(req.body?.useSearch);
+
+      const geminiKey =
+        typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
+      const openaiKey =
+        typeof req.headers['x-openai-api-key'] === 'string' ? req.headers['x-openai-api-key'].trim() : '';
+      const claudeKey =
+        typeof req.headers['x-claude-api-key'] === 'string' ? req.headers['x-claude-api-key'].trim() : '';
+
+      const result = await callUnifiedAiServer({
+        provider,
+        prompt: prompt.slice(0, 24000),
+        systemInstruction,
+        jsonMode,
+        useSearch,
+        geminiKey,
+        geminiModel: typeof req.body?.geminiModel === 'string' ? req.body.geminiModel : undefined,
+        openaiKey,
+        openaiModel: typeof req.body?.openaiModel === 'string' ? req.body.openaiModel : undefined,
+        claudeKey,
+        claudeModel: typeof req.body?.claudeModel === 'string' ? req.body.claudeModel : undefined,
+      });
+
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Gagal menjalankan generasi AI.';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  app.post('/api/tts/openai', async (req, res) => {
+    try {
+      const headerKey =
+        typeof req.headers['x-openai-api-key'] === 'string' ? req.headers['x-openai-api-key'].trim() : '';
+      const apiKey = headerKey || process.env.OPENAI_API_KEY?.trim() || '';
+      if (!apiKey) {
+        res.status(400).json({
+          error: 'API Key OpenAI belum diisi untuk suara ChatGPT TTS. Gunakan Suara Gratis Edge Neural atau AI Voice Cloning Gratis.',
+        });
+        return;
+      }
+
+      const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+      const cleanText = rawText.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!cleanText) {
+        res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
+        return;
+      }
+
+      const allowedVoices = new Set([
+        'alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer',
+      ]);
+      const requestedVoice = typeof req.body?.voice === 'string' ? req.body.voice.trim().toLowerCase() : '';
+      const voice = allowedVoices.has(requestedVoice) ? requestedVoice : 'coral';
+      const speed = clampNumber(req.body?.rate, 0.5, 2.0, 1.0);
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 24000);
+      try {
+        const upstream = await fetch('https://api.openai.com/v1/audio/speech', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: 'gpt-4o-mini-tts',
+            voice,
+            input: cleanText.slice(0, 2400),
+            speed,
+            response_format: 'mp3',
+          }),
+        });
+
+        if (!upstream.ok) {
+          const detail =
+            upstream.status === 401
+              ? 'API Key OpenAI ditolak (HTTP 401).'
+              : `OpenAI TTS HTTP ${upstream.status}`;
+          res.status(upstream.status === 401 ? 401 : 502).json({ error: detail });
+          return;
+        }
+
+        const arrBuf = await upstream.arrayBuffer();
+        if (arrBuf.byteLength < 300) {
+          res.status(502).json({ error: 'Respons audio OpenAI TTS kosong.' });
+          return;
+        }
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-TTS-Provider', 'openai-tts');
+        res.send(Buffer.from(arrBuf));
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memanggil OpenAI TTS.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/voice-clone/elevenlabs', async (req, res) => {
+    try {
+      const headerKey =
+        typeof req.headers['x-elevenlabs-api-key'] === 'string'
+          ? req.headers['x-elevenlabs-api-key'].trim()
+          : '';
+      const apiKey = headerKey || process.env.ELEVENLABS_API_KEY?.trim() || '';
+      if (!apiKey) {
+        res.status(400).json({
+          error: 'API Key ElevenLabs diperlukan untuk Instant Cloud Voice Cloning. Gunakan mode Kloning Suara Gratis (Neural Voiceprint) jika tanpa API key.',
+        });
+        return;
+      }
+
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 60) : '';
+      const audioBase64 = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim().toLowerCase() : 'audio/wav';
+      const allowedMime = new Set(['audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/mp3', 'audio/webm', 'audio/ogg', 'audio/mp4']);
+      const mimeType = allowedMime.has(rawMime) ? rawMime : 'audio/wav';
+
+      if (name.length < 2 || !audioBase64) {
+        res.status(400).json({ error: 'Nama suara dan sampel audio wajib diisi.' });
+        return;
+      }
+
+      const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
+      const buf = Buffer.from(cleanB64, 'base64');
+      if (buf.byteLength < 2000 || buf.byteLength > 10 * 1024 * 1024) {
+        res.status(400).json({ error: 'Ukuran sampel audio harus antara 2 KB hingga 10 MB.' });
+        return;
+      }
+
+      const ext = mimeType.includes('mpeg') || mimeType.includes('mp3')
+        ? 'mp3'
+        : mimeType.includes('webm')
+          ? 'webm'
+          : mimeType.includes('ogg')
+            ? 'ogg'
+            : 'wav';
+
+      const form = new FormData();
+      form.append('name', name);
+      form.append('description', 'Cloned via Free AI Video Studio');
+      form.append('files', new Blob([buf], { type: mimeType }), `voice-sample.${ext}`);
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      try {
+        const upstream = await fetch('https://api.elevenlabs.io/v1/voices/add', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'xi-api-key': apiKey,
+          },
+          body: form,
+        });
+        if (!upstream.ok) {
+          res.status(upstream.status === 401 ? 401 : 502).json({
+            error:
+              upstream.status === 401
+                ? 'API Key ElevenLabs ditolak atau tidak memiliki izin Instant Voice Cloning.'
+                : `ElevenLabs Voice Clone HTTP ${upstream.status}`,
+          });
+          return;
+        }
+        const data = (await upstream.json()) as { voice_id?: string };
+        if (!data.voice_id) {
+          res.status(502).json({ error: 'ElevenLabs tidak mengembalikan voice_id.' });
+          return;
+        }
+        res.json({ voiceId: data.voice_id, name });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membuat voice clone di ElevenLabs.';
+      res.status(502).json({ error: msg });
+    }
   });
 
   app.post('/api/tts/edge', async (req, res) => {
@@ -1181,6 +1978,11 @@ async function startServer() {
       const language = typeof req.body?.language === 'string' ? req.body.language : 'Bahasa Indonesia';
       const userGeminiKey =
         typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
+      const userOpenAiKey =
+        typeof req.headers['x-openai-api-key'] === 'string' ? req.headers['x-openai-api-key'].trim() : '';
+      const userClaudeKey =
+        typeof req.headers['x-claude-api-key'] === 'string' ? req.headers['x-claude-api-key'].trim() : '';
+      const preferredAi = typeof req.body?.aiProvider === 'string' ? req.body.aiProvider : 'auto';
 
       if (!rawQuery || rawQuery.length < 2) {
         res.status(400).json({ error: 'Query riset minimal 2 karakter.' });
@@ -1188,6 +1990,8 @@ async function startServer() {
       }
       const query = rawQuery.slice(0, 180);
       const preferEnglish = language.toLowerCase() === 'english';
+      const englishQuery = await translateQueryToEnglishServer(query);
+      const intlQuery = englishQuery && englishQuery.toLowerCase() !== query.toLowerCase() ? englishQuery : query;
 
       const [
         geminiGrounded,
@@ -1198,17 +2002,21 @@ async function startServer() {
         ddg,
         wikiId,
         wikiEn,
+        wikidata,
         academic,
+        arxiv,
       ] = await Promise.all([
         searchWithGeminiGroundingServer(query, language, userGeminiKey),
         searchGoogleNewsRss(query, 'id'),
-        searchGoogleNewsRss(query, 'en'),
+        searchGoogleNewsRss(intlQuery, 'en'),
         searchBingWebRss(query),
         searchBingNewsRss(query),
-        searchDuckDuckGoInstant(query),
+        searchDuckDuckGoInstant(intlQuery),
         searchWikipediaGlobal('id', query),
-        searchWikipediaGlobal('en', query),
-        searchAcademicGlobal(query),
+        searchWikipediaGlobal('en', intlQuery),
+        searchWikidataEntities(intlQuery),
+        searchAcademicGlobal(intlQuery),
+        searchArxivPapers(intlQuery),
       ]);
 
       const enginesQueried = [
@@ -1219,8 +2027,10 @@ async function startServer() {
         'DuckDuckGo',
         'Wikipedia ID',
         'Wikipedia EN',
+        'Wikidata',
         'OpenAlex',
         'CrossRef',
+        'arXiv',
         ...(geminiGrounded.items.length > 0 || geminiGrounded.facts.length > 0 ? ['Google Search Grounding'] : []),
       ];
 
@@ -1228,12 +2038,14 @@ async function startServer() {
         ...geminiGrounded.items,
         ...(preferEnglish ? wikiEn.items : wikiId.items),
         ...(preferEnglish ? wikiId.items : wikiEn.items),
+        ...wikidata.items,
         ...bingWeb,
         ...(preferEnglish ? googleNewsGlobal : googleNewsId),
         ...(preferEnglish ? googleNewsId : googleNewsGlobal),
         ...bingNews,
         ...ddg.items,
         ...academic.items,
+        ...arxiv.items,
       ];
 
       const seenUrls = new Set<string>();
@@ -1247,47 +2059,109 @@ async function startServer() {
         references.push(item);
       }
 
-      const enginesResponded = Array.from(enginesRespondedSet);
-      const uniqueDomains = Array.from(
-        new Set(references.map((r) => r.domain).filter((d): d is string => Boolean(d)))
-      );
-
       const newsSnippets = [...googleNewsId, ...googleNewsGlobal, ...bingNews, ...bingWeb]
         .map((n) => (n.snippet ? `${n.title}: ${n.snippet}` : n.title))
         .filter((s) => s.length >= 28 && s.length <= 240);
 
       const orderedFacts: string[] = [];
       const factPools = preferEnglish
-        ? [geminiGrounded.facts, wikiEn.facts, ddg.facts, academic.facts, wikiId.facts, newsSnippets]
-        : [geminiGrounded.facts, wikiId.facts, wikiEn.facts, ddg.facts, academic.facts, newsSnippets];
+        ? [geminiGrounded.facts, wikiEn.facts, wikidata.facts, ddg.facts, academic.facts, arxiv.facts, wikiId.facts, newsSnippets]
+        : [geminiGrounded.facts, wikiId.facts, wikiEn.facts, wikidata.facts, ddg.facts, academic.facts, arxiv.facts, newsSnippets];
 
       for (const pool of factPools) {
         for (const f of pool) {
           const clean = decodeHtmlEntitiesBasic(f);
           if (clean.length < 22) continue;
           if (!orderedFacts.includes(clean)) orderedFacts.push(clean);
-          if (orderedFacts.length >= 10) break;
+          if (orderedFacts.length >= 12) break;
         }
-        if (orderedFacts.length >= 10) break;
+        if (orderedFacts.length >= 12) break;
       }
 
+      let aiSummary = geminiGrounded.summary;
+      let aiConsensusProvider: string | undefined = geminiGrounded.summary ? 'gemini-grounding' : undefined;
+
+      // Cross-verify & synthesize reference summary using official Gemini / ChatGPT / Claude keys when provided,
+      // keeping the zero-key free LLM rate limit clear for script generation
+      const hasAnyOfficialKey = Boolean(
+        userGeminiKey ||
+          userOpenAiKey ||
+          userClaudeKey ||
+          process.env.GEMINI_API_KEY?.trim() ||
+          process.env.OPENAI_API_KEY?.trim() ||
+          process.env.ANTHROPIC_API_KEY?.trim()
+      );
+      if (!aiSummary && hasAnyOfficialKey) {
+        try {
+          const refSnippets = references
+            .slice(0, 6)
+            .map((r, i) => `[${i + 1}] (${r.engine}) ${r.title}${r.snippet ? ` — ${r.snippet}` : ''}`)
+            .join('\n');
+          const synth = await callUnifiedAiServer({
+            provider:
+              preferredAi === 'openai' || preferredAi === 'claude' || preferredAi === 'free-ai' || preferredAi === 'gemini'
+                ? preferredAi
+                : 'auto',
+            prompt: `Topik: "${query}" (kata kunci EN: "${intlQuery}").
+Referensi multi-sumber:
+${refSnippets || '(gunakan pengetahuan faktual ensiklopedis terverifikasi)'}
+
+Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${language}) PLUS 3-4 poin fakta penting dengan angka/mekanisme nyata agar setara kualitas referensi Gemini AI, ChatGPT AI, dan Claude AI. Kembalikan JSON: {"summary":"...","facts":["...","..."]}`,
+            jsonMode: true,
+            geminiKey: userGeminiKey,
+            openaiKey: userOpenAiKey,
+            claudeKey: userClaudeKey,
+          });
+          const cleanedJson = synth.text.replace(/```json\s*/gi, '').replace(/```/g, '').trim();
+          const start = cleanedJson.indexOf('{');
+          const end = cleanedJson.lastIndexOf('}');
+          if (start !== -1 && end > start) {
+            const parsedSynth = JSON.parse(cleanedJson.slice(start, end + 1)) as {
+              summary?: string;
+              facts?: string[];
+            };
+            if (typeof parsedSynth.summary === 'string' && parsedSynth.summary.trim().length > 30) {
+              aiSummary = parsedSynth.summary.trim().slice(0, 560);
+              aiConsensusProvider = `${synth.providerUsed}:${synth.modelUsed}`;
+              enginesRespondedSet.add(`AI Synthesis (${synth.providerUsed.toUpperCase()})`);
+            }
+            if (Array.isArray(parsedSynth.facts)) {
+              for (const f of parsedSynth.facts) {
+                if (typeof f === 'string' && f.trim().length >= 20 && !orderedFacts.includes(f.trim())) {
+                  orderedFacts.unshift(f.trim());
+                }
+              }
+            }
+          }
+        } catch {
+          // Keep Wikipedia/multi-engine summary smoothly
+        }
+      }
+
+      const enginesResponded = Array.from(enginesRespondedSet);
+      const uniqueDomains = Array.from(
+        new Set(references.map((r) => r.domain).filter((d): d is string => Boolean(d)))
+      );
+
       const summary =
-        geminiGrounded.summary ||
+        aiSummary ||
         (preferEnglish ? wikiEn.summary || wikiId.summary : wikiId.summary || wikiEn.summary) ||
         orderedFacts.slice(0, 3).join(' ') ||
         '';
 
       res.json({
         query,
+        englishQuery: intlQuery,
         summary,
-        keyFacts: orderedFacts,
+        keyFacts: orderedFacts.slice(0, 12),
         relatedTopics: ddg.facts.slice(0, 4),
-        references: references.slice(0, 14),
+        references: references.slice(0, 16),
         enginesQueried,
         enginesResponded,
         uniqueDomains,
-        academicCount: academic.items.length,
+        academicCount: academic.items.length + arxiv.items.length,
         newsCount: googleNewsId.length + googleNewsGlobal.length + bingNews.length,
+        aiConsensusProvider,
         researchedAt: new Date().toISOString(),
       });
     } catch (err) {
@@ -1300,12 +2174,15 @@ async function startServer() {
   app.get('/api/media/search', async (req, res) => {
     try {
       const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const rawTopic = typeof req.query.topic === 'string' ? req.query.topic.trim() : '';
       const mediaType = typeof req.query.type === 'string' ? req.query.type : 'all';
       if (!rawQuery || rawQuery.length < 2) {
         res.status(400).json({ error: 'Parameter q wajib diisi minimal 2 karakter.' });
         return;
       }
       const query = rawQuery.slice(0, 140);
+      const translatedQuery = await translateQueryToEnglishServer(query);
+      const searchEn = translatedQuery || query;
 
       interface MediaCandidate {
         id: string;
@@ -1321,22 +2198,50 @@ async function startServer() {
       }
 
       const candidates: MediaCandidate[] = [];
-      const queryTokens = query
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length >= 3);
+      const tokenize = (s: string) =>
+        s
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 3);
 
-      const scoreMatch = (title: string, base: number) => {
-        const lower = title.toLowerCase();
-        const hits = queryTokens.filter((t) => lower.includes(t)).length;
-        return base + hits * 12;
+      const allQueryTokens = Array.from(
+        new Set([...tokenize(query), ...tokenize(searchEn), ...tokenize(rawTopic)])
+      );
+      const coreTokens = Array.from(new Set([...tokenize(searchEn), ...tokenize(query)]));
+
+      const isNoisyWikimediaAsset = (title: string) => {
+        const low = title.toLowerCase();
+        if (/(flag of|coat of arms|emblem of|locator map|blank map|map of|diagram|icon|logo|signature|autograph|disambig)/.test(low)) {
+          return !/(flag|map|logo|diagram|peta|bendera)/.test(query.toLowerCase());
+        }
+        return false;
       };
 
-      const [wikiEnRaw, wikiIdRaw, nasaRaw] = await Promise.all([
+      const scoreMatch = (title: string, base: number, exactMatchBonus = 0): number | null => {
+        if (isNoisyWikimediaAsset(title)) return null;
+        const lower = title.toLowerCase();
+        const coreHits = coreTokens.filter((t) => lower.includes(t)).length;
+        const topicHits = allQueryTokens.filter((t) => lower.includes(t)).length;
+        // Strict relevance gate: drop candidates with 0 query-token overlap unless explicitly matched
+        if (coreHits === 0 && topicHits === 0 && exactMatchBonus === 0) {
+          return null;
+        }
+        const ratio = coreTokens.length > 0 ? coreHits / coreTokens.length : 0;
+        const computed = Math.round(base + coreHits * 11 + topicHits * 4 + ratio * 18 + exactMatchBonus);
+        return Math.min(99, computed);
+      };
+
+      const [commonsRaw, wikiEnRaw, wikiIdRaw, nasaRaw] = await Promise.all([
+        fetchTextSafe(
+          `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
+            searchEn
+          )}&gsrlimit=10&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`,
+          5200
+        ),
         fetchTextSafe(
           `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-            query
+            searchEn
           )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json`,
           4800
         ),
@@ -1350,11 +2255,59 @@ async function startServer() {
           ? Promise.resolve(null)
           : fetchTextSafe(
               `https://images-api.nasa.gov/search?q=${encodeURIComponent(
-                query
+                searchEn
               )}&media_type=video,image&page_size=6`,
               5200
             ),
       ]);
+
+      // 1. Wikimedia Commons high-resolution real photographs
+      if (commonsRaw) {
+        try {
+          const data = JSON.parse(commonsRaw) as {
+            query?: {
+              pages?: Record<
+                string,
+                {
+                  index?: number;
+                  title?: string;
+                  imageinfo?: Array<{
+                    url?: string;
+                    thumburl?: string;
+                    width?: number;
+                    height?: number;
+                    mime?: string;
+                    descriptionurl?: string;
+                  }>;
+                }
+              >;
+            };
+          };
+          for (const p of Object.values(data?.query?.pages || {})) {
+            const info = p.imageinfo?.[0];
+            const src = info?.thumburl || info?.url;
+            if (!src || !/\.(jpe?g|png|webp)(\?|$)/i.test(src)) continue;
+            if (info?.mime && !/^image\/(jpeg|png|webp)/i.test(info.mime)) continue;
+            const cleanTitle = (p.title || searchEn).replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '');
+            const sc = scoreMatch(cleanTitle, 64, p.index === 1 ? 10 : 0);
+            if (sc === null) continue;
+            candidates.push({
+              id: `commons-${candidates.length + 1}`,
+              title: cleanTitle,
+              mediaType: 'image',
+              url: src,
+              previewUrl: `/api/image-proxy?url=${encodeURIComponent(src)}`,
+              source: 'Wikimedia Commons',
+              sourcePageUrl: info?.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(p.title || '')}`,
+              width: info?.width,
+              height: info?.height,
+              score: sc,
+            });
+          }
+        } catch {
+          // Ignore parse error
+        }
+      }
 
       const parseWikiImages = (raw: string | null, lang: 'en' | 'id') => {
         if (!raw) return;
@@ -1363,14 +2316,16 @@ async function startServer() {
             query?: {
               pages?: Record<
                 string,
-                { title?: string; thumbnail?: { source?: string; width?: number; height?: number } }
+                { index?: number; title?: string; thumbnail?: { source?: string; width?: number; height?: number } }
               >;
             };
           };
           for (const p of Object.values(data?.query?.pages || {})) {
             const src = p.thumbnail?.source;
             if (!src || !/\.(jpe?g|png|webp)(\?|$)/i.test(src)) continue;
-            const title = p.title || query;
+            const title = p.title || searchEn;
+            const sc = scoreMatch(title, 62, p.index === 1 ? 12 : 0);
+            if (sc === null) continue;
             candidates.push({
               id: `wiki-${lang}-${candidates.length + 1}`,
               title,
@@ -1383,7 +2338,7 @@ async function startServer() {
               )}`,
               width: p.thumbnail?.width,
               height: p.thumbnail?.height,
-              score: scoreMatch(title, 65),
+              score: sc,
             });
           }
         } catch {
@@ -1423,19 +2378,22 @@ async function startServer() {
                       httpsAssets.find((u) => /~small\.mp4$/i.test(u)) ||
                       httpsAssets.find((u) => /~medium\.mp4$/i.test(u));
                     if (mp4Url) {
-                      candidates.push({
-                        id: `nasa-vid-${idx + 1}`,
-                        title: meta.title,
-                        mediaType: 'video',
-                        url: mp4Url,
-                        previewUrl: `/api/media-proxy?url=${encodeURIComponent(mp4Url)}`,
-                        source: 'NASA Open Video Library',
-                        sourcePageUrl: `https://images.nasa.gov/details/${encodeURIComponent(
-                          meta.nasa_id || ''
-                        )}`,
-                        score: scoreMatch(meta.title, 78),
-                      });
-                      return;
+                      const sc = scoreMatch(meta.title, 70);
+                      if (sc !== null) {
+                        candidates.push({
+                          id: `nasa-vid-${idx + 1}`,
+                          title: meta.title,
+                          mediaType: 'video',
+                          url: mp4Url,
+                          previewUrl: `/api/media-proxy?url=${encodeURIComponent(mp4Url)}`,
+                          source: 'NASA Open Video Library',
+                          sourcePageUrl: `https://images.nasa.gov/details/${encodeURIComponent(
+                            meta.nasa_id || ''
+                          )}`,
+                          score: sc,
+                        });
+                        return;
+                      }
                     }
                   } catch {
                     // Fallback to thumb below
@@ -1444,18 +2402,21 @@ async function startServer() {
               }
               if (thumb && /\.(jpe?g|png|webp)(\?|$)/i.test(thumb)) {
                 const httpsThumb = thumb.replace(/^http:/, 'https:');
-                candidates.push({
-                  id: `nasa-img-${idx + 1}`,
-                  title: meta.title,
-                  mediaType: 'image',
-                  url: httpsThumb,
-                  previewUrl: `/api/image-proxy?url=${encodeURIComponent(httpsThumb)}`,
-                  source: 'NASA Open Library',
-                  sourcePageUrl: `https://images.nasa.gov/details/${encodeURIComponent(
-                    meta.nasa_id || ''
-                  )}`,
-                  score: scoreMatch(meta.title, 62),
-                });
+                const sc = scoreMatch(meta.title, 60);
+                if (sc !== null) {
+                  candidates.push({
+                    id: `nasa-img-${idx + 1}`,
+                    title: meta.title,
+                    mediaType: 'image',
+                    url: httpsThumb,
+                    previewUrl: `/api/image-proxy?url=${encodeURIComponent(httpsThumb)}`,
+                    source: 'NASA Open Library',
+                    sourcePageUrl: `https://images.nasa.gov/details/${encodeURIComponent(
+                      meta.nasa_id || ''
+                    )}`,
+                    score: sc,
+                  });
+                }
               }
             })
           );
@@ -1473,7 +2434,7 @@ async function startServer() {
         .sort((a, b) => b.score - a.score)
         .slice(0, 12);
 
-      res.json({ query, items: ranked });
+      res.json({ query, englishQuery: searchEn, items: ranked });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Gagal mencari media referensi.',

@@ -12,10 +12,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
-import {
-  buildLocalVisualPromptsFallback,
-  generateVisualPromptsWithGemini,
-} from '../services/geminiClient';
+import { generateVisualPromptsWithBestAi } from '../services/multiAiClient';
 import {
   AccurateMediaItem,
   downloadMediaItemForCanvas,
@@ -71,50 +68,28 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
     setIsGeneratingPrompts(true);
     try {
-      let results: Array<{ id: string; visualPrompt: string }>;
-      let usedFallback = false;
-
-      if (config.geminiApiKey.trim()) {
-        try {
-          results = await generateVisualPromptsWithGemini({
-            apiKey: config.geminiApiKey,
-            model: config.geminiModel,
-            topic: project.topic || project.selectedTitle,
-            aspectRatio: project.aspectRatio,
-            visualStyle: project.visualStyle,
-            scenes: project.scenes,
-          });
-        } catch {
-          usedFallback = true;
-          results = buildLocalVisualPromptsFallback({
-            topic: project.topic || project.selectedTitle || 'Video Studio',
-            aspectRatio: project.aspectRatio,
-            visualStyle: project.visualStyle,
-            scenes: project.scenes,
-          });
-        }
-      } else {
-        usedFallback = true;
-        results = buildLocalVisualPromptsFallback({
-          topic: project.topic || project.selectedTitle || 'Video Studio',
-          aspectRatio: project.aspectRatio,
-          visualStyle: project.visualStyle,
-          scenes: project.scenes,
-        });
-      }
+      const results = await generateVisualPromptsWithBestAi({
+        config,
+        topic: project.topic || project.selectedTitle || 'Video Edukasi',
+        aspectRatio: project.aspectRatio,
+        visualStyle: project.visualStyle,
+        scenes: project.scenes,
+      });
 
       onUpdateProject((prev) => ({
         ...prev,
         scenes: prev.scenes.map((scene, idx) => {
           const match = results.find((r) => r.id === scene.id) ?? results[idx];
-          return match?.visualPrompt ? { ...scene, visualPrompt: match.visualPrompt } : scene;
+          return {
+            ...scene,
+            visualPrompt: match?.visualPrompt || scene.visualPrompt,
+            visualSearchQuery: match?.visualSearchQuery || scene.visualSearchQuery,
+          };
         }),
       }));
       onNotify(
-        usedFallback ? 'info' : 'success',
-        usedFallback
-          ? 'Prompt visual berbahasa Inggris disusun otomatis tanpa kuota Gemini API.'
-          : 'Prompt gambar berbahasa Inggris berhasil dibuat dengan Gemini AI untuk semua adegan.'
+        'success',
+        'Prompt visual & kata kunci pencarian media (English) berhasil disusun Multi-AI agar 100% nyambung dengan topik.'
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal membuat prompt gambar.');
@@ -179,7 +154,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
       if (!dataUrl) {
         const wikiImages = await fetchTopicRealImages(
-          project.topic || project.selectedTitle || scene.title
+          scene.visualSearchQuery || project.topic || project.selectedTitle || scene.title
         ).catch(() => [] as string[]);
         if (wikiImages.length > 0) {
           dataUrl = wikiImages[sceneIdx % wikiImages.length];
@@ -295,14 +270,25 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
   };
 
   const handleMatchAccurateMediaForScene = async (scene: SceneSegment) => {
-    const query = `${project.topic || ''} ${scene.title} ${scene.visualHint || ''}`.trim();
+    const query = (
+      scene.visualSearchQuery ||
+      scene.visualHint ||
+      scene.title ||
+      project.topic ||
+      ''
+    ).trim();
     if (!query) return;
     setMatchingSceneId(scene.id);
     try {
-      const items = await searchAccurateMediaForScene(query, project.aspectRatio, true);
+      const items = await searchAccurateMediaForScene(
+        query,
+        project.aspectRatio,
+        true,
+        project.topic || project.selectedTitle
+      );
       setMatchedCandidates((prev) => ({ ...prev, [scene.id]: items }));
       if (items.length === 0) {
-        onNotify('info', `Belum ada footage/foto NASA atau Wikimedia yang cocok untuk "${scene.title}".`);
+        onNotify('info', `Belum ada foto/footage NASA atau Wikimedia yang cocok untuk "${query}".`);
         return;
       }
       const best = items[0];
@@ -322,14 +308,27 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     if (project.scenes.length === 0) return;
     setIsMatchingAllMedia(true);
     let appliedCount = 0;
+    const usedUrls = new Set<string>();
     try {
       for (let i = 0; i < project.scenes.length; i++) {
         const sc = project.scenes[i];
-        const query = `${project.topic || ''} ${sc.title} ${sc.visualHint || ''}`.trim();
-        const items = await searchAccurateMediaForScene(query, project.aspectRatio, true);
+        const query = (
+          sc.visualSearchQuery ||
+          sc.visualHint ||
+          sc.title ||
+          project.topic ||
+          ''
+        ).trim();
+        const items = await searchAccurateMediaForScene(
+          query,
+          project.aspectRatio,
+          true,
+          project.topic || project.selectedTitle
+        );
         if (items.length > 0) {
           setMatchedCandidates((prev) => ({ ...prev, [sc.id]: items }));
-          const pick = items[i % Math.min(items.length, 3)] || items[0];
+          const pick = items.find((m) => !usedUrls.has(m.url)) || items[0];
+          usedUrls.add(pick.url);
           try {
             await applyAccurateMediaToScene(sc.id, pick);
             appliedCount += 1;
@@ -341,7 +340,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
       onNotify(
         appliedCount > 0 ? 'success' : 'info',
         appliedCount > 0
-          ? `${appliedCount}/${project.scenes.length} adegan berhasil dicocokkan dengan media & footage nyata terverifikasi.`
+          ? `${appliedCount}/${project.scenes.length} adegan berhasil dicocokkan dengan media unik & akurat per adegan.`
           : 'Tidak ada media stok eksternal yang lolos unduh — gunakan tombol Generate Semua Visual Adegan.'
       );
     } finally {
@@ -423,6 +422,13 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     onUpdateProject((prev) => ({
       ...prev,
       scenes: prev.scenes.map((s) => (s.id === sceneId ? { ...s, visualPrompt } : s)),
+    }));
+  };
+
+  const updateSearchQuery = (sceneId: string, visualSearchQuery: string) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) => (s.id === sceneId ? { ...s, visualSearchQuery } : s)),
     }));
   };
 
@@ -697,6 +703,17 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
               </div>
 
               <div>
+                <label className="mb-1 block text-xs font-medium text-[#9AA4B2]">
+                  Kata Kunci Media Akurat (English)
+                </label>
+                <input
+                  type="text"
+                  value={scene.visualSearchQuery || ''}
+                  onChange={(e) => updateSearchQuery(scene.id, e.target.value)}
+                  placeholder="Contoh: sleeping domestic cat, quantum chip..."
+                  className="mb-3 w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                />
+
                 <div className="mb-1 flex items-center justify-between">
                   <label className="text-xs font-medium text-[#9AA4B2]">Prompt Gambar (English)</label>
                   {scene.visualPrompt && (

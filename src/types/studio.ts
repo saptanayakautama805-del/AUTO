@@ -38,11 +38,58 @@ export type ClipperCaptionStyle = 'hormozi' | 'karaoke-pill' | 'minimal' | 'off'
 
 export type ClipperDurationPreset = 'auto' | 'short' | 'medium' | 'long';
 
+export type AiProvider = 'auto' | 'gemini' | 'openai' | 'claude' | 'free-ai';
+
+export type SafeZonePlatform =
+  | 'universal'
+  | 'tiktok'
+  | 'instagram'
+  | 'facebook'
+  | 'youtube-shorts';
+
+export interface VoiceCloneEq {
+  lowGainDb: number;
+  midFreqHz: number;
+  midGainDb: number;
+  presenceGainDb: number;
+  airGainDb: number;
+}
+
+export interface VoiceCloneProfile {
+  id: string;
+  name: string;
+  mode: 'local-neural' | 'elevenlabs';
+  baseEdgeVoice: string;
+  baseGeminiVoice: string;
+  pitchFactor: number;
+  rateFactor: number;
+  f0Hz: number;
+  genderProfile: 'male' | 'female' | 'neutral';
+  formantEq: VoiceCloneEq;
+  elevenLabsVoiceId?: string;
+  sampleDurationSec?: number;
+  createdAt: string;
+}
+
 export interface StudioConfig {
   geminiApiKey: string;
   geminiModel: string;
+  aiProvider?: AiProvider;
+  openaiApiKey?: string;
+  openaiModel?: string;
+  claudeApiKey?: string;
+  claudeModel?: string;
+  openaiTtsVoice?: string;
   googleClientId: string;
-  ttsProvider: 'edge-tts' | 'elevenlabs' | 'webspeech' | 'gemini-tts' | 'voicerss' | 'huggingface';
+  ttsProvider:
+    | 'edge-tts'
+    | 'voice-clone'
+    | 'openai-tts'
+    | 'elevenlabs'
+    | 'webspeech'
+    | 'gemini-tts'
+    | 'voicerss'
+    | 'huggingface';
   elevenLabsApiKey: string;
   elevenLabsModel: ElevenLabsModelId;
   externalTtsApiKey: string;
@@ -55,6 +102,8 @@ export interface SceneSegment {
   durationSec: number;
   visualPrompt: string;
   visualHint: string;
+  visualSearchQuery?: string;
+  visualKeywordTags?: string[];
   role?: 'hook' | 'body' | 'cta';
   imageDataUrl?: string;
   imageSource?: 'uploaded' | 'pollinations' | 'canvas-card';
@@ -69,6 +118,8 @@ export interface SceneSegment {
     | 'recorded'
     | 'external-tts'
     | 'gemini-tts'
+    | 'openai-tts'
+    | 'voice-clone'
     | 'free-tts'
     | 'edge-tts'
     | 'elevenlabs';
@@ -95,6 +146,7 @@ export interface ResearchObservation {
   academicCount: number;
   newsCount: number;
   keyFacts?: string[];
+  aiConsensusProvider?: string;
   researchedAt: string;
 }
 
@@ -170,6 +222,9 @@ export interface VoiceSettings {
   pitch: number;
   geminiVoice?: string;
   edgeVoice?: string;
+  openaiVoice?: string;
+  activeVoiceCloneId?: string;
+  voiceCloneEq?: VoiceCloneEq;
   elevenLabsVoiceId?: string;
   elevenLabsStability?: number;
   elevenLabsSimilarity?: number;
@@ -216,6 +271,7 @@ export interface RenderOptions {
     voiceEqPreset?: VoiceEqPreset;
     bgmVolume?: number;
     transitionSfx?: boolean;
+    voiceCloneEq?: VoiceCloneEq;
   };
 }
 
@@ -234,6 +290,14 @@ export interface RenderResult {
   normalizedLoudness?: string;
 }
 
+export interface SeoSocialKits {
+  tiktokCaption: string;
+  instagramCaption: string;
+  facebookCaption: string;
+  pinnedComment: string;
+  viralHookOptions: string[];
+}
+
 export interface SeoPackage {
   title: string;
   description: string;
@@ -241,6 +305,7 @@ export interface SeoPackage {
   tags: string[];
   hashtags: string[];
   thumbnailPrompt: string;
+  socialKits?: SeoSocialKits;
 }
 
 export interface YouTubeChannel {

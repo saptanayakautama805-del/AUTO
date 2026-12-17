@@ -1,4 +1,5 @@
 import { buildAutoTimestamps } from './geminiClient';
+import { buildSocialKitsFallback } from './multiAiClient';
 import {
   FypAuditCheck,
   FypAuditResult,
@@ -255,6 +256,17 @@ export function optimizeProjectLocallyForFyp(
     thumbnailPrompt:
       seo?.thumbnailPrompt ||
       `High-contrast viral YouTube thumbnail for "${optimizedTitle}", dramatic lighting, bold focal point`,
+    socialKits:
+      seo?.socialKits ||
+      buildSocialKitsFallback({
+        topic,
+        title: optimizedTitle,
+        hookHeadline,
+        narrationSample: optimizedScenes[0]?.narration,
+        hashtags: mergedHashtags,
+        aspectRatio: project.aspectRatio,
+        language: project.language,
+      }),
   };
 
   return {

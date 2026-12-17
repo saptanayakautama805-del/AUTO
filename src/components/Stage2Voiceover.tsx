@@ -11,6 +11,7 @@ import {
   Play,
   RefreshCw,
   Sliders,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -21,6 +22,7 @@ import {
   GEMINI_TTS_VOICES,
   tryGeminiFreeTts,
 } from '../services/geminiClient';
+import { OPENAI_TTS_VOICES } from '../services/multiAiClient';
 import {
   defaultEdgeVoiceForLanguage,
   EDGE_TTS_VOICES,
@@ -28,11 +30,20 @@ import {
   ELEVENLABS_VOICES,
   fetchElevenLabsAccountInfo,
   MULTILINGUAL_PREVIEW_SAMPLES,
+  synthesizeFreeSpeechBlob,
   synthesizeWithEdgeTts,
   synthesizeWithElevenLabs,
+  synthesizeWithOpenAiTts,
   TtsVoiceOption,
   VoiceLanguageGroup,
 } from '../services/ttsClient';
+import {
+  analyzeAudioSampleForVoiceClone,
+  createElevenLabsVoiceClone,
+  deleteVoiceClone,
+  loadVoiceClones,
+  saveVoiceClone,
+} from '../services/voiceCloneClient';
 import { createVoiceMasteringChain } from '../services/videoRenderer';
 import {
   ElevenLabsModelId,
@@ -40,6 +51,7 @@ import {
   SceneSegment,
   ScriptProject,
   StudioConfig,
+  VoiceCloneProfile,
   VoiceEqPreset,
   VoiceSettings,
 } from '../types/studio';
@@ -56,10 +68,18 @@ interface Stage2VoiceoverProps {
   onNextStage: () => void;
 }
 
-type VoiceEngineTab = 'gemini-tts' | 'elevenlabs' | 'edge-tts' | 'webspeech';
+type VoiceEngineTab =
+  | 'voice-clone'
+  | 'openai-tts'
+  | 'gemini-tts'
+  | 'elevenlabs'
+  | 'edge-tts'
+  | 'webspeech';
 
 const AUDIO_SOURCE_LABELS: Record<NonNullable<SceneSegment['audioSource']>, string> = {
   'edge-tts': 'Edge TTS Neural',
+  'voice-clone': 'AI Voice Clone',
+  'openai-tts': 'ChatGPT Smart Voice',
   elevenlabs: 'ElevenLabs AI',
   'gemini-tts': 'Gemini TTS',
   'free-tts': 'AI TTS Gratis',
@@ -147,7 +167,11 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
 
   const initialTab: VoiceEngineTab =
-    config.ttsProvider === 'elevenlabs'
+    config.ttsProvider === 'voice-clone'
+      ? 'voice-clone'
+      : config.ttsProvider === 'openai-tts'
+      ? 'openai-tts'
+      : config.ttsProvider === 'elevenlabs'
       ? 'elevenlabs'
       : config.ttsProvider === 'gemini-tts'
       ? 'gemini-tts'
@@ -160,6 +184,11 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       : 'edge-tts';
 
   const [activeEngine, setActiveEngine] = useState<VoiceEngineTab>(initialTab);
+  const [voiceClones, setVoiceClones] = useState<VoiceCloneProfile[]>(() => loadVoiceClones());
+  const [cloneNameInput, setCloneNameInput] = useState('');
+  const [cloneMode, setCloneMode] = useState<'local-neural' | 'elevenlabs'>('local-neural');
+  const [isRecordingCloneSample, setIsRecordingCloneSample] = useState(false);
+  const [isAnalyzingClone, setIsAnalyzingClone] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [edgeLangFilter, setEdgeLangFilter] = useState<VoiceLanguageGroup>('all');
   const [webSpeechLangFilter, setWebSpeechLangFilter] = useState<WebSpeechLangGroup>('all');
@@ -190,6 +219,8 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
+  const cloneRecorderRef = useRef<MediaRecorder | null>(null);
+  const cloneChunksRef = useRef<BlobPart[]>([]);
   const previewAllAbortRef = useRef(false);
   const fxAudioCtxRef = useRef<AudioContext | null>(null);
   const previewAudioCtxRef = useRef<AudioContext | null>(null);
@@ -200,6 +231,13 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const webSpeechTimerRef = useRef<number | null>(null);
   const webSpeechKeepAliveRef = useRef<number | null>(null);
 
+  const selectedOpenAiVoice = voiceSettings.openaiVoice || config.openaiTtsVoice || 'coral';
+  const activeClone =
+    voiceClones.find((c) => c.id === voiceSettings.activeVoiceCloneId) || voiceClones[0] || null;
+  const effectiveVoiceCloneEq =
+    activeEngine === 'voice-clone' && activeClone
+      ? activeClone.formantEq
+      : voiceSettings.voiceCloneEq;
   const selectedGeminiVoice = voiceSettings.geminiVoice || GEMINI_TTS_VOICES[0].id;
   const selectedEdgeVoice = voiceSettings.edgeVoice || defaultEdgeVoiceForLanguage(project.language);
   const selectedElevenVoice = voiceSettings.elevenLabsVoiceId || elevenVoices[0]?.id || ELEVENLABS_VOICES[0].id;
@@ -300,6 +338,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         reverbPreset,
         reverbMix,
         outputGain: 1.18,
+        voiceCloneEq: effectiveVoiceCloneEq,
       });
 
       const src = ctx.createBufferSource();
@@ -412,6 +451,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         reverbPreset,
         reverbMix,
         outputGain: 1.15,
+        voiceCloneEq: effectiveVoiceCloneEq,
       });
       chainDisconnect = chain.disconnect;
       src.connect(chain.input);
@@ -591,7 +631,42 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       let label = '';
       let fallbackNotice = '';
 
-      if (activeEngine === 'gemini-tts' && config.geminiApiKey.trim()) {
+      if (activeEngine === 'voice-clone') {
+        if (!activeClone) {
+          fallbackNotice = 'Belum ada profil Voice Clone — merekam/unggah sampel suara di atas, sementara pakai Edge Neural.';
+        } else {
+          const cloned = await synthesizeFreeSpeechBlob({
+            text: textToSpeak.slice(0, 260),
+            language: project.language,
+            ttsProvider: 'voice-clone',
+            voiceCloneProfile: activeClone,
+            geminiApiKey: config.geminiApiKey,
+            elevenLabsApiKey: effectiveElevenKey,
+            elevenLabsModel: config.elevenLabsModel,
+            elevenLabsStability: elevenStability,
+            elevenLabsStyle: elevenStyle,
+            rate: activeClone.rateFactor,
+            pitch: activeClone.pitchFactor,
+          }).catch(() => null);
+          if (cloned?.blob) {
+            blob = cloned.blob;
+            label = `Voice Clone (${activeClone.name} · ${activeClone.f0Hz} Hz)`;
+          }
+        }
+      } else if (activeEngine === 'openai-tts') {
+        try {
+          const res = await synthesizeWithOpenAiTts({
+            text: textToSpeak.slice(0, 260),
+            voice: selectedOpenAiVoice,
+            rate: voiceSettings.rate,
+            apiKey: config.openaiApiKey,
+          });
+          blob = res.blob;
+          label = `ChatGPT Smart Voice (${selectedOpenAiVoice})${applyFxInPreview ? ' · FX Studio' : ''}`;
+        } catch {
+          fallbackNotice = 'OpenAI Key belum diisi — pratinjau dialihkan ke Edge Neural gratis.';
+        }
+      } else if (activeEngine === 'gemini-tts' && config.geminiApiKey.trim()) {
         blob = await tryGeminiFreeTts({
           apiKey: config.geminiApiKey,
           text: textToSpeak.slice(0, 260),
@@ -853,10 +928,113 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
   };
 
+  const handleSelectVoiceClone = (profile: VoiceCloneProfile) => {
+    onUpdateVoiceSettings({
+      ...voiceSettings,
+      activeVoiceCloneId: profile.id,
+      voiceCloneEq: profile.formantEq,
+      edgeVoice: profile.baseEdgeVoice,
+      geminiVoice: profile.baseGeminiVoice,
+      pitch: profile.pitchFactor,
+      rate: profile.rateFactor,
+    });
+    onUpdateConfig?.((prev) => ({
+      ...prev,
+      ttsProvider: 'voice-clone',
+    }));
+    setActiveEngine('voice-clone');
+  };
+
+  const processCloneSampleBlob = async (blob: Blob) => {
+    setIsAnalyzingClone(true);
+    try {
+      const label =
+        cloneNameInput.trim() || `Suara Kloning #${voiceClones.length + 1}`;
+      const profile =
+        cloneMode === 'elevenlabs' && effectiveElevenKey
+          ? await createElevenLabsVoiceClone({
+              apiKey: effectiveElevenKey,
+              name: label,
+              blob,
+              language: project.language,
+            })
+          : await analyzeAudioSampleForVoiceClone(blob, label, project.language);
+
+      const updated = saveVoiceClone(profile);
+      setVoiceClones(updated);
+      setCloneNameInput('');
+      handleSelectVoiceClone(profile);
+      onNotify(
+        'success',
+        `AI Voice Clone "${profile.name}" aktif (${profile.f0Hz} Hz · ${profile.genderProfile})! Formant & nada suara otomatis diterapkan.`
+      );
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal menganalisis sampel suara untuk Voice Clone.'
+      );
+    } finally {
+      setIsAnalyzingClone(false);
+    }
+  };
+
+  const handleToggleCloneSampleRecord = async () => {
+    if (isRecordingCloneSample) {
+      cloneRecorderRef.current?.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      onNotify('error', 'Browser tidak mendukung perekaman mikrofon.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      cloneChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) cloneChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setIsRecordingCloneSample(false);
+        const blob = new Blob(cloneChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        await processCloneSampleBlob(blob);
+      };
+      cloneRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecordingCloneSample(true);
+    } catch {
+      onNotify('error', 'Izin mikrofon ditolak atau tidak tersedia.');
+    }
+  };
+
+  const handleUploadCloneSample = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processCloneSampleBlob(file);
+  };
+
+  const handleDeleteClone = (id: string) => {
+    const updated = deleteVoiceClone(id);
+    setVoiceClones(updated);
+    if (voiceSettings.activeVoiceCloneId === id) {
+      const next = updated[0];
+      onUpdateVoiceSettings({
+        ...voiceSettings,
+        activeVoiceCloneId: next?.id,
+        voiceCloneEq: next?.formantEq,
+      });
+    }
+    onNotify('info', 'Profil kloning suara dihapus.');
+  };
+
   const synthesizeSceneWithEngine = async (
     scene: SceneSegment,
     idx: number,
-    engine: 'gemini-tts' | 'edge-tts' | 'elevenlabs'
+    engine: 'voice-clone' | 'openai-tts' | 'gemini-tts' | 'edge-tts' | 'elevenlabs'
   ): Promise<SceneSegment | null> => {
     if (!scene.narration.trim()) return scene;
 
@@ -866,6 +1044,62 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     const activeElevenVoice = isHostB ? hostBElevenVoice : selectedElevenVoice;
     const activeRate = isHostB ? voiceSettings.dialogueHostB?.rate ?? voiceSettings.rate : voiceSettings.rate;
     const activePitch = isHostB ? voiceSettings.dialogueHostB?.pitch ?? voiceSettings.pitch : voiceSettings.pitch;
+
+    if (engine === 'voice-clone') {
+      const synth = await synthesizeFreeSpeechBlob({
+        text: scene.narration,
+        language: project.language,
+        ttsProvider: 'voice-clone',
+        voiceCloneProfile: activeClone,
+        geminiApiKey: config.geminiApiKey,
+        geminiVoice: activeGeminiVoice,
+        elevenLabsApiKey: effectiveElevenKey,
+        elevenLabsModel: config.elevenLabsModel,
+        elevenLabsVoiceId: activeElevenVoice,
+        elevenLabsStability: elevenStability,
+        elevenLabsSimilarity: elevenSimilarity,
+        elevenLabsStyle: elevenStyle,
+        edgeVoice: activeEdgeVoice,
+        rate: activeClone?.rateFactor ?? activeRate,
+        pitch: activeClone?.pitchFactor ?? activePitch,
+        requireBakeableAudio: true,
+      });
+      if (synth) {
+        const dataUrl = await blobToDataUrl(synth.blob);
+        const dur = await readAudioDuration(dataUrl);
+        return {
+          ...scene,
+          audioDataUrl: dataUrl,
+          audioFileName: `narasi-${idx + 1}-clone.${synth.ext}`,
+          audioDurationSec: dur,
+          durationSec: Math.max(2, Math.ceil(dur)),
+          audioSource: 'voice-clone',
+        };
+      }
+    }
+
+    if (engine === 'openai-tts') {
+      try {
+        const res = await synthesizeWithOpenAiTts({
+          text: scene.narration,
+          voice: selectedOpenAiVoice,
+          rate: activeRate,
+          apiKey: config.openaiApiKey,
+        });
+        const dataUrl = await blobToDataUrl(res.blob);
+        const dur = await readAudioDuration(dataUrl);
+        return {
+          ...scene,
+          audioDataUrl: dataUrl,
+          audioFileName: `narasi-${idx + 1}-chatgpt-${selectedOpenAiVoice}.mp3`,
+          audioDurationSec: dur,
+          durationSec: Math.max(2, Math.ceil(dur)),
+          audioSource: 'openai-tts',
+        };
+      } catch {
+        // Fallback smoothly to Edge Neural TTS below
+      }
+    }
 
     if (engine === 'gemini-tts') {
       if (config.geminiApiKey.trim()) {
@@ -960,10 +1194,20 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
   };
 
+  const getEngineDisplayName = (
+    engine: 'voice-clone' | 'openai-tts' | 'gemini-tts' | 'edge-tts' | 'elevenlabs'
+  ): string => {
+    if (engine === 'voice-clone') return 'AI Voice Clone';
+    if (engine === 'openai-tts') return 'ChatGPT Smart Voice';
+    if (engine === 'elevenlabs') return 'ElevenLabs AI';
+    if (engine === 'gemini-tts') return 'Gemini AI TTS';
+    return 'Edge TTS Neural';
+  };
+
   const handleGenerateSingleEngineVoice = async (
     scene: SceneSegment,
     idx: number,
-    engine: 'gemini-tts' | 'edge-tts' | 'elevenlabs'
+    engine: 'voice-clone' | 'openai-tts' | 'gemini-tts' | 'edge-tts' | 'elevenlabs'
   ) => {
     if (!scene.narration.trim()) {
       onNotify('warning', 'Narasi segmen masih kosong.');
@@ -977,15 +1221,9 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         ...prev,
         scenes: prev.scenes.map((s) => (s.id === scene.id ? updated : s)),
       }));
-      const engineLabel =
-        engine === 'elevenlabs'
-          ? 'ElevenLabs AI'
-          : engine === 'gemini-tts'
-          ? 'Gemini AI TTS'
-          : 'Edge TTS Neural';
       onNotify(
         'success',
-        `Suara natural ${engineLabel} terpasang pada "${scene.title}".`
+        `Suara natural ${getEngineDisplayName(engine)} terpasang pada "${scene.title}".`
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal membuat audio narasi.');
@@ -994,17 +1232,14 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
   };
 
-  const handleGenerateAllWithEngine = async (engine: 'gemini-tts' | 'edge-tts' | 'elevenlabs') => {
+  const handleGenerateAllWithEngine = async (
+    engine: 'voice-clone' | 'openai-tts' | 'gemini-tts' | 'edge-tts' | 'elevenlabs'
+  ) => {
     if (project.scenes.length === 0) return;
     setIsGeneratingAllVoice(true);
     let successCount = 0;
     let firstError = '';
-    const engineLabel =
-      engine === 'elevenlabs'
-        ? 'ElevenLabs AI'
-        : engine === 'gemini-tts'
-        ? 'Gemini AI TTS'
-        : 'Edge TTS Neural';
+    const engineLabel = getEngineDisplayName(engine);
     try {
       const updatedScenes: SceneSegment[] = [...project.scenes];
       for (let i = 0; i < updatedScenes.length; i++) {
@@ -1151,8 +1386,12 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   };
 
   const attachedCount = project.scenes.filter((s) => Boolean(s.audioDataUrl)).length;
-  const activePerSceneEngine: 'gemini-tts' | 'edge-tts' | 'elevenlabs' =
-    activeEngine === 'elevenlabs'
+  const activePerSceneEngine: 'voice-clone' | 'openai-tts' | 'gemini-tts' | 'edge-tts' | 'elevenlabs' =
+    activeEngine === 'voice-clone'
+      ? 'voice-clone'
+      : activeEngine === 'openai-tts'
+      ? 'openai-tts'
+      : activeEngine === 'elevenlabs'
       ? 'elevenlabs'
       : activeEngine === 'gemini-tts'
       ? 'gemini-tts'
@@ -1166,9 +1405,11 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
-          <p className="text-xs font-medium text-[#9AA4B2]">Tahap 02 · Studio Voiceover &amp; Neural TTS 2026</p>
+          <p className="text-xs font-medium text-[#9AA4B2]">
+            Tahap 02 · Studio Voiceover, Voice Cloning &amp; Suara Pintar 2026
+          </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-            Suara Narasi AI Natural (Gemini 3.8, ElevenLabs &amp; Edge Neural)
+            AI Voice Cloning, ChatGPT Smart Voice, Gemini &amp; Edge Neural
           </h1>
         </div>
         <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
@@ -1176,7 +1417,13 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           <span aria-hidden="true">·</span>
           <span>
             Mesin aktif:{' '}
-            {activeEngine === 'gemini-tts'
+            {activeEngine === 'voice-clone'
+              ? activeClone
+                ? `Voice Clone (${activeClone.name})`
+                : 'AI Voice Clone'
+              : activeEngine === 'openai-tts'
+              ? `ChatGPT Voice (${selectedOpenAiVoice})`
+              : activeEngine === 'gemini-tts'
               ? 'Gemini AI TTS (Gratis)'
               : activeEngine === 'edge-tts'
               ? 'Edge Neural'
@@ -1193,6 +1440,31 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => handleSelectEngineTab('voice-clone')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeEngine === 'voice-clone'
+                  ? 'bg-[#E5484D] text-white'
+                  : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI Voice Cloning (Gratis)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectEngineTab('openai-tts')}
+              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeEngine === 'openai-tts'
+                  ? 'bg-[#E5484D] text-white'
+                  : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+              }`}
+            >
+              ChatGPT Smart Voice
+            </button>
+
+            <button
+              type="button"
               onClick={() => handleSelectEngineTab('gemini-tts')}
               className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 activeEngine === 'gemini-tts'
@@ -1200,7 +1472,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
               }`}
             >
-              Gemini AI TTS (Gratis · 100% Browser)
+              Gemini AI TTS (Gratis)
             </button>
 
             <button
@@ -1212,7 +1484,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
               }`}
             >
-              ElevenLabs AI (Ultra-Natural)
+              ElevenLabs AI
             </button>
 
             <button
@@ -1224,7 +1496,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
               }`}
             >
-              Edge TTS Neural {isStaticHost ? '(Mode Server)' : '(Gratis · Natural)'}
+              Edge Neural {isStaticHost ? '(Server)' : '(Gratis)'}
             </button>
 
             <button
@@ -1236,7 +1508,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
               }`}
             >
-              Web Speech API (Browser)
+              Web Speech
             </button>
           </div>
 
@@ -1255,7 +1527,11 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
               ) : (
                 <>
                   <AudioLines className="h-3.5 w-3.5" />
-                  {activeEngine === 'elevenlabs'
+                  {activeEngine === 'voice-clone'
+                    ? 'Generate Semua dengan Suara Clone'
+                    : activeEngine === 'openai-tts'
+                    ? 'Generate Semua ChatGPT Voice'
+                    : activeEngine === 'elevenlabs'
                     ? 'Generate Semua Suara ElevenLabs'
                     : activeEngine === 'gemini-tts'
                     ? 'Generate Semua Suara Gemini AI (Gratis)'
@@ -1267,6 +1543,186 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         </div>
 
         {/* Engine-specific Controls */}
+        {activeEngine === 'voice-clone' && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#9AA4B2] leading-relaxed">
+              Rekam 5–15 detik suara Anda atau unggah sampel audio untuk mengekstrak frekuensi nada (<code className="font-mono-tabular">F0 Hz</code>), ritme bicara, &amp; kurva forman akustik secara <strong>100% gratis di browser</strong> — atau pakai ElevenLabs Instant Voice Cloning jika Anda memasukkan API key.
+            </p>
+
+            <div className="grid gap-4 md:grid-cols-12 items-end rounded-lg border border-white/10 bg-[#0B0E14] p-4">
+              <div className="md:col-span-4">
+                <label htmlFor="clone-name-input" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Nama Profil Suara Clone
+                </label>
+                <input
+                  id="clone-name-input"
+                  type="text"
+                  disabled={isAnalyzingClone}
+                  value={cloneNameInput}
+                  onChange={(e) => setCloneNameInput(e.target.value)}
+                  placeholder="Contoh: Suara Narator Saya"
+                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-4">
+                <label htmlFor="clone-mode-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Metode Kloning
+                </label>
+                <select
+                  id="clone-mode-select"
+                  disabled={isAnalyzingClone}
+                  value={cloneMode}
+                  onChange={(e) => setCloneMode(e.target.value as 'local-neural' | 'elevenlabs')}
+                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  <option value="local-neural">Neural Voiceprint Gratis (100% Browser)</option>
+                  <option value="elevenlabs">ElevenLabs Instant Clone (Opsional Key)</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={isAnalyzingClone}
+                  onClick={handleToggleCloneSampleRecord}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    isRecordingCloneSample
+                      ? 'border border-red-400 bg-red-500/25 text-red-100'
+                      : 'bg-[#E5484D] text-white hover:bg-[#F2555A]'
+                  } disabled:opacity-50`}
+                >
+                  {isAnalyzingClone ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : isRecordingCloneSample ? (
+                    <Square className="h-3.5 w-3.5" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5" />
+                  )}
+                  {isAnalyzingClone
+                    ? 'Menganalisis...'
+                    : isRecordingCloneSample
+                    ? 'Stop & Kloning'
+                    : 'Rekam Sampel'}
+                </button>
+
+                <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap">
+                  <Upload className="h-3.5 w-3.5 text-[#E5484D]" />
+                  Upload Audio
+                  <input
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.ogg,.m4a,.webm"
+                    disabled={isAnalyzingClone}
+                    onChange={handleUploadCloneSample}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {voiceClones.length > 0 ? (
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {voiceClones.map((clone) => {
+                  const selected = activeClone?.id === clone.id;
+                  return (
+                    <div
+                      key={clone.id}
+                      className={`rounded-lg border p-3.5 flex items-start justify-between gap-2 transition-colors ${
+                        selected
+                          ? 'border-[#E5484D] bg-[#181E2C]'
+                          : 'border-white/10 bg-[#0B0E14] hover:border-white/25'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSelectVoiceClone(clone)}
+                        className="text-left min-w-0 flex-1 space-y-1"
+                      >
+                        <p className="truncate text-xs font-semibold text-white">{clone.name}</p>
+                        <p className="font-mono-tabular text-[11px] text-[#9AA4B2]">
+                          F0 {clone.f0Hz} Hz · {clone.genderProfile} · Pace {clone.rateFactor}x
+                        </p>
+                        <p className="font-mono-tabular text-[10px] text-emerald-300">
+                          {clone.mode === 'elevenlabs' ? 'ElevenLabs Cloud Clone' : 'Neural Formant Voiceprint'}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteClone(clone.id)}
+                        aria-label={`Hapus clone ${clone.name}`}
+                        className="rounded p-1 text-red-300 hover:bg-red-500/15 shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[#6C7687]">
+                Belum ada profil suara tersimpan. Klik "Rekam Sampel" (5 detik) atau unggah file rekaman suara Anda untuk langsung membuat suara kloning pertama Anda.
+              </p>
+            )}
+          </div>
+        )}
+
+        {activeEngine === 'openai-tts' && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#9AA4B2] leading-relaxed">
+              <strong>ChatGPT Smart Voice</strong> (<code className="font-mono-tabular">gpt-4o-mini-tts</code>) menghadirkan intonasi natural bergaya ChatGPT Voice. Bila OpenAI Key belum diisi, studio otomatis tetap menghasilkan suara jernih via Edge Neural gratis.
+            </p>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="openai-voice-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Karakter Suara ChatGPT / OpenAI
+                </label>
+                <select
+                  id="openai-voice-select"
+                  value={selectedOpenAiVoice}
+                  onChange={(e) => {
+                    const nextV = e.target.value;
+                    onUpdateVoiceSettings({ ...voiceSettings, openaiVoice: nextV });
+                    onUpdateConfig?.((prev) => ({ ...prev, openaiTtsVoice: nextV }));
+                  }}
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {OPENAI_TTS_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-col justify-end">
+                <span className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Status Kunci OpenAI (Opsional)
+                </span>
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2">
+                  <span
+                    className={`text-xs font-medium ${
+                      config.openaiApiKey?.trim() ? 'text-emerald-400' : 'text-sky-300'
+                    }`}
+                  >
+                    {config.openaiApiKey?.trim()
+                      ? 'OpenAI API Key Aktif'
+                      : 'Gratis (Otomatis Edge Neural jika kosong)'}
+                  </span>
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+                    >
+                      <KeyRound className="h-3 w-3 text-[#E5484D]" />
+                      Atur Key
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         {activeEngine === 'gemini-tts' && (
           <div className="space-y-4">
             <p className="text-xs text-[#9AA4B2] leading-relaxed">
@@ -1828,6 +2284,10 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
             <span className="text-xs font-mono-tabular text-[#9AA4B2]">
               {isPlayingPreview && previewStatusLabel
                 ? previewStatusLabel
+                : activeEngine === 'voice-clone'
+                ? `Voice Clone · ${activeClone?.name || 'Belum ada sampel'}`
+                : activeEngine === 'openai-tts'
+                ? `ChatGPT Voice · ${selectedOpenAiVoice}`
                 : activeEngine === 'gemini-tts'
                 ? `Gemini AI · ${selectedGeminiVoice}`
                 : activeEngine === 'elevenlabs'
@@ -2250,7 +2710,11 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/50 bg-[#E5484D]/15 px-3 py-2 text-xs font-semibold text-white hover:bg-[#E5484D]/30 disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     {isSynth ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-[#E5484D]" />}
-                    {activePerSceneEngine === 'elevenlabs'
+                    {activePerSceneEngine === 'voice-clone'
+                      ? 'Generate Voice Clone'
+                      : activePerSceneEngine === 'openai-tts'
+                      ? 'Generate ChatGPT Voice'
+                      : activePerSceneEngine === 'elevenlabs'
                       ? 'Generate ElevenLabs'
                       : activePerSceneEngine === 'gemini-tts'
                       ? 'Generate Gemini TTS'

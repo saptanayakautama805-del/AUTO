@@ -17,6 +17,8 @@ import { Stage5YouTube } from './components/Stage5YouTube';
 import { VideoClipperView } from './components/VideoClipperView';
 import { connectYouTubeAccount, disconnectYouTubeAccount } from './services/youtubeClient';
 import { normalizeFreeGeminiModel } from './services/geminiClient';
+import { buildSocialKitsFallback } from './services/multiAiClient';
+import { loadVoiceClones } from './services/voiceCloneClient';
 import {
   deleteProjectAssetsFromVault,
   hydrateProjectMediaFromVault,
@@ -85,6 +87,12 @@ function createProjectId(): string {
 const DEFAULT_CONFIG: StudioConfig = {
   geminiApiKey: '',
   geminiModel: 'gemini-4-hydrogen',
+  aiProvider: 'auto',
+  openaiApiKey: '',
+  openaiModel: 'gpt-4o-mini',
+  claudeApiKey: '',
+  claudeModel: 'claude-sonnet-4-20250514',
+  openaiTtsVoice: 'coral',
   googleClientId: '',
   ttsProvider: 'edge-tts',
   elevenLabsApiKey: '',
@@ -271,11 +279,35 @@ function loadInitialConfig(email?: string): StudioConfig {
       parsed.elevenLabsModel === 'eleven_flash_v2_5' || parsed.elevenLabsModel === 'eleven_turbo_v2_5'
         ? parsed.elevenLabsModel
         : 'eleven_multilingual_v2';
+    const validAiProvider =
+      parsed.aiProvider === 'gemini' ||
+      parsed.aiProvider === 'openai' ||
+      parsed.aiProvider === 'claude' ||
+      parsed.aiProvider === 'free-ai'
+        ? parsed.aiProvider
+        : 'auto';
+    const validTtsProvider: StudioConfig['ttsProvider'] =
+      parsed.ttsProvider === 'edge-tts' ||
+      parsed.ttsProvider === 'voice-clone' ||
+      parsed.ttsProvider === 'openai-tts' ||
+      parsed.ttsProvider === 'elevenlabs' ||
+      parsed.ttsProvider === 'webspeech' ||
+      parsed.ttsProvider === 'gemini-tts' ||
+      parsed.ttsProvider === 'voicerss' ||
+      parsed.ttsProvider === 'huggingface'
+        ? parsed.ttsProvider
+        : 'edge-tts';
     return {
       geminiApiKey: String(parsed.geminiApiKey || ''),
       geminiModel: normalizeFreeGeminiModel(String(parsed.geminiModel || DEFAULT_CONFIG.geminiModel)),
+      aiProvider: validAiProvider,
+      openaiApiKey: String(parsed.openaiApiKey || ''),
+      openaiModel: String(parsed.openaiModel || 'gpt-4o-mini'),
+      claudeApiKey: String(parsed.claudeApiKey || ''),
+      claudeModel: String(parsed.claudeModel || 'claude-sonnet-4-20250514'),
+      openaiTtsVoice: String(parsed.openaiTtsVoice || 'coral'),
       googleClientId: String(parsed.googleClientId || knownClientId || ''),
-      ttsProvider: parsed.ttsProvider || 'edge-tts',
+      ttsProvider: validTtsProvider,
       elevenLabsApiKey: migratedEleven,
       elevenLabsModel: validModel,
       externalTtsApiKey: cleanExternal,
@@ -395,28 +427,35 @@ export default function App() {
     const p = loadInitialProject(s?.email);
     return loadProjectHistory(s?.email, p);
   });
-  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>({
-    voiceURI: '',
-    rate: 1.0,
-    pitch: 1.0,
-    geminiVoice: 'Kore',
-    elevenLabsStability: 0.45,
-    elevenLabsSimilarity: 0.78,
-    elevenLabsStyle: 0.32,
-    dialogueHostB: {
-      geminiVoice: 'Puck',
-      edgeVoice: 'id-ID-ArdiNeural',
-      elevenLabsVoiceId: 'TxGEqnHWrfWFTfGW9XjX',
-      rate: 1.02,
-      pitch: 0.98,
-    },
-    reverbPreset: 'studio',
-    reverbMix: 0.14,
-    autoDucking: true,
-    duckingDepth: 0.65,
-    voiceEqPreset: 'broadcast',
-    bgmVolume: 1.0,
-    transitionSfx: true,
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => {
+    const savedClones = loadVoiceClones();
+    const firstClone = savedClones[0];
+    return {
+      voiceURI: '',
+      rate: 1.0,
+      pitch: 1.0,
+      geminiVoice: 'Kore',
+      openaiVoice: 'coral',
+      activeVoiceCloneId: firstClone?.id,
+      voiceCloneEq: firstClone?.formantEq,
+      elevenLabsStability: 0.45,
+      elevenLabsSimilarity: 0.78,
+      elevenLabsStyle: 0.32,
+      dialogueHostB: {
+        geminiVoice: 'Puck',
+        edgeVoice: 'id-ID-ArdiNeural',
+        elevenLabsVoiceId: 'TxGEqnHWrfWFTfGW9XjX',
+        rate: 1.02,
+        pitch: 0.98,
+      },
+      reverbPreset: 'studio',
+      reverbMix: 0.14,
+      autoDucking: true,
+      duckingDepth: 0.65,
+      voiceEqPreset: 'broadcast',
+      bgmVolume: 1.0,
+      transitionSfx: true,
+    };
   });
   const [renderResult, setRenderResult] = useState<RenderResult | null>(null);
   const [seo, setSeo] = useState<SeoPackage>({
@@ -823,19 +862,29 @@ export default function App() {
         },
       ],
     }));
+    const clipHashtags =
+      clip.hashtags && clip.hashtags.length > 0
+        ? clip.hashtags
+        : ['#Shorts', '#FYP', '#Viral', '#Highlights'];
     setSeo({
       title: clip.title.slice(0, 95),
       description: `${clip.hookOverlay}${clip.transcript ? `\n\n${clip.transcript}` : ''}\n\nPotongan momen viral #${clip.rank} (Skor FYP ${clip.viralScore}/100).\nSubscribe untuk potongan klip menarik berikutnya!`,
       timestampsText: '00:00 Momen Viral',
       tags: Array.from(new Set(['shorts', 'fyp', 'viral clip', 'highlights', ...tagsFromHash])),
-      hashtags:
-        clip.hashtags && clip.hashtags.length > 0
-          ? clip.hashtags
-          : ['#Shorts', '#FYP', '#Viral', '#Highlights'],
+      hashtags: clipHashtags,
       thumbnailPrompt: `High-contrast YouTube thumbnail for "${clip.title}"`,
+      socialKits: buildSocialKitsFallback({
+        topic: clip.title,
+        title: clip.title,
+        hookHeadline: clip.hookOverlay,
+        narrationSample: clip.transcript,
+        hashtags: clipHashtags,
+        aspectRatio: '9:16',
+        language: project.language,
+      }),
     });
     setViewMode('export');
-    notify('success', `Klip "${clip.title}" siap disimpan atau di-push ke YouTube!`);
+    notify('success', `Klip "${clip.title}" siap disimpan atau di-push ke YouTube, TikTok, IG & FB!`);
   };
 
   const noticeStyles: Record<NoticeBanner['type'], string> = {
@@ -1106,6 +1155,8 @@ export default function App() {
             voiceSettings={voiceSettings}
             recentProjects={projectHistory}
             onUpdateProject={setProject}
+            onUpdateConfig={setConfig}
+            onUpdateVoiceSettings={setVoiceSettings}
             onSetRenderResult={setRenderResult}
             onUpdateSeo={setSeo}
             onCompleteToExport={() => setViewMode('export')}
@@ -1145,6 +1196,7 @@ export default function App() {
         {viewMode === 'export' && (
           <FinalExportHub
             project={project}
+            config={config}
             renderResult={renderResult}
             seo={seo}
             youtubeToken={youtubeToken}
@@ -1198,6 +1250,7 @@ export default function App() {
               <Stage1Script
                 project={project}
                 config={config}
+                onUpdateConfig={setConfig}
                 onUpdateProject={setProject}
                 onOpenSettings={() => openIntegrations('ai')}
                 onNotify={notify}

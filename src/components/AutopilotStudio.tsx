@@ -20,16 +20,18 @@ import {
 } from 'lucide-react';
 import { convertVideoBlobToMp4Best } from '../services/browserFfmpeg';
 import {
-  buildLocalSeoFallback,
   buildLocalVisualPromptsFallback,
   buildViralTemplateFallback,
-  generateScriptWithGemini,
-  generateVisualPromptsWithGemini,
-  generateYouTubeSeoWithGemini,
 } from '../services/geminiClient';
+import {
+  AI_PROVIDER_OPTIONS,
+  generateScriptWithBestAi,
+  generateSeoAndSocialKitsWithBestAi,
+  generateVisualPromptsWithBestAi,
+} from '../services/multiAiClient';
+import { loadVoiceClones } from '../services/voiceCloneClient';
 import { optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import {
-  AccurateMediaItem,
   downloadMediaItemForCanvas,
   fetchTopicRealImages,
   KnowledgeBrief,
@@ -44,6 +46,7 @@ import {
   renderVideoInBrowser,
 } from '../services/videoRenderer';
 import {
+  AiProvider,
   AspectRatio,
   ColorGradePreset,
   MusicMood,
@@ -64,6 +67,8 @@ interface AutopilotStudioProps {
   config: StudioConfig;
   voiceSettings?: VoiceSettings;
   recentProjects?: SavedProjectRecord[];
+  onUpdateConfig?: (updater: (prev: StudioConfig) => StudioConfig) => void;
+  onUpdateVoiceSettings?: (next: VoiceSettings) => void;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onSetRenderResult: (res: RenderResult | null) => void;
   onUpdateSeo: (seo: SeoPackage) => void;
@@ -265,6 +270,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   config,
   voiceSettings,
   recentProjects = [],
+  onUpdateConfig,
+  onUpdateVoiceSettings: _onUpdateVoiceSettings,
   onUpdateProject,
   onSetRenderResult,
   onUpdateSeo,
@@ -404,28 +411,25 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     }
 
     setStepStatus({ research: 'running', script: 'idle', voice: 'idle', visual: 'idle', render: 'idle' });
-    setActiveLog('Mengobservasi fakta & referensi dari Google, Bing, DuckDuckGo, Wikipedia & jurnal...');
+    setActiveLog('Mengobservasi fakta & konsensus Multi-AI (Google, Wikidata, arXiv, Wikimedia & AI Global)...');
     let knowledge: KnowledgeBrief | undefined;
-    let wikiImages: string[] = [];
-    let accurateMediaPool: AccurateMediaItem[] = [];
     try {
-      const [kb, imgs, mediaMatches] = await Promise.all([
-        workingProject.sourceTextContext?.trim()
-          ? Promise.resolve(undefined)
-          : researchTopicKnowledge(cleanTopic, workingProject.language, config.geminiApiKey),
-        fetchTopicRealImages(cleanTopic),
-        searchAccurateMediaForScene(cleanTopic, workingProject.aspectRatio, true).catch(() => []),
-      ]);
-      knowledge = kb;
-      wikiImages = imgs;
-      accurateMediaPool = mediaMatches;
+      knowledge = workingProject.sourceTextContext?.trim()
+        ? undefined
+        : await researchTopicKnowledge(cleanTopic, workingProject.language, config.geminiApiKey, {
+            aiProvider: config.aiProvider || 'auto',
+            openaiApiKey: config.openaiApiKey,
+            claudeApiKey: config.claudeApiKey,
+          });
     } catch {
       knowledge = undefined;
     }
     if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
 
     setStepStatus({ research: 'done', script: 'running', voice: 'idle', visual: 'idle', render: 'idle' });
-    setActiveLog('Menyusun naskah berbasis fakta + hook 3 detik, judul high-CTR, dan CTA...');
+    const aiLabel =
+      AI_PROVIDER_OPTIONS.find((p) => p.id === (config.aiProvider || 'auto'))?.label || 'Multi-AI';
+    setActiveLog(`Menyusun naskah fakta (${aiLabel}) + hook 3 detik, keyword visual tiap adegan, & CTA viral...`);
 
     const seriesContext = workingProject.seriesName?.trim()
       ? {
@@ -443,60 +447,32 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         }
       : undefined;
 
-    if (config.geminiApiKey.trim()) {
-      try {
-        const generated = await generateScriptWithGemini({
-          apiKey: config.geminiApiKey,
-          model: config.geminiModel,
-          topic: cleanTopic,
-          aspectRatio: workingProject.aspectRatio,
-          targetDurationSec: workingProject.targetDurationSec,
-          tone: workingProject.tone,
-          language: workingProject.language,
-          knowledge,
-          seriesContext,
-          dialogueMode: Boolean(workingProject.dialogueMode),
-          sourceContent,
-        });
-        workingProject = {
-          ...workingProject,
-          titleOptions: generated.titleOptions,
-          selectedTitle: generated.titleOptions[0] || cleanTopic,
-          hookHeadline: generated.hookHeadline,
-          thumbnailText: generated.thumbnailText,
-          ctaText: generated.ctaText,
-          knowledgeSummary: generated.knowledgeSummary,
-          references: generated.references,
-          researchObservation: generated.researchObservation || knowledge?.observation,
-          scenes: generated.scenes,
-        };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gemini gagal';
-        onNotify('warning', `${msg} — memakai generator riset lokal gratis.`);
-        const fallback = buildViralTemplateFallback({
-          topic: cleanTopic,
-          aspectRatio: workingProject.aspectRatio,
-          targetDurationSec: workingProject.targetDurationSec,
-          language: workingProject.language,
-          knowledge,
-          seriesContext,
-          dialogueMode: Boolean(workingProject.dialogueMode),
-          sourceContent,
-        });
-        workingProject = {
-          ...workingProject,
-          titleOptions: fallback.titleOptions,
-          selectedTitle: fallback.titleOptions[0] || cleanTopic,
-          hookHeadline: fallback.hookHeadline,
-          thumbnailText: fallback.thumbnailText,
-          ctaText: fallback.ctaText,
-          knowledgeSummary: fallback.knowledgeSummary,
-          references: fallback.references,
-          researchObservation: fallback.researchObservation || knowledge?.observation,
-          scenes: fallback.scenes,
-        };
-      }
-    } else {
+    try {
+      const generated = await generateScriptWithBestAi({
+        config,
+        topic: cleanTopic,
+        aspectRatio: workingProject.aspectRatio,
+        targetDurationSec: workingProject.targetDurationSec,
+        tone: workingProject.tone,
+        language: workingProject.language,
+        knowledge,
+        seriesContext,
+        dialogueMode: Boolean(workingProject.dialogueMode),
+        sourceContent,
+      });
+      workingProject = {
+        ...workingProject,
+        titleOptions: generated.titleOptions,
+        selectedTitle: generated.titleOptions[0] || cleanTopic,
+        hookHeadline: generated.hookHeadline,
+        thumbnailText: generated.thumbnailText,
+        ctaText: generated.ctaText,
+        knowledgeSummary: generated.knowledgeSummary,
+        references: generated.references,
+        researchObservation: generated.researchObservation || knowledge?.observation,
+        scenes: generated.scenes,
+      };
+    } catch {
       const fallback = buildViralTemplateFallback({
         topic: cleanTopic,
         aspectRatio: workingProject.aspectRatio,
@@ -527,8 +503,22 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     onUpdateProject(() => workingProject);
     setStepStatus({ research: 'done', script: 'done', voice: 'running', visual: 'idle', render: 'idle' });
 
-    // STEP 2: AI VOICEOVER
-    setActiveLog('Menghasilkan suara narator AI gratis & memangkas jeda kosong...');
+    // STEP 2: AI VOICEOVER & VOICE CLONING
+    const savedClones = loadVoiceClones();
+    const activeClone =
+      savedClones.find((c) => c.id === voiceSettings?.activeVoiceCloneId) || savedClones[0] || null;
+    const effectiveVoiceCloneEq =
+      config.ttsProvider === 'voice-clone' && activeClone
+        ? activeClone.formantEq
+        : voiceSettings?.voiceCloneEq;
+
+    setActiveLog(
+      config.ttsProvider === 'voice-clone' && activeClone
+        ? `Menghasilkan suara kloning "${activeClone.name}" (${activeClone.f0Hz} Hz) & memangkas jeda...`
+        : config.ttsProvider === 'openai-tts'
+        ? `Menghasilkan ChatGPT Smart Voice (${voiceSettings?.openaiVoice || config.openaiTtsVoice || 'coral'})...`
+        : 'Menghasilkan suara narator AI gratis & memangkas jeda kosong...'
+    );
     const voicedScenes: SceneSegment[] = [];
     for (let i = 0; i < workingProject.scenes.length; i++) {
       if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
@@ -547,6 +537,9 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         geminiApiKey: config.geminiApiKey,
         geminiVoice: isHostB ? hostB?.geminiVoice || 'Puck' : voiceSettings?.geminiVoice,
         ttsProvider: config.ttsProvider,
+        openaiApiKey: config.openaiApiKey,
+        openaiVoice: voiceSettings?.openaiVoice || config.openaiTtsVoice || 'coral',
+        voiceCloneProfile: config.ttsProvider === 'voice-clone' ? activeClone : null,
         elevenLabsApiKey: config.elevenLabsApiKey,
         elevenLabsModel: config.elevenLabsModel,
         externalTtsApiKey: config.externalTtsApiKey,
@@ -566,28 +559,29 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     onUpdateProject(() => workingProject);
     setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'running', render: 'idle' });
 
-    // STEP 3: VISUAL PROMPTS, DATA-DRIVEN MEDIA & HIGH-CTR THUMBNAIL
-    setActiveLog('Membuat prompt visual & mencocokkan media adegan akurat...');
-    if (config.geminiApiKey.trim()) {
-      try {
-        const prompts = await generateVisualPromptsWithGemini({
-          apiKey: config.geminiApiKey,
-          model: config.geminiModel,
-          topic: cleanTopic,
-          aspectRatio: workingProject.aspectRatio,
-          visualStyle: workingProject.visualStyle,
-          scenes: workingProject.scenes,
-        });
-        workingProject = {
-          ...workingProject,
-          scenes: workingProject.scenes.map((s, idx) => {
-            const hit = prompts.find((p) => p.id === s.id) ?? prompts[idx];
-            return hit?.visualPrompt ? { ...s, visualPrompt: hit.visualPrompt } : s;
-          }),
-        };
-      } catch {
-        // Fallback below
-      }
+    // STEP 3: PER-SCENE TOPIC-ACCURATE VISUAL PROMPTS, MEDIA MATCHING & HIGH-CTR THUMBNAIL
+    setActiveLog('Menyusun kata kunci visual bahasa Inggris & mencocokkan adegan 1-per-1 agar 100% nyambung...');
+    try {
+      const prompts = await generateVisualPromptsWithBestAi({
+        config,
+        topic: cleanTopic,
+        aspectRatio: workingProject.aspectRatio,
+        visualStyle: workingProject.visualStyle,
+        scenes: workingProject.scenes,
+      });
+      workingProject = {
+        ...workingProject,
+        scenes: workingProject.scenes.map((s, idx) => {
+          const hit = prompts.find((p) => p.id === s.id) ?? prompts[idx];
+          return {
+            ...s,
+            visualPrompt: hit?.visualPrompt || s.visualPrompt,
+            visualSearchQuery: hit?.visualSearchQuery || s.visualSearchQuery,
+          };
+        }),
+      };
+    } catch {
+      // Fallback below
     }
     if (workingProject.scenes.some((s) => !s.visualPrompt?.trim())) {
       const localPrompts = buildLocalVisualPromptsFallback({
@@ -606,86 +600,136 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       };
     }
 
-    setActiveLog(`Menyiapkan visual & footage nyata untuk ${workingProject.scenes.length} adegan...`);
+    setActiveLog(`Mencari footage & gambar spesifik untuk ${workingProject.scenes.length} adegan...`);
     const visualScenes: SceneSegment[] = [...workingProject.scenes];
-    for (let i = 0; i < visualScenes.length; i += 2) {
+    const usedMediaUrls = new Set<string>();
+    const fallbackWikiImagesPromise = fetchTopicRealImages(
+      visualScenes[0]?.visualSearchQuery || cleanTopic
+    ).catch(() => [] as string[]);
+
+    for (let i = 0; i < visualScenes.length; i++) {
       if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
-      const batchIndices = [i, i + 1].filter((idx) => idx < visualScenes.length);
-      await Promise.all(
-        batchIndices.map(async (idx) => {
-          const sc = visualScenes[idx];
-          if (sc.videoDataUrl || (sc.imageDataUrl && sc.imageSource !== 'canvas-card')) {
-            return;
-          }
-          const promptText =
-            sc.visualPrompt ||
-            `${workingProject.visualStyle} cinematic scene representing ${cleanTopic}, ${sc.visualHint || sc.title}`;
+      const sc = visualScenes[i];
+      if (sc.videoDataUrl || (sc.imageDataUrl && sc.imageSource !== 'canvas-card')) {
+        continue;
+      }
 
-          const preferRealMedia =
-            visualSourceMode === 'factual-media' ||
-            (accurateMediaPool.length > 0 && idx % 2 === 1);
+      const sceneSearchQuery = (
+        sc.visualSearchQuery ||
+        sc.visualHint ||
+        sc.title ||
+        cleanTopic
+      ).trim();
+      const promptText =
+        sc.visualPrompt ||
+        `${workingProject.visualStyle} scene clearly depicting ${sceneSearchQuery} about ${cleanTopic}`;
 
-          if (preferRealMedia && accurateMediaPool.length > 0) {
-            const candidate = accurateMediaPool[idx % accurateMediaPool.length];
-            const downloaded = await downloadMediaItemForCanvas(candidate).catch(() => null);
-            if (downloaded?.dataUrl) {
-              if (downloaded.mediaType === 'video') {
-                visualScenes[idx] = {
-                  ...sc,
-                  visualPrompt: promptText,
-                  videoDataUrl: downloaded.dataUrl,
-                  videoBlob: downloaded.blob,
-                  videoFileName: `${candidate.source}: ${candidate.title}`,
-                  imageSource: 'uploaded',
-                };
-              } else {
-                visualScenes[idx] = {
-                  ...sc,
-                  visualPrompt: promptText,
-                  imageDataUrl: downloaded.dataUrl,
-                  imageSource: 'uploaded',
-                };
-              }
-              return;
+      const preferRealMedia =
+        visualSourceMode === 'factual-media' || i % 2 === 1;
+
+      if (preferRealMedia) {
+        const sceneMatches = await searchAccurateMediaForScene(
+          sceneSearchQuery,
+          workingProject.aspectRatio,
+          true,
+          cleanTopic
+        ).catch(() => []);
+        const freshCandidate =
+          sceneMatches.find((m) => !usedMediaUrls.has(m.url)) || sceneMatches[0];
+        if (freshCandidate) {
+          usedMediaUrls.add(freshCandidate.url);
+          const downloaded = await downloadMediaItemForCanvas(freshCandidate).catch(() => null);
+          if (downloaded?.dataUrl) {
+            if (downloaded.mediaType === 'video') {
+              visualScenes[i] = {
+                ...sc,
+                visualPrompt: promptText,
+                visualSearchQuery: sceneSearchQuery,
+                videoDataUrl: downloaded.dataUrl,
+                videoBlob: downloaded.blob,
+                videoFileName: `${freshCandidate.source}: ${freshCandidate.title}`,
+                imageSource: 'uploaded',
+              };
+            } else {
+              visualScenes[i] = {
+                ...sc,
+                visualPrompt: promptText,
+                visualSearchQuery: sceneSearchQuery,
+                imageDataUrl: downloaded.dataUrl,
+                imageSource: 'uploaded',
+              };
             }
+            continue;
           }
+        }
+      }
 
-          const openImg = await fetchFreeOpenImage(
-            promptText,
-            workingProject.aspectRatio,
-            workingProject.visualStyle
-          );
-          if (openImg) {
-            visualScenes[idx] = {
-              ...sc,
-              visualPrompt: promptText,
-              imageDataUrl: openImg,
-              imageSource: 'pollinations',
-            };
-            return;
-          }
-          if (wikiImages.length > 0) {
-            const wikiPhoto = wikiImages[idx % wikiImages.length];
-            visualScenes[idx] = {
-              ...sc,
-              visualPrompt: promptText,
-              imageDataUrl: wikiPhoto,
-              imageSource: 'pollinations',
-            };
-            return;
-          }
-          const offlineCard = generateOfflineCanvasCard(sc, idx, workingProject.aspectRatio);
-          visualScenes[idx] = {
-            ...sc,
-            visualPrompt: promptText,
-            imageDataUrl: offlineCard,
-            imageSource: 'canvas-card',
-          };
-        })
+      const openImg = await fetchFreeOpenImage(
+        promptText,
+        workingProject.aspectRatio,
+        workingProject.visualStyle
       );
+      if (openImg) {
+        visualScenes[i] = {
+          ...sc,
+          visualPrompt: promptText,
+          visualSearchQuery: sceneSearchQuery,
+          imageDataUrl: openImg,
+          imageSource: 'pollinations',
+        };
+        continue;
+      }
+
+      // Secondary factual media try if AI image server timed out
+      if (!preferRealMedia) {
+        const fallbackMatches = await searchAccurateMediaForScene(
+          sceneSearchQuery,
+          workingProject.aspectRatio,
+          false,
+          cleanTopic
+        ).catch(() => []);
+        const freshFallback =
+          fallbackMatches.find((m) => !usedMediaUrls.has(m.url)) || fallbackMatches[0];
+        if (freshFallback) {
+          usedMediaUrls.add(freshFallback.url);
+          const downloaded = await downloadMediaItemForCanvas(freshFallback).catch(() => null);
+          if (downloaded?.dataUrl) {
+            visualScenes[i] = {
+              ...sc,
+              visualPrompt: promptText,
+              visualSearchQuery: sceneSearchQuery,
+              imageDataUrl: downloaded.dataUrl,
+              imageSource: 'uploaded',
+            };
+            continue;
+          }
+        }
+      }
+
+      const wikiImages = await fallbackWikiImagesPromise;
+      if (wikiImages.length > 0) {
+        const wikiPhoto = wikiImages[i % wikiImages.length];
+        visualScenes[i] = {
+          ...sc,
+          visualPrompt: promptText,
+          visualSearchQuery: sceneSearchQuery,
+          imageDataUrl: wikiPhoto,
+          imageSource: 'pollinations',
+        };
+        continue;
+      }
+
+      const offlineCard = generateOfflineCanvasCard(sc, i, workingProject.aspectRatio);
+      visualScenes[i] = {
+        ...sc,
+        visualPrompt: promptText,
+        visualSearchQuery: sceneSearchQuery,
+        imageDataUrl: offlineCard,
+        imageSource: 'canvas-card',
+      };
     }
 
-    setActiveLog('Merancang Thumbnail high-CTR...');
+    setActiveLog('Merancang Thumbnail high-CTR & Kit Viral (YouTube, TikTok, IG Reels, FB)...');
     const thumbUrl = await generateHighCtrThumbnail({
       aspectRatio: workingProject.aspectRatio,
       thumbnailText: workingProject.thumbnailText,
@@ -700,38 +744,16 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     };
     onUpdateProject(() => workingProject);
 
-    let seoPkg: SeoPackage;
-    if (config.geminiApiKey.trim()) {
-      try {
-        seoPkg = await generateYouTubeSeoWithGemini({
-          apiKey: config.geminiApiKey,
-          model: config.geminiModel,
-          topic: cleanTopic,
-          selectedTitle: workingProject.selectedTitle,
-          aspectRatio: workingProject.aspectRatio,
-          language: workingProject.language,
-          scenes: workingProject.scenes,
-        });
-      } catch {
-        seoPkg = buildLocalSeoFallback({
-          topic: cleanTopic,
-          selectedTitle: workingProject.selectedTitle,
-          aspectRatio: workingProject.aspectRatio,
-          language: workingProject.language,
-          scenes: workingProject.scenes,
-          references: workingProject.references,
-        });
-      }
-    } else {
-      seoPkg = buildLocalSeoFallback({
-        topic: cleanTopic,
-        selectedTitle: workingProject.selectedTitle,
-        aspectRatio: workingProject.aspectRatio,
-        language: workingProject.language,
-        scenes: workingProject.scenes,
-        references: workingProject.references,
-      });
-    }
+    const seoPkg = await generateSeoAndSocialKitsWithBestAi({
+      config,
+      topic: cleanTopic,
+      selectedTitle: workingProject.selectedTitle,
+      aspectRatio: workingProject.aspectRatio,
+      language: workingProject.language,
+      hookHeadline: workingProject.hookHeadline,
+      scenes: workingProject.scenes,
+      references: workingProject.references,
+    });
     onUpdateSeo(seoPkg);
 
     setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'done', render: 'running' });
@@ -768,15 +790,16 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         customBgmName: workingProject.customBgmName,
         hookHeadline: workingProject.hookHeadline,
         ctaText: workingProject.ctaText,
-        audioFx: voiceSettings
+        audioFx: voiceSettings || effectiveVoiceCloneEq
           ? {
-              reverbPreset: voiceSettings.reverbPreset,
-              reverbMix: voiceSettings.reverbMix,
-              autoDucking: voiceSettings.autoDucking,
-              duckingDepth: voiceSettings.duckingDepth,
-              voiceEqPreset: voiceSettings.voiceEqPreset,
-              bgmVolume: voiceSettings.bgmVolume,
-              transitionSfx: voiceSettings.transitionSfx,
+              reverbPreset: voiceSettings?.reverbPreset,
+              reverbMix: voiceSettings?.reverbMix,
+              autoDucking: voiceSettings?.autoDucking,
+              duckingDepth: voiceSettings?.duckingDepth,
+              voiceEqPreset: voiceSettings?.voiceEqPreset,
+              bgmVolume: voiceSettings?.bgmVolume,
+              transitionSfx: voiceSettings?.transitionSfx,
+              voiceCloneEq: effectiveVoiceCloneEq,
             }
           : undefined,
       },
@@ -989,12 +1012,17 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   };
 
   const pipelineSteps: Array<{ key: PipelineStepKey; title: string; subtitle: string }> = [
-    { key: 'research', title: '00. Observasi Multi-Search Dunia', subtitle: 'Google, Bing, DuckDuckGo, Wikipedia & Jurnal Ilmiah' },
-    { key: 'script', title: '01. Ide, Hook 3s & Naskah Akurat', subtitle: 'Fakta terverifikasi + judul high-CTR' },
-    { key: 'voice', title: '02. Voiceover Neural Gratis', subtitle: 'Edge Neural / Gemini 3.8 TTS & pangkas jeda' },
-    { key: 'visual', title: '03. Visual Adegan & Media Nyata', subtitle: 'Footage NASA/Wikimedia + Visual AI + Thumbnail' },
-    { key: 'render', title: '04. Render .MP4 Broadcast -14 LUFS', subtitle: 'Suara + subtitle + sitasi sumber + BGM menyatu' },
+    { key: 'research', title: '00. Riset Global & Konsensus Multi-AI', subtitle: 'Wikidata, arXiv, Wikipedia, Google & Referensi AI' },
+    { key: 'script', title: '01. Naskah Cerdas & Hook 3 Detik', subtitle: 'Gemini, ChatGPT, Claude & Free AI (0 API Key)' },
+    { key: 'voice', title: '02. Voice Clone & Suara Pintar AI', subtitle: 'AI Voice Clone, ChatGPT Voice, Gemini & Edge Neural' },
+    { key: 'visual', title: '03. Pencocokan Visual 1-per-1 Akurat', subtitle: 'Keyword English per adegan + Foto/Footage & AI' },
+    { key: 'render', title: '04. Render .MP4 + Paket FYP Sosmed', subtitle: 'Siap upload YouTube, TikTok, IG Reels & FB Reels' },
   ];
+
+  const activeCloneProfile =
+    loadVoiceClones().find((c) => c.id === voiceSettings?.activeVoiceCloneId) ||
+    loadVoiceClones()[0] ||
+    null;
 
   return (
     <div className="space-y-8">
@@ -1002,13 +1030,13 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
         <div className="max-w-2xl">
           <p className="text-xs font-medium text-[#9AA4B2]">
-            AI Video Suite 2026 · Riset, Voiceover Neural, Mastering Audio &amp; Auto-MP4
+            Multi-AI Video Suite 2026 · Gemini · ChatGPT · Claude · AI Voice Clone · Auto-MP4
           </p>
           <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl text-balance">
-            Produksi Video FYP Lengkap dalam 1 Klik &amp; 1 File .MP4 Siap Tayang
+            Produksi Video Viral FYP 1 Klik — Siap Upload YouTube, TikTok, IG &amp; FB
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-[#9AA4B2]">
-            Otomatis meriset fakta terbaru, menulis hook 3 detik, mengisi suara narator dengan Auto-Ducking BGM &amp; SFX, menyematkan subtitle karaoke, lalu mengemas semuanya menjadi 1 file .MP4 siap simpan atau push ke YouTube.
+            Riset fakta setara AI terdepan, naskah &amp; suara pintar lintas model (Gemini, ChatGPT, Claude, Free AI, Voice Cloning), pencocokan visual adegan yang 100% nyambung dengan topik, lalu terkemas jadi 1 file .MP4 + caption FYP siap upload.
           </p>
         </div>
 
@@ -1337,6 +1365,61 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Express Multi-AI Brain & Voice Cloning Selector */}
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3">
+                <label htmlFor="autopilot-ai-provider" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Otak AI Penulis &amp; Riset (100% Gratis)
+                </label>
+                <select
+                  id="autopilot-ai-provider"
+                  disabled={isRunning}
+                  value={config.aiProvider || 'auto'}
+                  onChange={(e) =>
+                    onUpdateConfig?.((prev) => ({
+                      ...prev,
+                      aiProvider: e.target.value as AiProvider,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {AI_PROVIDER_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label} ({opt.badge})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3">
+                <label htmlFor="autopilot-tts-provider" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Mesin Suara &amp; AI Voice Cloning
+                </label>
+                <select
+                  id="autopilot-tts-provider"
+                  disabled={isRunning}
+                  value={config.ttsProvider}
+                  onChange={(e) =>
+                    onUpdateConfig?.((prev) => ({
+                      ...prev,
+                      ttsProvider: e.target.value as StudioConfig['ttsProvider'],
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  <option value="edge-tts">Edge Neural TTS (Gratis · Natural)</option>
+                  <option value="voice-clone">
+                    {activeCloneProfile
+                      ? `AI Voice Clone: ${activeCloneProfile.name}`
+                      : 'AI Voice Clone (Atur Sampel di Tahap 2)'}
+                  </option>
+                  <option value="openai-tts">ChatGPT Smart Voice (OpenAI / Gratis Fallback)</option>
+                  <option value="gemini-tts">Gemini 3.8 TTS (Multi-Bahasa Gratis)</option>
+                  <option value="elevenlabs">ElevenLabs AI Studio</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           <div className="border-t border-white/10 pt-4">
@@ -1650,20 +1733,31 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
           <div className="border-t border-white/10 pt-5 flex flex-wrap items-center justify-between gap-4">
             <div className="text-xs text-[#9AA4B2]">
-              {config.geminiApiKey.trim() ? (
-                <span>AI Gemini aktif ({config.geminiModel})</span>
-              ) : (
-                <span>
-                  Mode Gratis aktif ·{' '}
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="text-white underline underline-offset-2 hover:text-[#E5484D]"
-                  >
-                    Atur Layanan &amp; Key (Opsional)
-                  </button>
-                </span>
-              )}
+              <span>
+                Mode Multi-AI aktif:{' '}
+                <strong className="text-white">
+                  {AI_PROVIDER_OPTIONS.find((p) => p.id === (config.aiProvider || 'auto'))?.label ||
+                    'Auto AI Gratis'}
+                </strong>{' '}
+                · Suara:{' '}
+                <strong className="text-white">
+                  {config.ttsProvider === 'voice-clone'
+                    ? activeCloneProfile
+                      ? `Clone (${activeCloneProfile.name})`
+                      : 'AI Voice Clone'
+                    : config.ttsProvider === 'openai-tts'
+                    ? 'ChatGPT Smart Voice'
+                    : config.ttsProvider}
+                </strong>{' '}
+                ·{' '}
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="text-white underline underline-offset-2 hover:text-[#E5484D]"
+                >
+                  Atur Key &amp; Suara
+                </button>
+              </span>
             </div>
 
             {isRunning ? (

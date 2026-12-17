@@ -279,6 +279,13 @@ export function buildViralTemplateFallback(params: {
     : baseRefs;
 
   const isDialogue = Boolean(params.dialogueMode);
+  const visualBase = (params.knowledge?.englishQuery || topicLabel)
+    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 4)
+    .join(' ');
 
   if (isEnglish) {
     return {
@@ -306,6 +313,7 @@ export function buildViralTemplateFallback(params: {
             : `${seriesLabel ? `Welcome back to Episode ${epNum || 2} of ${seriesLabel}. ` : ''}Most people misunderstand ${topicLabel}, and that gap changes everything.`,
           durationSec: Math.min(8, sceneDur),
           visualHint: 'Dramatic focal shot introducing the core question',
+          visualSearchQuery: `${visualBase} close up`,
           visualPrompt: `Dramatic cinematic focal shot illustrating ${topicLabel}, moody studio lighting, sharp detail`,
         },
         {
@@ -318,6 +326,7 @@ export function buildViralTemplateFallback(params: {
             : `At its core, ${topicLabel} operates on clear underlying principles rather than guesswork.`,
           durationSec: sceneDur,
           visualHint: 'Visualizing the foundational concept clearly',
+          visualSearchQuery: `${visualBase} documentary`,
           visualPrompt: `High-contrast editorial visual explaining the concept of ${topicLabel}, deep obsidian tones and warm rim light`,
         },
         {
@@ -330,6 +339,7 @@ export function buildViralTemplateFallback(params: {
             : `The decisive mechanism behind ${topicLabel} connects theory directly to real-world outcomes.`,
           durationSec: sceneDur,
           visualHint: 'Step-by-step analytical breakdown visual',
+          visualSearchQuery: `${visualBase} anatomy detail`,
           visualPrompt: `Clean modern studio visual showing analytical precision and structure for ${topicLabel}, cinematic depth of field`,
         },
         {
@@ -342,6 +352,7 @@ export function buildViralTemplateFallback(params: {
             : `Understanding this nuance in ${topicLabel} gives you a massive clarity advantage.`,
           durationSec: sceneDur,
           visualHint: 'Real-world application atmosphere',
+          visualSearchQuery: `${visualBase} environment`,
           visualPrompt: `Uplifting realistic documentary frame representing real-world impact of ${topicLabel}, shallow depth of field`,
         },
         {
@@ -352,6 +363,7 @@ export function buildViralTemplateFallback(params: {
           narration: `Save this breakdown for reference, share your take in the comments, and subscribe for more deep dives.`,
           durationSec: Math.min(8, sceneDur),
           visualHint: 'Clean closing frame with call to action space',
+          visualSearchQuery: `${visualBase} landscape`,
           visualPrompt: `Sleek dark studio abstract backdrop with warm crimson rim light, clean negative space for end screen`,
         },
       ],
@@ -383,6 +395,7 @@ export function buildViralTemplateFallback(params: {
           : `${seriesLabel ? `Selamat datang di Episode ${epNum || 2} seri ${seriesLabel}. ` : ''}Banyak orang sering mendengar tentang ${topicLabel}, tetapi jarang memahami inti cara kerjanya. Simak lanjutan pembahasannya berikut ini.`,
         durationSec: Math.min(8, sceneDur),
         visualHint: 'Visual pembuka kontras tinggi yang memicu rasa penasaran',
+        visualSearchQuery: `${visualBase} close up`,
         visualPrompt: `Dramatic cinematic focal shot symbolizing ${topicLabel}, moody studio lighting, sharp detail`,
       },
       {
@@ -395,6 +408,7 @@ export function buildViralTemplateFallback(params: {
           : `Secara mendasar, ${topicLabel} berkaitan erat dengan bagaimana sistem, bukti, dan prinsip utamanya saling terhubung.`,
         durationSec: sceneDur,
         visualHint: 'Ilustrasi konsep dasar yang jernih dan terstruktur',
+        visualSearchQuery: `${visualBase} photography`,
         visualPrompt: `Editorial documentary visual illustrating the core context of ${topicLabel}, deep obsidian tones and subtle warm rim light`,
       },
       {
@@ -407,6 +421,7 @@ export function buildViralTemplateFallback(params: {
           : `Poin penentu di balik ${topicLabel} terletak pada pola dan mekanisme utamanya yang membuat dampaknya begitu signifikan.`,
         durationSec: sceneDur,
         visualHint: 'Visual langkah terstruktur dan analisis mendalam',
+        visualSearchQuery: `${visualBase} science study`,
         visualPrompt: `Clean modern studio visual showing clear mechanism and precision for ${topicLabel}, cinematic depth of field`,
       },
       {
@@ -419,6 +434,7 @@ export function buildViralTemplateFallback(params: {
           : `Memahami ${topicLabel} membantu kita melihat gambaran besarnya secara akurat dan menerapkannya dalam konteks nyata.`,
         durationSec: sceneDur,
         visualHint: 'Suasana penerapan nyata yang berdampak luas',
+        visualSearchQuery: `${visualBase} real life`,
         visualPrompt: `Inspiring wide cinematic scene showing real-world impact of ${topicLabel}, crisp natural lighting, rich dark color grading`,
       },
       {
@@ -429,6 +445,7 @@ export function buildViralTemplateFallback(params: {
         narration: `Simpan video ini sebagai referensi, tulis topik menarik berikutnya di kolom komentar, dan klik Subscribe untuk pembahasan cerdas lainnya.`,
         durationSec: Math.min(8, sceneDur),
         visualHint: 'Penutup bersih dengan ruang untuk CTA Subscribe',
+        visualSearchQuery: `${visualBase} wide view`,
         visualPrompt: `Minimalist dark studio closing background with subtle vermilion accent light, clean composition`,
       },
     ],

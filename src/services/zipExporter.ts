@@ -114,6 +114,29 @@ export async function downloadProjectZipBundle(params: {
 
   zip.file('metadata-seo.txt', metadataTxt);
 
+  if (seo?.socialKits) {
+    const socialTxt = [
+      '=== PAKET SIAP UPLOAD MULTI-PLATFORM (TIKTOK · IG REELS · FB REELS · YOUTUBE SHORTS) ===',
+      '',
+      '--- CAPTION TIKTOK (FYP READY) ---',
+      seo.socialKits.tiktokCaption,
+      '',
+      '--- CAPTION INSTAGRAM REELS ---',
+      seo.socialKits.instagramCaption,
+      '',
+      '--- CAPTION FACEBOOK REELS ---',
+      seo.socialKits.facebookCaption,
+      '',
+      '--- PINNED COMMENT PANCING INTERAKSI ---',
+      seo.socialKits.pinnedComment,
+      '',
+      '--- OPSI HOOK 3 DETIK ---',
+      ...seo.socialKits.viralHookOptions.map((h, i) => `${i + 1}. ${h}`),
+      '',
+    ].join('\n');
+    zip.file('paket-viral-sosmed.txt', socialTxt);
+  }
+
   const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
   const zipName = `${slug}-paket-lengkap.zip`;
   triggerBlobDownload(zipBlob, zipName);

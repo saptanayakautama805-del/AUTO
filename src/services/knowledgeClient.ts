@@ -2,6 +2,7 @@ import { AspectRatio, KnowledgeReference, ResearchObservation } from '../types/s
 
 export interface KnowledgeBrief {
   query: string;
+  englishQuery?: string;
   summary: string;
   keyFacts: string[];
   relatedTopics: string[];
@@ -182,7 +183,12 @@ async function queryDuckDuckGo(query: string): Promise<{
 export async function researchTopicKnowledge(
   topic: string,
   language: string,
-  geminiApiKey?: string
+  geminiApiKey?: string,
+  aiOptions?: {
+    aiProvider?: string;
+    openaiApiKey?: string;
+    claudeApiKey?: string;
+  }
 ): Promise<KnowledgeBrief> {
   const rawTopic = topic.trim();
   if (!rawTopic) {
@@ -197,19 +203,26 @@ export async function researchTopicKnowledge(
   if (!isStaticHost) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9500);
+      const timer = setTimeout(() => controller.abort(), 11000);
       const res = await fetch('/api/search/multi', {
         method: 'POST',
         signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(geminiApiKey?.trim() ? { 'X-Gemini-Api-Key': geminiApiKey.trim() } : {}),
+          ...(aiOptions?.openaiApiKey?.trim() ? { 'X-Openai-Api-Key': aiOptions.openaiApiKey.trim() } : {}),
+          ...(aiOptions?.claudeApiKey?.trim() ? { 'X-Claude-Api-Key': aiOptions.claudeApiKey.trim() } : {}),
         },
-        body: JSON.stringify({ query: normalized, language }),
+        body: JSON.stringify({
+          query: normalized,
+          language,
+          aiProvider: aiOptions?.aiProvider || 'auto',
+        }),
       });
       clearTimeout(timer);
       if (res.ok) {
         const data = (await res.json()) as {
+          englishQuery?: string;
           summary?: string;
           keyFacts?: string[];
           relatedTopics?: string[];
@@ -219,11 +232,13 @@ export async function researchTopicKnowledge(
           uniqueDomains?: string[];
           academicCount?: number;
           newsCount?: number;
+          aiConsensusProvider?: string;
           researchedAt?: string;
         };
         if (Array.isArray(data.references) && (data.references.length > 0 || (data.keyFacts?.length ?? 0) > 0)) {
           return {
             query: rawTopic,
+            englishQuery: data.englishQuery,
             summary: data.summary || '',
             keyFacts: data.keyFacts || [],
             relatedTopics: data.relatedTopics || [],
@@ -235,6 +250,7 @@ export async function researchTopicKnowledge(
               academicCount: data.academicCount || 0,
               newsCount: data.newsCount || 0,
               keyFacts: data.keyFacts || [],
+              aiConsensusProvider: data.aiConsensusProvider,
               researchedAt: data.researchedAt || new Date().toISOString(),
             },
           };
@@ -396,7 +412,8 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
 export async function searchAccurateMediaForScene(
   query: string,
   aspectRatio: AspectRatio,
-  preferVideo = true
+  preferVideo = true,
+  projectTopic?: string
 ): Promise<AccurateMediaItem[]> {
   const clean = normalizeQuery(query) || query.trim();
   if (!clean) return [];
@@ -407,9 +424,10 @@ export async function searchAccurateMediaForScene(
 
   if (!isStaticHost) {
     try {
+      const topicParam = projectTopic?.trim() ? `&topic=${encodeURIComponent(projectTopic.trim().slice(0, 100))}` : '';
       const data = (await fetchJsonWithTimeout(
-        `/api/media/search?q=${encodeURIComponent(clean)}&type=${preferVideo ? 'all' : 'image'}`,
-        7500
+        `/api/media/search?q=${encodeURIComponent(clean)}&type=${preferVideo ? 'all' : 'image'}${topicParam}`,
+        8500
       )) as { items?: AccurateMediaItem[] } | null;
 
       if (data?.items && data.items.length > 0) {

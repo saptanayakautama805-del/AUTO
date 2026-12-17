@@ -20,14 +20,16 @@ import {
   X,
 } from 'lucide-react';
 import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
-import { buildViralTemplateFallback, generateScriptWithGemini } from '../services/geminiClient';
+import { buildViralTemplateFallback } from '../services/geminiClient';
+import { AI_PROVIDER_OPTIONS, generateScriptWithBestAi } from '../services/multiAiClient';
 import { researchTopicKnowledge } from '../services/knowledgeClient';
 import { extractTextFromDocumentFile, extractTextFromUrl } from '../services/sourceExtractor';
-import { AspectRatio, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
+import { AiProvider, AspectRatio, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
 
 interface Stage1ScriptProps {
   project: ScriptProject;
   config: StudioConfig;
+  onUpdateConfig?: (updater: (prev: StudioConfig) => StudioConfig) => void;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onOpenSettings: () => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
@@ -55,6 +57,7 @@ const DURATION_OPTIONS = [
 export const Stage1Script: React.FC<Stage1ScriptProps> = ({
   project,
   config,
+  onUpdateConfig,
   onUpdateProject,
   onOpenSettings,
   onNotify,
@@ -139,24 +142,26 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
       onNotify('warning', 'Tuliskan topik, tempel link artikel, atau unggah PDF terlebih dahulu.');
       return;
     }
-    if (!config.geminiApiKey.trim()) {
-      onNotify(
-        'info',
-        'Gemini API Key kosong — menyusun naskah FYP otomatis via Riset Web & Template Lokal 2026.'
-      );
-      await handleCreateManualTemplate();
-      return;
-    }
 
     setIsGenerating(true);
     try {
       const cleanTopic = project.topic.trim() || 'Ringkasan Artikel & Dokumen';
+      const aiOptions = {
+        aiProvider: config.aiProvider || 'auto',
+        openaiApiKey: config.openaiApiKey,
+        claudeApiKey: config.claudeApiKey,
+      };
       const knowledge = project.sourceTextContext?.trim()
         ? undefined
-        : await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey).catch(() => undefined);
-      const result = await generateScriptWithGemini({
-        apiKey: config.geminiApiKey,
-        model: config.geminiModel,
+        : await researchTopicKnowledge(
+            cleanTopic,
+            project.language,
+            config.geminiApiKey,
+            aiOptions
+          ).catch(() => undefined);
+
+      const result = await generateScriptWithBestAi({
+        config,
         topic: cleanTopic,
         aspectRatio: project.aspectRatio,
         targetDurationSec: project.targetDurationSec,
@@ -185,7 +190,8 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
         researchObservation: result.researchObservation || knowledge?.observation || prev.researchObservation,
         scenes: result.scenes,
       }));
-      onNotify('success', `Naskah faktual FYP berhasil dibuat (${result.scenes.length} segmen adegan).`);
+      const brainTag = result.aiProviderUsed ? ` via ${result.aiProviderUsed}` : '';
+      onNotify('success', `Naskah faktual FYP berhasil dibuat${brainTag} (${result.scenes.length} segmen adegan).`);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Gagal membuat naskah.';
       onNotify('error', message);
@@ -202,7 +208,11 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
     }
     setIsObserving(true);
     try {
-      const kb = await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey);
+      const kb = await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey, {
+        aiProvider: config.aiProvider || 'auto',
+        openaiApiKey: config.openaiApiKey,
+        claudeApiKey: config.claudeApiKey,
+      });
       onUpdateProject((prev) => ({
         ...prev,
         knowledgeSummary: kb.summary || prev.knowledgeSummary,
@@ -214,7 +224,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
       onNotify(
         count > 0 ? 'success' : 'info',
         count > 0
-          ? `Observasi selesai: ${count} sumber terverifikasi dari ${enginesCount} mesin pencari global.`
+          ? `Observasi selesai: ${count} sumber terverifikasi dari ${enginesCount} mesin pencari global + konsensus AI.`
           : 'Observasi selesai, coba perluas kata kunci topik untuk hasil lebih banyak.'
       );
     } catch (err) {
@@ -251,7 +261,11 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
       const cleanTopic = project.topic.trim();
       const knowledge =
         cleanTopic && !project.sourceTextContext?.trim()
-          ? await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey).catch(() => undefined)
+          ? await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey, {
+              aiProvider: config.aiProvider || 'auto',
+              openaiApiKey: config.openaiApiKey,
+              claudeApiKey: config.claudeApiKey,
+            }).catch(() => undefined)
           : undefined;
       const fallback = buildViralTemplateFallback({
         topic: cleanTopic || 'Ringkasan Dokumen',
@@ -346,7 +360,10 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
           </h1>
         </div>
         <div className="flex items-center gap-4 text-xs text-[#9AA4B2] font-mono-tabular">
-          <span>Model: {config.geminiModel}</span>
+          <span>
+            Otak AI:{' '}
+            {AI_PROVIDER_OPTIONS.find((o) => o.id === (config.aiProvider || 'auto'))?.label || 'Auto Gratis'}
+          </span>
           <span aria-hidden="true">·</span>
           <span>{project.scenes.length} segmen</span>
           <span aria-hidden="true">·</span>
@@ -549,6 +566,36 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
               />
             </label>
           </div>
+          <div className="lg:col-span-12 grid gap-3 sm:grid-cols-[1fr_auto] items-end rounded-lg border border-white/10 bg-[#0B0E14] p-3.5">
+            <div>
+              <label htmlFor="stage1-ai-provider" className="mb-1.5 block text-xs font-semibold text-white">
+                Otak AI Naskah &amp; Riset (100% Gratis Tanpa Wajib Key)
+              </label>
+              <select
+                id="stage1-ai-provider"
+                disabled={isGenerating}
+                value={config.aiProvider || 'auto'}
+                onChange={(e) => {
+                  const next = e.target.value as AiProvider;
+                  onUpdateConfig?.((prev) => ({ ...prev, aiProvider: next }));
+                }}
+                className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                {AI_PROVIDER_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label} — {opt.description}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="rounded-lg border border-white/15 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/10 whitespace-nowrap"
+            >
+              Atur Key Gemini / ChatGPT / Claude
+            </button>
+          </div>
         </div>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
@@ -578,7 +625,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
               className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
             >
               <FileText className="h-4 w-4 text-[#9AA4B2]" />
-              Buat Template Manual (0 Kuota API)
+              Template Riset Lokal
             </button>
           </div>
 
@@ -596,7 +643,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
             ) : (
               <>
                 <Wand2 className="h-4 w-4" />
-                Generate Naskah dengan Gemini
+                Generate Naskah Multi-AI (Gratis)
               </>
             )}
           </button>
@@ -628,6 +675,11 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
               <span className="font-mono-tabular text-[#E6E9EF]">
                 {project.researchObservation.enginesResponded.join(' · ')}
               </span>
+              {project.researchObservation.aiConsensusProvider && (
+                <span className="ml-2 text-emerald-300">
+                  · Konsensus AI: {project.researchObservation.aiConsensusProvider}
+                </span>
+              )}
             </p>
           ) : null}
 
@@ -947,6 +999,18 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
                       onChange={(e) => updateScene(scene.id, { narration: e.target.value })}
                       placeholder="Tuliskan kalimat narasi yang akan dibacakan..."
                       className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                    />
+                  </div>
+                  <div className="md:col-span-12">
+                    <label className="mb-1 block text-xs text-[#9AA4B2]">
+                      Kata Kunci Pencarian Visual Akurat (English — agar gambar/footage 100% nyambung)
+                    </label>
+                    <input
+                      type="text"
+                      value={scene.visualSearchQuery || ''}
+                      onChange={(e) => updateScene(scene.id, { visualSearchQuery: e.target.value })}
+                      placeholder="Contoh: quantum computer processor lab, sleeping domestic cat..."
+                      className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-sky-200 placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                     />
                   </div>
                 </div>

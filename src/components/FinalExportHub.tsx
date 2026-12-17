@@ -14,6 +14,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  Share2,
   UploadCloud,
   Volume2,
   VolumeX,
@@ -22,6 +23,10 @@ import {
 import { SafeZoneGuide, SafeZoneToggleButton } from './SafeZoneOverlay';
 import { convertVideoBlobToMp4Best } from '../services/browserFfmpeg';
 import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
+import {
+  buildSocialKitsFallback,
+  generateSeoAndSocialKitsWithBestAi,
+} from '../services/multiAiClient';
 import { generateHighCtrThumbnail, generateSrtFromProject } from '../services/videoRenderer';
 import { uploadThumbnailToYouTube, uploadVideoToYouTube } from '../services/youtubeClient';
 import { downloadProjectZipBundle } from '../services/zipExporter';
@@ -29,14 +34,17 @@ import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 import {
   PrivacyStatus,
   RenderResult,
+  SafeZonePlatform,
   ScriptProject,
   SeoPackage,
+  StudioConfig,
   YouTubeChannel,
   YouTubeUploadResult,
 } from '../types/studio';
 
 interface FinalExportHubProps {
   project: ScriptProject;
+  config?: StudioConfig;
   renderResult: RenderResult | null;
   seo: SeoPackage;
   youtubeToken: string | null;
@@ -53,6 +61,7 @@ interface FinalExportHubProps {
 
 export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   project,
+  config,
   renderResult,
   seo,
   youtubeToken,
@@ -72,11 +81,13 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   const [uploadPercent, setUploadPercent] = useState(0);
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
   const [isRegenThumb, setIsRegenThumb] = useState(false);
+  const [isRegenSocial, setIsRegenSocial] = useState(false);
   const [isConvertingMp4, setIsConvertingMp4] = useState(false);
   const [mp4Progress, setMp4Progress] = useState(0);
   const [isZipping, setIsZipping] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showSafeZone, setShowSafeZone] = useState(false);
+  const [safeZonePlatform, setSafeZonePlatform] = useState<SafeZonePlatform>('universal');
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const {
@@ -97,6 +108,50 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   const effectiveBakedVoice = renderResult?.hasBakedVoice ?? hasBakedVoice;
 
   const fypAudit = useMemo(() => analyzeFypReadiness(project, seo), [project, seo]);
+
+  const effectiveSocialKits = useMemo(
+    () =>
+      seo.socialKits ||
+      buildSocialKitsFallback({
+        topic: project.topic || project.selectedTitle || 'Video Viral',
+        title: seo.title || project.selectedTitle || project.topic,
+        hookHeadline: project.hookHeadline,
+        narrationSample: project.scenes[0]?.narration,
+        hashtags: seo.hashtags,
+        aspectRatio: project.aspectRatio,
+        language: project.language,
+      }),
+    [seo, project]
+  );
+
+  const handleRegenerateSocialKits = async () => {
+    setIsRegenSocial(true);
+    try {
+      const nextSeo = await generateSeoAndSocialKitsWithBestAi({
+        config: config || {
+          geminiApiKey: '',
+          geminiModel: 'gemini-2.5-flash',
+          aiProvider: 'auto',
+          googleClientId: '',
+          ttsProvider: 'edge-tts',
+          elevenLabsApiKey: '',
+          elevenLabsModel: 'eleven_multilingual_v2',
+          externalTtsApiKey: '',
+        },
+        topic: project.topic || project.selectedTitle,
+        selectedTitle: seo.title || project.selectedTitle,
+        aspectRatio: project.aspectRatio,
+        language: project.language,
+        hookHeadline: project.hookHeadline,
+        scenes: project.scenes,
+        references: project.references,
+      });
+      onUpdateSeo(nextSeo);
+      onNotify('success', 'Caption FYP TikTok, IG Reels, FB Reels & YouTube diperbarui oleh Multi-AI!');
+    } finally {
+      setIsRegenSocial(false);
+    }
+  };
 
   const handleOptimizeFyp = async () => {
     const beforeScore = fypAudit.overallScore;
@@ -504,6 +559,8 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
                 <SafeZoneToggleButton
                   visible={showSafeZone}
                   onToggle={() => setShowSafeZone((v) => !v)}
+                  platform={safeZonePlatform}
+                  onChangePlatform={setSafeZonePlatform}
                 />
               </div>
             </div>
@@ -520,7 +577,11 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
                   Belum ada hasil render. Jalankan Autopilot terlebih dahulu.
                 </div>
               )}
-              <SafeZoneGuide aspectRatio={project.aspectRatio} visible={showSafeZone} />
+              <SafeZoneGuide
+                aspectRatio={project.aspectRatio}
+                visible={showSafeZone}
+                platform={safeZonePlatform}
+              />
             </div>
 
             {renderResult && (
@@ -954,6 +1015,123 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
               </div>
             </div>
           )}
+
+          {/* Multi-Platform Ready-to-Upload Viral Kit (TikTok · IG Reels · FB Reels · YT Shorts) */}
+          <div className="border-t border-white/10 pt-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Share2 className="h-4 w-4 text-[#E5484D]" />
+                <div>
+                  <h4 className="text-sm font-semibold text-white">
+                    Paket Siap Upload Viral (TikTok · IG Reels · FB Reels · YT Shorts)
+                  </h4>
+                  <p className="text-[11px] text-[#9AA4B2]">
+                    File .MP4 sudah aman untuk seluruh platform (H.264/AAC). Tinggal salin caption &amp; hook FYP di bawah saat posting.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isRegenSocial}
+                onClick={handleRegenerateSocialKits}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 text-[#E5484D] ${isRegenSocial ? 'animate-spin' : ''}`} />
+                Perbarui Kit Sosmed
+              </button>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">Caption TikTok FYP</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('tiktok', effectiveSocialKits.tiktokCaption)}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#9AA4B2] hover:text-white"
+                  >
+                    {copiedKey === 'tiktok' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    {copiedKey === 'tiktok' ? 'Disalin' : 'Copy'}
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-[#E6E9EF] whitespace-pre-line">
+                  {effectiveSocialKits.tiktokCaption}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">Caption Instagram Reels</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('instagram', effectiveSocialKits.instagramCaption)}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#9AA4B2] hover:text-white"
+                  >
+                    {copiedKey === 'instagram' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    {copiedKey === 'instagram' ? 'Disalin' : 'Copy'}
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-[#E6E9EF] whitespace-pre-line">
+                  {effectiveSocialKits.instagramCaption}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">Caption Facebook Reels</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('facebook', effectiveSocialKits.facebookCaption)}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#9AA4B2] hover:text-white"
+                  >
+                    {copiedKey === 'facebook' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    {copiedKey === 'facebook' ? 'Disalin' : 'Copy'}
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-[#E6E9EF] whitespace-pre-line">
+                  {effectiveSocialKits.facebookCaption}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">Komentar Sematan (Pancing Interaksi)</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('pinned', effectiveSocialKits.pinnedComment)}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#9AA4B2] hover:text-white"
+                  >
+                    {copiedKey === 'pinned' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    {copiedKey === 'pinned' ? 'Disalin' : 'Copy'}
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-[#E6E9EF]">
+                  {effectiveSocialKits.pinnedComment}
+                </p>
+                {effectiveSocialKits.viralHookOptions.length > 0 && (
+                  <div className="border-t border-white/10 pt-2 mt-2 space-y-1">
+                    <span className="block text-[11px] font-medium text-[#9AA4B2]">
+                      Opsi Judul/Hook Viral A/B:
+                    </span>
+                    <ul className="space-y-1 text-[11px] text-[#E6E9EF]">
+                      {effectiveSocialKits.viralHookOptions.map((hook, hIdx) => (
+                        <li key={hIdx} className="flex items-center justify-between gap-2">
+                          <span className="truncate">• {hook}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(`hook-${hIdx}`, hook)}
+                            className="text-[10px] text-[#9AA4B2] hover:text-white shrink-0"
+                          >
+                            {copiedKey === `hook-${hIdx}` ? 'Disalin' : 'Copy'}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </section>
       </div>
     </div>

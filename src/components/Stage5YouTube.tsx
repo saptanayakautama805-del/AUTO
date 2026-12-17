@@ -13,8 +13,11 @@ import {
 import {
   buildAutoTimestamps,
   buildLocalSeoFallback,
-  generateYouTubeSeoWithGemini,
 } from '../services/geminiClient';
+import {
+  buildSocialKitsFallback,
+  generateSeoAndSocialKitsWithBestAi,
+} from '../services/multiAiClient';
 import { uploadThumbnailToYouTube, uploadVideoToYouTube } from '../services/youtubeClient';
 import {
   PrivacyStatus,
@@ -113,10 +116,20 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
       aspectRatio: project.aspectRatio,
       language: project.language,
       scenes: project.scenes,
+      references: project.references,
+    });
+    const socialKits = buildSocialKitsFallback({
+      topic: project.topic || project.selectedTitle || 'Video Edukasi',
+      title: localSeo.title,
+      hookHeadline: project.hookHeadline,
+      narrationSample: project.scenes[0]?.narration,
+      hashtags: localSeo.hashtags,
+      aspectRatio: project.aspectRatio,
+      language: project.language,
     });
     lastAutoTimestampsRef.current = localSeo.timestampsText;
-    onUpdateSeo(localSeo);
-    onNotify('success', 'SEO Lokal (0 Kuota API) & Chapters terbaru berhasil diterapkan.');
+    onUpdateSeo({ ...localSeo, socialKits });
+    onNotify('success', 'SEO Lokal (0 Kuota API) + Paket Sosmed & Chapters terbaru berhasil diterapkan.');
   };
 
   const handleRefreshChapters = () => {
@@ -142,25 +155,21 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
   };
 
   const handleGenerateSeo = async () => {
-    if (!config.geminiApiKey.trim()) {
-      handleApplyLocalSeo();
-      return;
-    }
-
     setIsGeneratingSeo(true);
     try {
-      const result = await generateYouTubeSeoWithGemini({
-        apiKey: config.geminiApiKey,
-        model: config.geminiModel,
+      const result = await generateSeoAndSocialKitsWithBestAi({
+        config,
         topic: project.topic || project.selectedTitle || 'Video Edukasi',
         selectedTitle: project.selectedTitle,
         aspectRatio: project.aspectRatio,
         language: project.language,
+        hookHeadline: project.hookHeadline,
         scenes: project.scenes,
+        references: project.references,
       });
       lastAutoTimestampsRef.current = result.timestampsText;
       onUpdateSeo(result);
-      onNotify('success', 'Metadata SEO YouTube dan Timestamps berhasil dibuat.');
+      onNotify('success', 'Metadata SEO YouTube, TikTok, IG & FB + Timestamps berhasil disusun Multi-AI.');
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal membuat metadata SEO.');
     } finally {
@@ -305,7 +314,7 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
                 ) : (
                   <>
                     <Wand2 className="h-3.5 w-3.5" />
-                    Generate SEO Gemini
+                    Generate SEO Multi-AI
                   </>
                 )}
               </button>
