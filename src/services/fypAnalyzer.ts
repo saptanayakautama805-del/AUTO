@@ -180,9 +180,13 @@ export function optimizeProjectLocallyForFyp(
     }
 
     const words = narration.split(/\s+/).filter(Boolean).length;
+    const isShortHook = idx === 0 || sc.role === 'hook';
+    const wordBasedDur = Math.max(isShortHook ? 3 : 5, Math.round(words / 2.45 + 0.5));
     const tightDur = sc.audioDurationSec
       ? Math.max(1.5, Math.round(sc.audioDurationSec * 10) / 10)
-      : Math.max(2, Math.round(words / 2.65 + 0.5));
+      : isShortHook
+      ? wordBasedDur
+      : Math.max(sc.durationSec || wordBasedDur, wordBasedDur);
 
     return {
       ...sc,

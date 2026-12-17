@@ -815,19 +815,44 @@ function buildLocalEnglishVisualFallback(rawQuery: string): string {
     bencana: 'natural disaster storm',
     gempa: 'earthquake damage',
     tsunami: 'ocean wave tsunami',
+    fokus: 'deep focus desk',
+    kerja: 'modern office workspace',
+    kebiasaan: 'morning routine habit',
+    modal: 'startup finance planning',
+    usaha: 'small business cafe',
+    jualan: 'retail shop marketing',
+    investasi: 'stock market finance',
+    belajar: 'study books learning',
+    tidurberkualitas: 'restful sleep bedroom',
+    olahraga: 'fitness workout gym',
+    kesuksesan: 'business achievement mountain',
+    sukses: 'success mountain summit',
+    kafe: 'coffee shop barista',
+    resep: 'cooking kitchen recipe',
+    coding: 'software programming laptop',
+    kreatif: 'creative design studio',
+    peradaban: 'ancient civilization architecture',
+    romawi: 'ancient rome colosseum',
+    alam: 'scenic nature landscape',
+    keluarga: 'family warm lifestyle',
+    anak: 'education children learning',
+    buku: 'library books reading',
+    meditasi: 'calm mindfulness meditation',
+    stres: 'mental relaxation calm',
   };
   const stop = new Set([
     'kenapa', 'mengapa', 'bagaimana', 'apakah', 'fakta', 'rahasia', 'dibalik',
     'yang', 'dan', 'atau', 'dari', 'untuk', 'dengan', 'tentang', 'pada',
     'dalam', 'secara', 'paling', 'sangat', 'bisa', 'dapat', 'akan', 'tidak',
     'bukan', 'suka', 'sering', 'selalu', 'ternyata', 'viral', 'terbaru',
+    'cara', 'tips', 'ide', 'langkah', 'kesalahan', 'kecil', 'diam', 'bikin', 'drastis',
     'the', 'and', 'for', 'with', 'about', 'why', 'how', 'what', 'fact', 'facts',
   ]);
   const tokens = rawQuery
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter((t) => t.length >= 2 && !stop.has(t));
+    .filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !stop.has(t));
   const mapped = tokens.map((t) => idToEn[t] || t);
   return Array.from(new Set(mapped)).slice(0, 5).join(' ') || rawQuery;
 }

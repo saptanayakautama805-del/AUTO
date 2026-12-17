@@ -1952,10 +1952,10 @@ export async function renderVideoInBrowser(params: {
     }
 
     const wordCount = (s.narration || '').trim().split(/\s+/).filter(Boolean).length;
-    const wordBasedSec = Math.max(2.0, Math.round((wordCount / 2.65 + 0.4) * 10) / 10);
+    const wordBasedSec = Math.max(2.0, Math.round((wordCount / 2.45 + 0.5) * 10) / 10);
     const durationSec = audioBuffer
       ? Math.max(1.2, audioBuffer.duration)
-      : Math.max(2.0, Math.min(s.audioDurationSec || s.durationSec || wordBasedSec, wordBasedSec + 1.0));
+      : Math.max(2.0, s.audioDurationSec || s.durationSec || wordBasedSec);
 
     const envelope = computeAudioEnvelope(audioBuffer, envelopeBinsPerSec);
     const wordTimings = computeWordTimingsFromAudio(s.narration, durationSec, audioBuffer);

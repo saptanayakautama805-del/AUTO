@@ -38,9 +38,16 @@ import {
   OPENAI_TTS_VOICES,
 } from '../services/multiAiClient';
 import { ELEVENLABS_MODELS, fetchElevenLabsAccountInfo } from '../services/ttsClient';
-import { AiProvider, ElevenLabsModelId, StudioConfig, YouTubeChannel } from '../types/studio';
+import { AiProvider, ElevenLabsModelId, StudioConfig, StudioThemePreset, YouTubeChannel } from '../types/studio';
 
 export type IntegrationHubTab = 'all' | 'ai' | 'youtube' | 'github';
+
+const THEME_PRESET_OPTIONS: Array<{ id: StudioThemePreset; label: string; swatch: string }> = [
+  { id: 'cobalt', label: 'Cobalt Modern', swatch: '#3B82F6' },
+  { id: 'crimson', label: 'Crimson Editorial', swatch: '#E5484D' },
+  { id: 'emerald', label: 'Emerald Creator', swatch: '#10B981' },
+  { id: 'amber', label: 'Amber Cinema', swatch: '#F59E0B' },
+];
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -49,6 +56,8 @@ interface SettingsModalProps {
   config: StudioConfig;
   onSaveConfig: (next: StudioConfig) => void;
   onResetKeys: () => void;
+  themePreset?: StudioThemePreset;
+  onChangeThemePreset?: (next: StudioThemePreset) => void;
   youtubeChannel?: YouTubeChannel | null;
   isConnectingYt?: boolean;
   onConnectYouTube?: () => Promise<void> | void;
@@ -85,6 +94,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
   onSaveConfig,
   onResetKeys,
+  themePreset = 'cobalt',
+  onChangeThemePreset,
   youtubeChannel = null,
   isConnectingYt = false,
   onConnectYouTube,
@@ -650,28 +661,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 pb-3">
-              {(
-                [
-                  { id: 'all', label: 'Tampilkan Semua (1 Halaman)' },
-                  { id: 'ai', label: 'AI & Suara' },
-                  { id: 'youtube', label: 'YouTube & Google' },
-                  { id: 'github', label: 'GitHub Pages' },
-                ] as Array<{ id: IntegrationHubTab; label: string }>
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === tab.id
-                      ? 'bg-[#E5484D] text-white'
-                      : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'Semua' },
+                    { id: 'ai', label: 'AI & Suara' },
+                    { id: 'youtube', label: 'YouTube & Google' },
+                    { id: 'github', label: 'GitHub Pages' },
+                  ] as Array<{ id: IntegrationHubTab; label: string }>
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === tab.id
+                        ? 'bg-[#E5484D] text-white'
+                        : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {onChangeThemePreset && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-[#9AA4B2] mr-1">Aksen:</span>
+                  {THEME_PRESET_OPTIONS.map((t) => {
+                    const active = themePreset === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        title={t.label}
+                        onClick={() => onChangeThemePreset(t.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-white/30 bg-[#181E2C] text-white font-medium'
+                            : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: t.swatch }}
+                        />
+                        <span className="hidden sm:inline">{t.label.split(' ')[0]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

@@ -11,7 +11,6 @@ import {
   Mic,
   Music,
   Play,
-  Scissors,
   SlidersHorizontal,
   Square,
   Upload,
@@ -100,34 +99,13 @@ const STARTER_TOPICS = [
   },
 ];
 
-const QUICK_FORMATS: Array<{
-  id: string;
-  title: string;
-  subtitle: string;
-  ratio: AspectRatio;
-  durationSec: number;
-}> = [
-  {
-    id: 'shorts-45',
-    title: 'Shorts / Reels FYP',
-    subtitle: '9:16 · 45 detik',
-    ratio: '9:16',
-    durationSec: 45,
-  },
-  {
-    id: 'youtube-90',
-    title: 'YouTube Edukasi',
-    subtitle: '16:9 · 90 detik',
-    ratio: '16:9',
-    durationSec: 90,
-  },
-  {
-    id: 'shorts-30',
-    title: 'Shorts Cepat',
-    subtitle: '9:16 · 30 detik',
-    ratio: '9:16',
-    durationSec: 30,
-  },
+const DURATION_PRESETS: Array<{ value: number; label: string; hint: string }> = [
+  { value: 30, label: '30 dtk', hint: 'Shorts cepat' },
+  { value: 45, label: '45 dtk', hint: 'Shorts ideal' },
+  { value: 60, label: '60 dtk', hint: '1 menit' },
+  { value: 90, label: '90 dtk', hint: '1,5 menit' },
+  { value: 180, label: '180 dtk', hint: '3 menit' },
+  { value: 300, label: '300 dtk', hint: '5 menit' },
 ];
 
 const VISUAL_STYLES: VisualStyle[] = [
@@ -255,7 +233,7 @@ async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, styl
         }
         if (!res.ok) continue;
         const blob = await res.blob();
-        if (!blob.type.startsWith('image/') || blob.size < 1500) continue;
+        if (!blob.type.startsWith('image/') || blob.size < 8500) continue;
         return await blobToDataUrl(blob);
       } catch {
         // Try fallback
@@ -278,7 +256,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   onCompleteToExport,
   onOpenSettings,
   onOpenEditor,
-  onOpenClipper,
+  onOpenClipper: _onOpenClipper,
   onOpenHistory,
   onResumeProject,
   onStartNewProject,
@@ -287,6 +265,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   const [isRunning, setIsRunning] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showBatchQueue, setShowBatchQueue] = useState(false);
+  const [showSourceImporter, setShowSourceImporter] = useState(Boolean(project.sourceTextContext));
   const [visualSourceMode, setVisualSourceMode] = useState<VisualSourceMode>('hybrid');
   const [batchTextInput, setBatchTextInput] = useState('');
   const [batchPreset, setBatchPreset] = useState<BatchPresetId>('shorts-fyp');
@@ -603,9 +582,13 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     setActiveLog(`Mencari footage & gambar spesifik untuk ${workingProject.scenes.length} adegan...`);
     const visualScenes: SceneSegment[] = [...workingProject.scenes];
     const usedMediaUrls = new Set<string>();
-    const fallbackWikiImagesPromise = fetchTopicRealImages(
-      visualScenes[0]?.visualSearchQuery || cleanTopic
-    ).catch(() => [] as string[]);
+    const usedWikiUrls = new Set<string>();
+    const wikiQuery = (
+      knowledge?.englishQuery ||
+      visualScenes[0]?.visualSearchQuery ||
+      cleanTopic
+    ).trim();
+    const fallbackWikiImagesPromise = fetchTopicRealImages(wikiQuery).catch(() => [] as string[]);
 
     for (let i = 0; i < visualScenes.length; i++) {
       if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
@@ -618,11 +601,11 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         sc.visualSearchQuery ||
         sc.visualHint ||
         sc.title ||
-        cleanTopic
+        wikiQuery
       ).trim();
       const promptText =
-        sc.visualPrompt ||
-        `${workingProject.visualStyle} scene clearly depicting ${sceneSearchQuery} about ${cleanTopic}`;
+        sc.visualPrompt?.trim() ||
+        `${workingProject.visualStyle} scene clearly depicting ${sceneSearchQuery}`;
 
       const preferRealMedia =
         visualSourceMode === 'factual-media' || i % 2 === 1;
@@ -680,7 +663,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         continue;
       }
 
-      // Secondary factual media try if AI image server timed out
+      // Secondary factual media try if AI image server timed out or skipped
       if (!preferRealMedia) {
         const fallbackMatches = await searchAccurateMediaForScene(
           sceneSearchQuery,
@@ -707,13 +690,14 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       }
 
       const wikiImages = await fallbackWikiImagesPromise;
-      if (wikiImages.length > 0) {
-        const wikiPhoto = wikiImages[i % wikiImages.length];
+      const unusedWiki = wikiImages.find((u) => !usedWikiUrls.has(u));
+      if (unusedWiki) {
+        usedWikiUrls.add(unusedWiki);
         visualScenes[i] = {
           ...sc,
           visualPrompt: promptText,
           visualSearchQuery: sceneSearchQuery,
-          imageDataUrl: wikiPhoto,
+          imageDataUrl: unusedWiki,
           imageSource: 'pollinations',
         };
         continue;
@@ -1012,11 +996,11 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   };
 
   const pipelineSteps: Array<{ key: PipelineStepKey; title: string; subtitle: string }> = [
-    { key: 'research', title: '00. Riset Global & Konsensus Multi-AI', subtitle: 'Wikidata, arXiv, Wikipedia, Google & Referensi AI' },
-    { key: 'script', title: '01. Naskah Cerdas & Hook 3 Detik', subtitle: 'Gemini, ChatGPT, Claude & Free AI (0 API Key)' },
-    { key: 'voice', title: '02. Voice Clone & Suara Pintar AI', subtitle: 'AI Voice Clone, ChatGPT Voice, Gemini & Edge Neural' },
-    { key: 'visual', title: '03. Pencocokan Visual 1-per-1 Akurat', subtitle: 'Keyword English per adegan + Foto/Footage & AI' },
-    { key: 'render', title: '04. Render .MP4 + Paket FYP Sosmed', subtitle: 'Siap upload YouTube, TikTok, IG Reels & FB Reels' },
+    { key: 'research', title: '01. Riset & Fakta Topik', subtitle: 'Mengumpulkan data & konteks relevan' },
+    { key: 'script', title: '02. Naskah Sesuai Durasi', subtitle: 'Hook, struktur inti & penutup terukur' },
+    { key: 'voice', title: '03. Narasi Suara AI', subtitle: 'Voiceover otomatis & penyelarasan tempo' },
+    { key: 'visual', title: '04. Visual & Media Adegan', subtitle: 'Pencocokan gambar & klip per segmen' },
+    { key: 'render', title: '05. Render MP4 Siap Upload', subtitle: 'Video terpadu, subtitle & metadata' },
   ];
 
   const activeCloneProfile =
@@ -1025,39 +1009,25 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     null;
 
   return (
-    <div className="space-y-8">
-      {/* Studio Hero Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
+    <div className="space-y-6">
+      {/* Minimal Studio Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div className="max-w-2xl">
-          <p className="text-xs font-medium text-[#9AA4B2]">
-            Multi-AI Video Suite 2026 · Gemini · ChatGPT · Claude · AI Voice Clone · Auto-MP4
-          </p>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl text-balance">
-            Produksi Video Viral FYP 1 Klik — Siap Upload YouTube, TikTok, IG &amp; FB
+          <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-[26px]">
+            Studio Produksi Video Otomatis
           </h1>
-          <p className="mt-2 text-sm leading-relaxed text-[#9AA4B2]">
-            Riset fakta setara AI terdepan, naskah &amp; suara pintar lintas model (Gemini, ChatGPT, Claude, Free AI, Voice Cloning), pencocokan visual adegan yang 100% nyambung dengan topik, lalu terkemas jadi 1 file .MP4 + caption FYP siap upload.
+          <p className="mt-1.5 text-sm text-[#94A0B2]">
+            Tulis ide Anda, pilih rasio dan durasi target, lalu sistem menyusun naskah, narasi suara, visual adegan, hingga file MP4 siap upload.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {onOpenClipper && (
-            <button
-              type="button"
-              onClick={onOpenClipper}
-              disabled={isRunning}
-              className="inline-flex items-center gap-2 rounded-lg border border-[#E5484D]/50 bg-[#E5484D]/15 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#E5484D]/25 disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <Scissors className="h-4 w-4 text-[#E5484D]" />
-              Auto-Clipper Video (5 Klip Viral)
-            </button>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
           {onStartNewProject && (
             <button
               type="button"
               onClick={onStartNewProject}
               disabled={isRunning}
-              className="rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap"
+              className="rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs font-medium text-[#EDF0F5] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap"
             >
               + Proyek Baru
             </button>
@@ -1066,47 +1036,19 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             type="button"
             onClick={onOpenEditor}
             disabled={isRunning}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-4 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs font-medium text-[#EDF0F5] transition-colors hover:bg-[#181E2C] disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            <SlidersHorizontal className="h-4 w-4 text-[#9AA4B2]" />
-            Mode Edit Detail Per Tahap
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[#94A0B2]" />
+            Editor Manual
           </button>
         </div>
       </div>
 
-      {/* Prominent Auto-Clipper Feature Banner */}
-      {onOpenClipper && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#121722] px-5 py-4">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5484D]/40 bg-[#E5484D]/15">
-              <Scissors className="h-4 w-4 text-[#E5484D]" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white">
-                Punya Video Panjang? Potong Jadi 5 Klip Viral Otomatis
-              </p>
-              <p className="mt-0.5 text-xs text-[#9AA4B2]">
-                Upload video berdurasi panjang untuk dideteksi 5 momen paling potensial FYP oleh AI dan langsung dipotong menjadi 5 video siap upload.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={isRunning}
-            onClick={onOpenClipper}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#181E2C] border border-[#E5484D]/50 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#E5484D] disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <Scissors className="h-3.5 w-3.5" />
-            Buka AI Auto-Clipper
-          </button>
-        </div>
-      )}
-
-      {/* Quick Recent Projects Strip per Email */}
+      {/* Compact Recent Projects Strip */}
       {recentProjects.length > 0 && onResumeProject && onOpenHistory && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121722] px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            <span className="font-medium text-[#9AA4B2]">Lanjutkan proyek tersimpan:</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121722] px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[#94A0B2]">Terakhir dibuka:</span>
             {recentProjects.slice(0, 3).map((rec) => {
               const label = rec.project.selectedTitle || rec.project.topic || 'Proyek Tanpa Judul';
               const sLabel = rec.seriesName || rec.project.seriesName;
@@ -1117,7 +1059,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                   type="button"
                   disabled={isRunning}
                   onClick={() => onResumeProject(rec)}
-                  className="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-left text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white transition-colors max-w-[260px] truncate"
+                  className="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-left text-xs text-[#EDF0F5] hover:border-white/25 hover:text-white transition-colors max-w-[230px] truncate"
                 >
                   {sLabel ? `[${sLabel} Ep ${epLabel || 1}] ` : ''}
                   {label}
@@ -1128,26 +1070,26 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           <button
             type="button"
             onClick={onOpenHistory}
-            className="text-xs font-semibold text-[#E5484D] hover:text-[#F2555A] whitespace-nowrap"
+            className="text-xs font-medium text-[#E5484D] hover:underline whitespace-nowrap"
           >
-            Lihat Semua Riwayat &amp; Seri →
+            Lihat Semua →
           </button>
         </div>
       )}
 
       {/* Main Two-Column Studio Workspace */}
       <div className="grid gap-6 lg:grid-cols-12 items-start">
-        {/* Left: 2-Step Express Studio */}
+        {/* Left: Clean Express Studio */}
         <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-6">
           {project.seriesName && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E5484D]/35 bg-[#0B0E14] px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E5484D]/35 bg-[#0B0E14] px-4 py-2.5 text-xs">
               <div>
-                <p className="font-semibold text-white">
-                  Mode Video Berseri · {project.seriesName} · Episode {project.episodeNumber || 1}
+                <p className="font-medium text-white">
+                  Seri Aktif: {project.seriesName} · Episode {project.episodeNumber || 1}
                 </p>
                 {project.previousEpisodeSummary && (
-                  <p className="mt-0.5 text-[#9AA4B2]">
-                    Melanjutkan dari: {project.previousEpisodeSummary}
+                  <p className="mt-0.5 text-[#94A0B2]">
+                    Kelanjutan dari: {project.previousEpisodeSummary}
                   </p>
                 )}
               </div>
@@ -1161,20 +1103,29 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                     previousEpisodeSummary: undefined,
                   }))
                 }
-                className="text-[#9AA4B2] underline underline-offset-2 hover:text-white whitespace-nowrap"
+                className="text-[#94A0B2] underline underline-offset-2 hover:text-white whitespace-nowrap"
               >
                 Lepas Seri
               </button>
             </div>
           )}
 
-          <div>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <label htmlFor="autopilot-topic" className="text-sm font-semibold text-white">
-                1. Masukkan Ide atau Topik Video
+          {/* Section 1: Topic */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="autopilot-topic" className="text-sm font-medium text-white">
+                1. Ide atau Topik Video
               </label>
-              <span className="text-xs text-[#9AA4B2]">Gratis tanpa wajib API Key</span>
+              <button
+                type="button"
+                onClick={() => setShowSourceImporter((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#94A0B2] hover:text-white whitespace-nowrap"
+              >
+                <Globe className="h-3.5 w-3.5 text-[#E5484D]" />
+                {showSourceImporter ? 'Tutup Impor Sumber' : 'Impor Link / PDF'}
+              </button>
             </div>
+
             <textarea
               id="autopilot-topic"
               rows={3}
@@ -1182,195 +1133,215 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
               value={project.topic}
               onChange={(e) => onUpdateProject((prev) => ({ ...prev, topic: e.target.value }))}
               placeholder="Contoh: 3 kebiasaan pagi 5 menit yang bikin fokus kerja meningkat drastis..."
-              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#667285] focus:border-[#E5484D] focus:outline-none transition-colors"
             />
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <span className="text-xs text-[#6C7687]">Pakai contoh instan:</span>
-              {STARTER_TOPICS.map((sample) => (
-                <button
-                  key={sample.label}
-                  type="button"
-                  disabled={isRunning}
-                  onClick={() => onUpdateProject((prev) => ({ ...prev, topic: sample.topic }))}
-                  className="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white transition-colors"
-                >
-                  {sample.label}
-                </button>
-              ))}
-            </div>
 
-            {/* 1-Click Link Artikel / Blog & PDF to Video */}
-            <div className="mt-4 rounded-lg border border-white/10 bg-[#0B0E14] p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
-                  <Globe className="h-3.5 w-3.5 text-[#E5484D]" />
-                  Atau Konversi Link Artikel / Blog / PDF ke Video (1-Klik)
-                </span>
-                {project.sourceTextContext && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-[#667285] mr-1">Contoh:</span>
+                {STARTER_TOPICS.map((sample) => (
                   <button
+                    key={sample.label}
                     type="button"
                     disabled={isRunning}
-                    onClick={() =>
-                      onUpdateProject((prev) => ({
-                        ...prev,
-                        sourceUrl: undefined,
-                        sourceTextContext: undefined,
-                      }))
-                    }
-                    className="inline-flex items-center gap-1 text-[11px] text-[#9AA4B2] hover:text-white whitespace-nowrap"
+                    onClick={() => onUpdateProject((prev) => ({ ...prev, topic: sample.topic }))}
+                    className="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#94A0B2] hover:border-white/25 hover:text-white transition-colors"
                   >
-                    <X className="h-3 w-3" />
-                    Reset Sumber
+                    {sample.label}
                   </button>
+                ))}
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-[#94A0B2] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  disabled={isRunning}
+                  checked={Boolean(project.dialogueMode)}
+                  onChange={(e) =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      dialogueMode: e.target.checked,
+                    }))
+                  }
+                  className="h-3.5 w-3.5 rounded accent-[#E5484D]"
+                />
+                <Mic className="h-3.5 w-3.5 text-[#94A0B2]" />
+                <span>Dialog 2 Suara (Podcast)</span>
+              </label>
+            </div>
+
+            {/* Collapsible Link / PDF Importer */}
+            {(showSourceImporter || Boolean(project.sourceTextContext)) && (
+              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#EDF0F5]">
+                    Konversi Link Artikel atau Dokumen PDF/TXT
+                  </span>
+                  {project.sourceTextContext && (
+                    <button
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() =>
+                        onUpdateProject((prev) => ({
+                          ...prev,
+                          sourceUrl: undefined,
+                          sourceTextContext: undefined,
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] text-[#94A0B2] hover:text-white whitespace-nowrap"
+                    >
+                      <X className="h-3 w-3" />
+                      Hapus Sumber
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="url"
+                    aria-label="Tautan Artikel atau Blog"
+                    disabled={isRunning || isExtractingSource}
+                    value={articleUrlInput}
+                    onChange={(e) => setArticleUrlInput(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 min-w-[180px] rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white placeholder-[#667285] focus:border-[#E5484D] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={isRunning || isExtractingSource}
+                    onClick={handleExtractUrl}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {isExtractingSource ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Globe className="h-3.5 w-3.5 text-[#E5484D]" />
+                    )}
+                    Ambil Artikel
+                  </button>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
+                    <Upload className="h-3.5 w-3.5 text-[#E5484D]" />
+                    Upload PDF/TXT
+                    <input
+                      type="file"
+                      accept=".pdf,.txt,.md,application/pdf,text/plain"
+                      disabled={isRunning || isExtractingSource}
+                      onChange={handleUploadSourceDoc}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {project.sourceTextContext && (
+                  <p className="text-[11px] font-mono-tabular text-emerald-400">
+                    Dokumen siap: {project.sourceTextContext.split(/\s+/).filter(Boolean).length} kata akan dirangkum ke video.
+                  </p>
                 )}
               </div>
-
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="url"
-                  aria-label="Tautan Artikel atau Blog"
-                  disabled={isRunning || isExtractingSource}
-                  value={articleUrlInput}
-                  onChange={(e) => setArticleUrlInput(e.target.value)}
-                  placeholder="Tempel link artikel/blog (https://...)"
-                  className="flex-1 min-w-[200px] rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  disabled={isRunning || isExtractingSource}
-                  onClick={handleExtractUrl}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/50 bg-[#E5484D]/15 px-3 py-2 text-xs font-semibold text-white hover:bg-[#E5484D]/30 disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  {isExtractingSource ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Globe className="h-3.5 w-3.5 text-[#E5484D]" />
-                  )}
-                  Ambil Artikel
-                </button>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
-                  <Upload className="h-3.5 w-3.5 text-[#E5484D]" />
-                  Upload PDF/TXT
-                  <input
-                    type="file"
-                    accept=".pdf,.txt,.md,application/pdf,text/plain"
-                    disabled={isRunning || isExtractingSource}
-                    onChange={handleUploadSourceDoc}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              {project.sourceTextContext && (
-                <p className="text-[11px] font-mono-tabular text-emerald-300">
-                  Dokumen aktif: {project.sourceTextContext.split(/\s+/).filter(Boolean).length} kata siap dirangkum otomatis ke video.
-                </p>
-              )}
-            </div>
-
-            {/* 2-Speaker Dialogue Mode Toggle */}
-            <label className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 cursor-pointer">
-              <div className="flex items-center gap-2.5">
-                <Mic className="h-4 w-4 text-[#E5484D] shrink-0" />
-                <div>
-                  <span className="block text-xs font-semibold text-white">
-                    Mode Dialog 2 Suara (Podcast Host A &amp; Host B)
-                  </span>
-                  <span className="block text-[11px] text-[#9AA4B2]">
-                    Naskah &amp; voiceover dibuat bergantian antar 2 narator berbeda secara otomatis.
-                  </span>
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                disabled={isRunning}
-                checked={Boolean(project.dialogueMode)}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    dialogueMode: e.target.checked,
-                  }))
-                }
-                className="h-4 w-4 accent-[#E5484D] shrink-0"
-              />
-            </label>
+            )}
           </div>
 
-          <div>
-            <span className="mb-2.5 block text-sm font-semibold text-white">
-              2. Pilih Format Video (1 Klik)
-            </span>
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              {QUICK_FORMATS.map((fmt) => {
-                const active =
-                  project.aspectRatio === fmt.ratio && project.targetDurationSec === fmt.durationSec;
-                return (
-                  <button
-                    key={fmt.id}
-                    type="button"
-                    disabled={isRunning}
-                    onClick={() =>
-                      onUpdateProject((prev) => ({
-                        ...prev,
-                        aspectRatio: fmt.ratio,
-                        targetDurationSec: fmt.durationSec,
-                      }))
-                    }
-                    className={`rounded-lg border p-3 text-left transition-colors ${
-                      active
-                        ? 'border-[#E5484D] bg-[#181E2C] text-white'
-                        : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:border-white/25 hover:text-white'
-                    }`}
-                  >
-                    <p className="text-xs font-semibold text-white">{fmt.title}</p>
-                    <p className="mt-0.5 font-mono-tabular text-[11px] text-[#9AA4B2]">{fmt.subtitle}</p>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="mt-4">
-              <span className="mb-2 block text-xs font-medium text-[#9AA4B2]">
-                Strategi Pemilihan Visual &amp; Footage Otomatis
-              </span>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={isRunning}
-                  onClick={() => setVisualSourceMode('hybrid')}
-                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                    visualSourceMode === 'hybrid'
-                      ? 'border-[#E5484D] bg-[#181E2C] text-white'
-                      : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
-                  }`}
-                >
-                  <span className="block font-semibold text-white">Hibrid Cerdas (AI + Media Nyata)</span>
-                  <span className="block text-[11px] text-[#9AA4B2]">
-                    Gabungan visual AI &amp; foto/video NASA/Wikimedia terverifikasi.
+          {/* Section 2: Aspect Ratio, Target Duration, Visual & AI */}
+          <div className="space-y-4 border-t border-white/10 pt-5">
+            <div className="grid gap-4 sm:grid-cols-12">
+              {/* Ratio */}
+              <div className="sm:col-span-5">
+                <span className="mb-2 block text-xs font-medium text-[#94A0B2]">
+                  Rasio Layar
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { ratio: '9:16', title: '9:16 Vertical', sub: 'Shorts / Reels' },
+                      { ratio: '16:9', title: '16:9 Wide', sub: 'YouTube' },
+                    ] as const
+                  ).map((item) => {
+                    const active = project.aspectRatio === item.ratio;
+                    return (
+                      <button
+                        key={item.ratio}
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() =>
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            aspectRatio: item.ratio,
+                          }))
+                        }
+                        className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                          active
+                            ? 'border-[#E5484D] bg-[#181E2C] text-white'
+                            : 'border-white/10 bg-[#0B0E14] text-[#94A0B2] hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        <p className="text-xs font-medium text-white whitespace-nowrap">{item.title}</p>
+                        <p className="text-[11px] text-[#94A0B2] whitespace-nowrap">{item.sub}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Duration Presets (Independent & Visible!) */}
+              <div className="sm:col-span-7">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#94A0B2]">
+                    Durasi Video Target
                   </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isRunning}
-                  onClick={() => setVisualSourceMode('factual-media')}
-                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                    visualSourceMode === 'factual-media'
-                      ? 'border-[#E5484D] bg-[#181E2C] text-white'
-                      : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
-                  }`}
-                >
-                  <span className="block font-semibold text-white">Prioritas Footage &amp; Foto Nyata</span>
-                  <span className="block text-[11px] text-[#9AA4B2]">
-                    Mengutamakan klip video MP4 &amp; arsip foto faktual berbasis kata kunci.
+                  <span className="font-mono-tabular text-[11px] text-[#EDF0F5]">
+                    {project.targetDurationSec} detik
                   </span>
-                </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                  {DURATION_PRESETS.map((dur) => {
+                    const active = project.targetDurationSec === dur.value;
+                    return (
+                      <button
+                        key={dur.value}
+                        type="button"
+                        disabled={isRunning}
+                        title={dur.hint}
+                        onClick={() =>
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            targetDurationSec: dur.value,
+                          }))
+                        }
+                        className={`rounded-lg border px-2 py-2.5 text-center font-mono-tabular text-xs font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-[#E5484D] bg-[#E5484D]/15 text-white'
+                            : 'border-white/10 bg-[#0B0E14] text-[#94A0B2] hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {dur.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            {/* Express Multi-AI Brain & Voice Cloning Selector */}
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3">
-                <label htmlFor="autopilot-ai-provider" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                  Otak AI Penulis &amp; Riset (100% Gratis)
+            {/* Visual Strategy & AI/Voice Selectors */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="autopilot-visual-mode" className="mb-1.5 block text-xs font-medium text-[#94A0B2]">
+                  Strategi Visual
+                </label>
+                <select
+                  id="autopilot-visual-mode"
+                  disabled={isRunning}
+                  value={visualSourceMode}
+                  onChange={(e) => setVisualSourceMode(e.target.value as VisualSourceMode)}
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  <option value="hybrid">Hibrid (AI + Media Nyata)</option>
+                  <option value="factual-media">Prioritas Foto &amp; Klip Nyata</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="autopilot-ai-provider" className="mb-1.5 block text-xs font-medium text-[#94A0B2]">
+                  Otak AI Penulis
                 </label>
                 <select
                   id="autopilot-ai-provider"
@@ -1382,19 +1353,19 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                       aiProvider: e.target.value as AiProvider,
                     }))
                   }
-                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
                 >
                   {AI_PROVIDER_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>
-                      {opt.label} ({opt.badge})
+                      {opt.label}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-3">
-                <label htmlFor="autopilot-tts-provider" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                  Mesin Suara &amp; AI Voice Cloning
+              <div>
+                <label htmlFor="autopilot-tts-provider" className="mb-1.5 block text-xs font-medium text-[#94A0B2]">
+                  Suara Narator AI
                 </label>
                 <select
                   id="autopilot-tts-provider"
@@ -1406,17 +1377,17 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                       ttsProvider: e.target.value as StudioConfig['ttsProvider'],
                     }))
                   }
-                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-white focus:border-[#E5484D] focus:outline-none"
                 >
-                  <option value="edge-tts">Edge Neural TTS (Gratis · Natural)</option>
+                  <option value="edge-tts">Edge Neural (Gratis)</option>
                   <option value="voice-clone">
                     {activeCloneProfile
-                      ? `AI Voice Clone: ${activeCloneProfile.name}`
-                      : 'AI Voice Clone (Atur Sampel di Tahap 2)'}
+                      ? `Clone: ${activeCloneProfile.name}`
+                      : 'AI Voice Clone'}
                   </option>
-                  <option value="openai-tts">ChatGPT Smart Voice (OpenAI / Gratis Fallback)</option>
-                  <option value="gemini-tts">Gemini 3.8 TTS (Multi-Bahasa Gratis)</option>
-                  <option value="elevenlabs">ElevenLabs AI Studio</option>
+                  <option value="openai-tts">ChatGPT Voice</option>
+                  <option value="gemini-tts">Gemini 3.8 TTS</option>
+                  <option value="elevenlabs">ElevenLabs Studio</option>
                 </select>
               </div>
             </div>
@@ -1427,26 +1398,26 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
               <button
                 type="button"
                 onClick={() => setShowAdvanced((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9AA4B2] hover:text-white"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#94A0B2] hover:text-white"
               >
                 {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                {showAdvanced ? 'Sembunyikan Pengaturan Lanjutan' : 'Pengaturan Lanjutan (Gaya Visual, Musik, Bahasa)'}
+                {showAdvanced ? 'Sembunyikan Opsi Lanjutan' : 'Opsi Lanjutan (Gaya, Musik, Subtitle, Seri)'}
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowBatchQueue((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 hover:text-sky-200"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#94A0B2] hover:text-white"
               >
-                <ListChecks className="h-4 w-4" />
-                {showBatchQueue ? 'Tutup Antrean Batch' : 'Antrean Otomatisasi Batch (Multi-Topik Pro)'}
+                <ListChecks className="h-4 w-4 text-[#E5484D]" />
+                {showBatchQueue ? 'Tutup Antrean Batch' : 'Antrean Batch Multi-Topik'}
               </button>
             </div>
 
             {showAdvanced && (
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="autopilot-series-name" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                  <label htmlFor="autopilot-series-name" className="mb-2 block text-xs font-medium text-[#94A0B2]">
                     Nama Seri Video (Opsional)
                   </label>
                   <input
@@ -1462,12 +1433,12 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                       }))
                     }
                     placeholder="Contoh: Belajar Kuantum"
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#667285] focus:border-[#E5484D] focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="autopilot-episode-num" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                  <label htmlFor="autopilot-episode-num" className="mb-2 block text-xs font-medium text-[#94A0B2]">
                     Nomor Episode
                   </label>
                   <input
@@ -1487,7 +1458,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                 </div>
 
                 <div>
-                  <label htmlFor="autopilot-duration" className="mb-2 block text-xs font-medium text-[#9AA4B2]">
+                  <label htmlFor="autopilot-duration" className="mb-2 block text-xs font-medium text-[#94A0B2]">
                     Durasi Kustom
                   </label>
                   <select
@@ -1503,7 +1474,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                     <option value={45}>45 detik (Shorts Optimal FYP)</option>
                     <option value={60}>60 detik (Shorts Maksimal)</option>
                     <option value={90}>90 detik (YouTube Ringkas)</option>
-                    <option value={180}>180 detik (YouTube Edukasi)</option>
+                    <option value={180}>180 detik (3 Menit Mendalam)</option>
+                    <option value={300}>300 detik (5 Menit Dokumenter)</option>
                   </select>
                 </div>
 
@@ -1732,28 +1704,18 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           </div>
 
           <div className="border-t border-white/10 pt-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="text-xs text-[#9AA4B2]">
+            <div className="text-xs text-[#94A0B2]">
               <span>
-                Mode Multi-AI aktif:{' '}
-                <strong className="text-white">
+                {project.aspectRatio} · {project.targetDurationSec}s ·{' '}
+                <strong className="text-[#EDF0F5]">
                   {AI_PROVIDER_OPTIONS.find((p) => p.id === (config.aiProvider || 'auto'))?.label ||
-                    'Auto AI Gratis'}
-                </strong>{' '}
-                · Suara:{' '}
-                <strong className="text-white">
-                  {config.ttsProvider === 'voice-clone'
-                    ? activeCloneProfile
-                      ? `Clone (${activeCloneProfile.name})`
-                      : 'AI Voice Clone'
-                    : config.ttsProvider === 'openai-tts'
-                    ? 'ChatGPT Smart Voice'
-                    : config.ttsProvider}
+                    'Auto AI'}
                 </strong>{' '}
                 ·{' '}
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="text-white underline underline-offset-2 hover:text-[#E5484D]"
+                  className="text-[#EDF0F5] underline underline-offset-2 hover:text-[#E5484D]"
                 >
                   Atur Key &amp; Suara
                 </button>
@@ -1764,7 +1726,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
               <button
                 type="button"
                 onClick={handleCancel}
-                className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-5 py-3 text-sm font-semibold text-red-200 hover:bg-red-500/25 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-5 py-2.5 text-sm font-medium text-red-200 hover:bg-red-500/25 whitespace-nowrap shrink-0"
               >
                 <Square className="h-4 w-4" />
                 Batalkan Proses
@@ -1773,10 +1735,10 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
               <button
                 type="button"
                 onClick={handleRunAutopilot}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
               >
                 <Wand2 className="h-4 w-4" />
-                Buat Video Sekarang (Otomatis)
+                Buat Video Sekarang
               </button>
             )}
           </div>
@@ -1785,8 +1747,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         {/* Right: Live Pipeline Progress + Render Viewport */}
         <section className="lg:col-span-5 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-white">Proses Produksi Otomatis</h2>
-            <span className="font-mono-tabular text-xs text-[#9AA4B2]">
+            <h2 className="text-sm font-semibold text-white">Progress Produksi</h2>
+            <span className="font-mono-tabular text-xs text-[#94A0B2]">
               {isRunning ? `${renderPercent}%` : 'Siap'}
             </span>
           </div>
@@ -1795,27 +1757,27 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             {pipelineSteps.map((step) => {
               const status = stepStatus[step.key];
               return (
-                <div key={step.key} className="flex items-center justify-between gap-3 py-3">
+                <div key={step.key} className="flex items-center justify-between gap-3 py-2.5">
                   <div>
                     <p
-                      className={`text-sm font-medium ${
+                      className={`text-xs font-medium ${
                         status === 'done'
-                          ? 'text-emerald-300'
+                          ? 'text-emerald-400'
                           : status === 'running'
                           ? 'text-white'
-                          : 'text-[#9AA4B2]'
+                          : 'text-[#94A0B2]'
                       }`}
                     >
                       {step.title}
                     </p>
-                    <p className="text-xs text-[#6C7687]">{step.subtitle}</p>
+                    <p className="text-[11px] text-[#667285]">{step.subtitle}</p>
                   </div>
                   <div className="shrink-0">
                     {status === 'running' && (
                       <Loader2 className="h-4 w-4 animate-spin text-[#E5484D]" />
                     )}
                     {status === 'done' && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
-                    {status === 'idle' && <Circle className="h-4 w-4 text-[#343D4F]" />}
+                    {status === 'idle' && <Circle className="h-4 w-4 text-[#2C3444]" />}
                   </div>
                 </div>
               );
@@ -1831,19 +1793,19 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             <canvas ref={canvasRef} className="h-full w-full object-contain" />
             {!isRunning && (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
-                <Play className="h-8 w-8 text-[#6C7687]" />
-                <p className="mt-2.5 text-xs font-medium text-[#E6E9EF]">
+                <Play className="h-7 w-7 text-[#667285]" />
+                <p className="mt-2.5 text-xs font-medium text-[#EDF0F5]">
                   Pratinjau Live Render
                 </p>
-                <p className="mt-1 text-xs text-[#6C7687]">
-                  Setelah klik Buat Semua Otomatis, video Anda akan dirakit langsung di sini lalu membuka pilihan Simpan atau Push YouTube.
+                <p className="mt-1 text-xs text-[#667285]">
+                  Klik &ldquo;Buat Video Sekarang&rdquo; untuk merakit video otomatis dan langsung membawanya ke halaman ekspor.
                 </p>
               </div>
             )}
           </div>
 
           {activeLog && (
-            <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs text-[#E6E9EF]">
+            <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs text-[#EDF0F5]">
               {activeLog}
             </div>
           )}

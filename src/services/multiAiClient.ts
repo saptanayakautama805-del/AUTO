@@ -14,7 +14,9 @@ import {
   buildLocalSeoFallback,
   buildLocalVisualPromptsFallback,
   buildViralTemplateFallback,
+  extractEnglishVisualQuery,
   GeneratedScriptResult,
+  getTargetScenePlan,
   SeriesContextInput,
   SourceContentInput,
 } from './geminiClient';
@@ -246,6 +248,104 @@ export function buildSocialKitsFallback(params: {
   };
 }
 
+function calibrateScenesToTargetDuration(params: {
+  scenes: SceneSegment[];
+  targetDurationSec: number;
+  aspectRatio: AspectRatio;
+  topic: string;
+  language: string;
+  knowledge?: KnowledgeBrief;
+  seriesContext?: SeriesContextInput;
+  dialogueMode?: boolean;
+  sourceContent?: SourceContentInput;
+}): SceneSegment[] {
+  const plan = getTargetScenePlan(params.targetDurationSec, params.aspectRatio);
+  const minTargetWords = Math.round(plan.targetWords * 0.86);
+  const englishTopic = extractEnglishVisualQuery(params.topic, params.knowledge?.englishQuery);
+
+  let working: SceneSegment[] = params.scenes.map((sc, idx) => {
+    const cleanSearch = (sc.visualSearchQuery || '').trim();
+    const enSearch =
+      cleanSearch && cleanSearch.split(/\s+/).length <= 6
+        ? extractEnglishVisualQuery(cleanSearch, englishTopic)
+        : extractEnglishVisualQuery(`${sc.title} ${params.topic}`, englishTopic);
+    const words = sc.narration.split(/\s+/).filter(Boolean).length;
+    return {
+      ...sc,
+      id: sc.id || `scene-${Date.now()}-${idx + 1}`,
+      visualSearchQuery: enSearch,
+      visualKeywordTags: enSearch.split(/\s+/).slice(0, 5),
+      durationSec: Math.max(4, Math.round(words / plan.wordsPerSec + 0.5)),
+    };
+  });
+
+  const countWords = (list: SceneSegment[]) =>
+    list.reduce((sum, s) => sum + (s.narration || '').split(/\s+/).filter(Boolean).length, 0);
+
+  // If AI output fell noticeably short of the requested duration (e.g. 34s instead of 180s),
+  // enrich body scenes & splice topic-focused fallback chapters so actual voiceover matches targetDurationSec.
+  if (countWords(working) < minTargetWords) {
+    const expansion = buildViralTemplateFallback({
+      topic: params.topic,
+      aspectRatio: params.aspectRatio,
+      targetDurationSec: params.targetDurationSec,
+      language: params.language,
+      knowledge: params.knowledge,
+      seriesContext: params.seriesContext,
+      dialogueMode: params.dialogueMode,
+      sourceContent: params.sourceContent,
+    });
+
+    const extraBodyPool = expansion.scenes.filter((s) => s.role !== 'hook' && s.role !== 'cta');
+    let poolIdx = 0;
+
+    // Step A: enrich short middle scenes first
+    const bodyWordTarget = Math.max(24, Math.round(plan.wordsPerScene * 0.92));
+    working = working.map((sc, idx) => {
+      if (idx === 0 || idx === working.length - 1 || sc.role === 'hook' || sc.role === 'cta') {
+        return sc;
+      }
+      let curText = sc.narration.trim();
+      let curWords = curText.split(/\s+/).filter(Boolean).length;
+      while (curWords < bodyWordTarget && poolIdx < extraBodyPool.length) {
+        const donor = extraBodyPool[poolIdx++];
+        const firstTwoSentences = donor.narration
+          .split(/(?<=[.!?])\s+/)
+          .slice(0, 2)
+          .join(' ')
+          .trim();
+        if (firstTwoSentences && !curText.includes(firstTwoSentences.slice(0, 28))) {
+          curText = `${curText}${/[.!?]$/.test(curText) ? '' : '.'} ${firstTwoSentences}`;
+          curWords = curText.split(/\s+/).filter(Boolean).length;
+        }
+      }
+      return {
+        ...sc,
+        narration: curText,
+        durationSec: Math.max(5, Math.round(curWords / plan.wordsPerSec + 0.5)),
+      };
+    });
+
+    // Step B: if still below target words/sceneCount, insert remaining topic-focused scenes before CTA
+    const hasTailCta = working.length >= 2;
+    const headAndBody = hasTailCta ? working.slice(0, working.length - 1) : [...working];
+    const tailCta = hasTailCta ? working[working.length - 1] : null;
+
+    while (countWords([...headAndBody, ...(tailCta ? [tailCta] : [])]) < minTargetWords && poolIdx < extraBodyPool.length) {
+      const nextScene = extraBodyPool[poolIdx++];
+      headAndBody.push({
+        ...nextScene,
+        id: `scene-${Date.now()}-cal-${headAndBody.length + 1}`,
+        speakerRole: params.dialogueMode ? (headAndBody.length % 2 === 0 ? 'A' : 'B') : undefined,
+      });
+    }
+
+    working = tailCta ? [...headAndBody, tailCta] : headAndBody;
+  }
+
+  return working;
+}
+
 export async function generateScriptWithBestAi(params: {
   config: StudioConfig;
   topic: string;
@@ -258,11 +358,9 @@ export async function generateScriptWithBestAi(params: {
   dialogueMode?: boolean;
   sourceContent?: SourceContentInput;
 }): Promise<GeneratedScriptResult & { aiProviderUsed?: string; aiModelUsed?: string }> {
-  const isShorts = params.aspectRatio === '9:16' || params.targetDurationSec <= 60;
-  const recommendedScenes = Math.max(
-    4,
-    Math.min(9, Math.round(params.targetDurationSec / (isShorts ? 9 : 14)))
-  );
+  const isShorts = params.aspectRatio === '9:16' && params.targetDurationSec <= 60;
+  const plan = getTargetScenePlan(params.targetDurationSec, params.aspectRatio);
+  const recommendedScenes = plan.sceneCount;
 
   const knowledgeContext = params.knowledge?.keyFacts?.length
     ? `\nREFERENSI FAKTA TERVERIFIKASI:\n${params.knowledge.keyFacts
@@ -284,19 +382,21 @@ export async function generateScriptWithBestAi(params: {
     : '';
 
   const prompt = `Anda adalah kreator viral multi-platform (YouTube, TikTok, Instagram Reels, Facebook Reels), jurnalis fakta, dan sutradara visual AI.
-Buat naskah video yang 100% NYAMBUNG dengan topik, akurat secara fakta, retensi tinggi, dan memiliki kata kunci visual bahasa Inggris yang TEPAT untuk mencari foto/video dokumenter asli tiap adegan:
-- Topik: "${params.topic}"
+Buat naskah video yang 100% NYAMBUNG dengan ide topik user, akurat secara fakta, retensi tinggi, dan memiliki kata kunci visual bahasa Inggris yang TEPAT untuk mencari foto/video dokumenter asli tiap adegan:
+- Ide / Topik User: "${params.topic}"
 - Format & Rasio: ${params.aspectRatio} (${isShorts ? 'Vertical Shorts/Reels/TikTok · ritme cepat 3 detik hook' : 'Landscape YouTube · storytelling tajam'})
-- Target Durasi: ${params.targetDurationSec} detik (${recommendedScenes} segmen)
+- Target Durasi WAJIB: ${params.targetDurationSec} detik -> pecah menjadi ${recommendedScenes} segmen dengan TOTAL ${plan.targetWords} kata narasi (~${plan.wordsPerScene} kata per segmen agar durasi bicara pas ${params.targetDurationSec} detik dan TIDAK kependekan!)
 - Tone: ${params.tone}
 - Bahasa Narasi: ${params.language}
 ${knowledgeContext}${sourcePromptNote}${seriesPromptNote}${dialoguePromptNote}
 
-ATURAN KRUSIAL AGAR VISUAL & TOPIK 100% NYAMBUNG:
-1. Setiap segmen WAJIB memiliki "visualSearchQuery": 3-5 kata benda BAHASA INGGRIS yang menggambarkan objek NYATA dari kalimat narration segmen tersebut untuk pencarian Wikimedia Commons / Wikipedia / NASA (misal topik kucing tidur -> "sleeping domestic cat", bukan kalimat abstrak).
-2. Setiap segmen WAJIB memiliki "visualPrompt": deskripsi visual detail berbahasa Inggris (20-35 kata) yang benar-benar menggambarkan narasi segmen itu.
-3. Scene 1 (role: "hook") wajib memancing rasa penasaran dalam 3 detik pertama (maks 20 kata) tanpa sapaan basi.
-4. Scene terakhir (role: "cta") ajak penonton komentar, share, dan follow/subscribe.
+ATURAN KRUSIAL AGAR VISUAL, DURASI & IDE 100% NYAMBUNG:
+1. Setiap kalimat WAJIB membahas langsung ide "${params.topic}" secara spesifik, praktis/faktual, dan mendalam (jangan pernah memakai kalimat template umum yang melenceng).
+2. WAJIB hasilkan tepat ${recommendedScenes} segmen dengan total kata mendekati ${plan.targetWords} kata sehingga video benar-benar berdurasi ${params.targetDurationSec} detik saat dibacakan voiceover!
+3. Setiap segmen WAJIB memiliki "visualSearchQuery": 3-5 kata benda BAHASA INGGRIS yang menggambarkan objek NYATA dari kalimat narration segmen tersebut untuk pencarian Wikimedia Commons / Wikipedia / NASA (misal topik kucing tidur -> "sleeping domestic cat", bukan kalimat abstrak).
+4. Setiap segmen WAJIB memiliki "visualPrompt": deskripsi visual detail berbahasa Inggris (20-35 kata) yang benar-benar menggambarkan narasi segmen itu.
+5. Scene 1 (role: "hook") wajib memancing rasa penasaran dalam 3 detik pertama (maks 20 kata) tanpa sapaan basi.
+6. Scene terakhir (role: "cta") ajak penonton komentar, share, dan follow/subscribe.
 
 Kembalikan HANYA JSON valid:
 {
@@ -322,7 +422,7 @@ Kembalikan HANYA JSON valid:
     const out = await callBestAi(params.config, {
       prompt,
       systemInstruction:
-        'You return strictly valid JSON matching the requested video script schema. Ensure every visualSearchQuery uses concrete English nouns directly matching that scene narration.',
+        'You return strictly valid JSON matching the requested video script schema. Honor the exact requested segment count and total spoken word budget so the voiceover hits the target duration. Ensure every visualSearchQuery uses concrete English nouns directly matching that scene narration.',
       jsonMode: true,
       useSearch: !params.sourceContent?.text,
     });
@@ -349,10 +449,10 @@ Kembalikan HANYA JSON valid:
       throw new Error('JSON tidak berisi daftar segmen.');
     }
 
-    const scenes: SceneSegment[] = scenesRaw.map((item, idx) => {
+    const mappedScenes: SceneSegment[] = scenesRaw.map((item, idx) => {
       const narration = String(item.narration || '').trim();
       const words = narration.split(/\s+/).filter(Boolean).length;
-      const estimatedDur = Math.max(4, Math.min(40, Math.round(Number(item.durationSec) || words / 2.5 + 1)));
+      const estimatedDur = Math.max(4, Math.min(45, Math.round(Number(item.durationSec) || words / plan.wordsPerSec + 0.6)));
       const searchQ = String(item.visualSearchQuery || '').trim();
       return {
         id: `scene-${Date.now()}-${idx + 1}`,
@@ -370,6 +470,18 @@ Kembalikan HANYA JSON valid:
         visualKeywordTags: searchQ ? searchQ.split(/\s+/).slice(0, 5) : undefined,
         visualPrompt: String(item.visualPrompt || '').trim(),
       };
+    });
+
+    const scenes = calibrateScenesToTargetDuration({
+      scenes: mappedScenes,
+      targetDurationSec: params.targetDurationSec,
+      aspectRatio: params.aspectRatio,
+      topic: params.topic,
+      language: params.language,
+      knowledge: params.knowledge,
+      seriesContext: params.seriesContext,
+      dialogueMode: params.dialogueMode,
+      sourceContent: params.sourceContent,
     });
 
     const titleOptions =

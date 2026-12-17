@@ -394,6 +394,10 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
     } | null;
     const pages = Object.values(data?.query?.pages ?? {});
     for (const p of pages) {
+      const titleStr = String((p as { title?: string }).title || '').toLowerCase();
+      if (/(flag of|coat of arms|emblem of|locator map|blank map|diagram|logo|signature)/.test(titleStr)) {
+        continue;
+      }
       const src =
         p?.thumbnail?.source ||
         p?.imageinfo?.[0]?.thumburl ||

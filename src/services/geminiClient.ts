@@ -231,7 +231,186 @@ function splitSourceSentences(raw: string): string[] {
     .replace(/\s+/g, ' ')
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 30 && s.length <= 260);
+    .filter((s) => s.length >= 24 && s.length <= 280);
+}
+
+export function getTargetScenePlan(targetDurationSec: number, aspectRatio: AspectRatio): {
+  sceneCount: number;
+  wordsPerSec: number;
+  targetWords: number;
+  wordsPerScene: number;
+} {
+  const safeDur = Math.max(20, Math.min(420, Math.round(targetDurationSec || 45)));
+  const isShorts = aspectRatio === '9:16' && safeDur <= 60;
+  const wordsPerSec = isShorts ? 2.55 : 2.42;
+  let sceneCount = 5;
+  if (safeDur <= 35) sceneCount = 4;
+  else if (safeDur <= 55) sceneCount = 5;
+  else if (safeDur <= 75) sceneCount = 6;
+  else if (safeDur <= 110) sceneCount = 8;
+  else if (safeDur <= 145) sceneCount = 10;
+  else if (safeDur <= 210) sceneCount = 12;
+  else sceneCount = 15;
+
+  const targetWords = Math.round(safeDur * wordsPerSec);
+  const wordsPerScene = Math.max(16, Math.round(targetWords / sceneCount));
+  return { sceneCount, wordsPerSec, targetWords, wordsPerScene };
+}
+
+const ID_EN_VISUAL_LEXICON: Record<string, string> = {
+  kucing: 'cat',
+  anjing: 'dog',
+  hewan: 'animal wildlife',
+  tidur: 'sleeping',
+  pagi: 'morning sunrise',
+  malam: 'night sky',
+  kebiasaan: 'daily routine',
+  fokus: 'focus workspace',
+  kerja: 'office work',
+  kopi: 'coffee',
+  susu: 'milk latte',
+  teh: 'tea cup',
+  minuman: 'iced drink',
+  es: 'iced beverage',
+  gula: 'caramel syrup',
+  roti: 'bakery bread',
+  kue: 'pastry cake',
+  warung: 'street cafe',
+  toko: 'retail shop',
+  jualan: 'shop customer',
+  pelanggan: 'smiling customer',
+  promosi: 'digital marketing',
+  omzet: 'cash register',
+  resep: 'kitchen recipe',
+  bisnis: 'business shop',
+  usaha: 'small business',
+  modal: 'finance planning',
+  uang: 'money finance',
+  investasi: 'stock investment',
+  saham: 'trading chart',
+  emas: 'gold bullion',
+  teknologi: 'modern technology',
+  ai: 'artificial intelligence',
+  robot: 'robotics engineering',
+  komputer: 'computer hardware',
+  kuantum: 'quantum physics',
+  internet: 'global network',
+  hp: 'smartphone mobile',
+  media: 'content creator',
+  video: 'video camera',
+  youtube: 'creator studio',
+  makanan: 'culinary food',
+  masak: 'cooking chef',
+  kesehatan: 'health wellness',
+  olahraga: 'fitness workout',
+  diet: 'healthy meal',
+  otak: 'human brain',
+  jantung: 'human heart',
+  stres: 'calm meditation',
+  belajar: 'study notebook',
+  bahasa: 'language study',
+  sejarah: 'ancient history',
+  peradaban: 'ancient civilization',
+  romawi: 'ancient rome',
+  mesir: 'egypt pyramids',
+  piramida: 'pyramid desert',
+  indonesia: 'indonesia landscape',
+  jakarta: 'jakarta skyline',
+  jepang: 'japan tokyo',
+  bumi: 'planet earth',
+  angkasa: 'outer space',
+  planet: 'planet cosmos',
+  bulan: 'lunar moon',
+  matahari: 'solar sun',
+  laut: 'ocean sea',
+  hutan: 'rainforest nature',
+  gunung: 'mountain peak',
+  energi: 'solar energy',
+  listrik: 'power grid',
+  mobil: 'electric car',
+  pesawat: 'aviation airplane',
+  dna: 'dna helix',
+  crispr: 'genetics lab',
+  sains: 'science laboratory',
+  psikologi: 'mind psychology',
+  komunikasi: 'conversation discussion',
+  sukses: 'success summit',
+  produktivitas: 'desk productivity',
+  laptop: 'laptop desk',
+  kantor: 'modern office',
+  rumah: 'modern home',
+  dapur: 'modern kitchen',
+  kamera: 'camera lens',
+};
+
+const ID_EN_STOPWORDS = new Set([
+  'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'dengan', 'atau', 'pada', 'dalam',
+  'cara', 'tips', 'fakta', 'rahasia', 'kenapa', 'mengapa', 'bagaimana', 'apa', 'itu',
+  'ini', 'adalah', 'bisa', 'dapat', 'agar', 'supaya', 'bikin', 'membuat', 'secara',
+  'tanpa', 'lebih', 'paling', 'sangat', 'sering', 'jarang', 'diam', 'ternyata',
+  'hal', 'poin', 'langkah', 'kesalahan', 'kecil', 'besar', 'drastis', 'mudah', 'cepat',
+  'orang', 'kita', 'kamu', 'anda', 'ide', 'baru', 'lama', 'punya', 'harus', 'wajib',
+  'perlu', 'sudah', 'belum', 'bukan', 'tidak', 'jangan', 'hanya', 'saja', 'juga',
+  'lagi', 'kali', 'jam', 'menit', 'detik', 'hari', 'bulan', 'tahun', 'meningkat',
+  'menurun', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan',
+  'the', 'and', 'for', 'with', 'about', 'why', 'how', 'what', 'that', 'this',
+  'from', 'into', 'your', 'most', 'real', 'truth', 'modern', 'detailed',
+]);
+
+export function extractEnglishVisualQuery(rawText: string, fallbackEnglish?: string): string {
+  const base = (fallbackEnglish || '').trim();
+  const tokens = rawText
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !ID_EN_STOPWORDS.has(t));
+
+  const mapped: string[] = [];
+  const passThrough: string[] = [];
+  const indonesianMorphology = /^(mem|men|meng|meny|ber|ter|per|peng|pen)|((nya|kan|lah))$/i;
+
+  for (const t of tokens) {
+    if (ID_EN_VISUAL_LEXICON[t]) {
+      mapped.push(...ID_EN_VISUAL_LEXICON[t].split(/\s+/));
+    } else if (/^[a-z0-9-]+$/.test(t) && !indonesianMorphology.test(t) && t.length >= 3) {
+      passThrough.push(t);
+    }
+  }
+
+  const primaryPool = mapped.length > 0 ? [...mapped, ...passThrough] : passThrough;
+  const combined = Array.from(
+    new Set([
+      ...primaryPool,
+      ...(base ? base.toLowerCase().split(/\s+/).filter((w) => w.length >= 3 && !ID_EN_STOPWORDS.has(w)) : []),
+    ])
+  ).filter(Boolean);
+
+  return combined.slice(0, 3).join(' ').trim() || base || 'documentary studio scene';
+}
+
+function cleanTopicCore(rawTopic: string): string {
+  return rawTopic
+    .replace(/^(cara kerja|cara|bagaimana|kenapa|mengapa|apa itu|sejarah|fakta|rahasia|penjelasan|tips|panduan|strategi|tutorial)\s+/i, '')
+    .replace(/[?!.]+$/g, '')
+    .trim();
+}
+
+function detectTopicCategory(topic: string): {
+  listCount: number | null;
+  listUnit: string;
+  isHowTo: boolean;
+  isBusiness: boolean;
+  isStory: boolean;
+} {
+  const numMatch = topic.match(/\b([2-9]|10)\s+(kesalahan|kebiasaan|cara|tips|alasan|fakta|ide|langkah|strategi|manfaat|tanda|rahasia|hal|mistakes|habits|ways|tips|reasons|facts|ideas|steps)\b/i);
+  const lower = topic.toLowerCase();
+  return {
+    listCount: numMatch ? Number(numMatch[1]) : null,
+    listUnit: numMatch ? numMatch[2].toLowerCase() : 'poin',
+    isHowTo: /\b(cara|tips|panduan|tutorial|langkah|strategi|metode|belajar|meningkatkan|mengatasi|how to|guide|steps)\b/i.test(lower),
+    isBusiness: /\b(bisnis|usaha|modal|jualan|omzet|cuan|profit|marketing|produk|karir|keuangan|investasi|saham|freelance|startup|uang)\b/i.test(lower),
+    isStory: /\b(kisah|cerita|sejarah|biografi|perjalanan|tragedi|misteri|asal usul|history|story|journey)\b/i.test(lower),
+  };
 }
 
 export function buildViralTemplateFallback(params: {
@@ -244,27 +423,30 @@ export function buildViralTemplateFallback(params: {
   dialogueMode?: boolean;
   sourceContent?: SourceContentInput;
 }): GeneratedScriptResult {
-  const topicLabel = params.topic.trim() || params.sourceContent?.title?.trim() || 'Rahasia Produktivitas Harian';
+  const topicLabel = params.topic.trim() || params.sourceContent?.title?.trim() || 'Ide Konten Kreatif';
+  const coreSubject = cleanTopicCore(topicLabel) || topicLabel;
   const isEnglish = params.language === 'English';
-  const isShorts = params.aspectRatio === '9:16' || params.targetDurationSec <= 60;
-  const sceneDur = isShorts
-    ? Math.max(4, Math.round(params.targetDurationSec / 5))
-    : Math.max(8, Math.round(params.targetDurationSec / 5));
+  const plan = getTargetScenePlan(params.targetDurationSec, params.aspectRatio);
+  const sceneCount = plan.sceneCount;
+  const bodyCount = Math.max(2, sceneCount - 2);
+  const intent = detectTopicCategory(topicLabel);
 
   const epNum = params.seriesContext?.episodeNumber;
   const seriesLabel = params.seriesContext?.seriesName?.trim();
-  const epPrefixId = seriesLabel ? `[${seriesLabel} · Ep ${epNum || 2}] ` : '';
-  const epPrefixEn = seriesLabel ? `[${seriesLabel} · Ep ${epNum || 2}] ` : '';
+  const epPrefix = seriesLabel ? `[${seriesLabel} · Ep ${epNum || 2}] ` : '';
 
   const sourceSentences = params.sourceContent?.text
     ? splitSourceSentences(params.sourceContent.text)
     : [];
 
-  const facts = sourceSentences.length >= 3 ? sourceSentences : (params.knowledge?.keyFacts ?? []);
-  const f1 = facts[0] || '';
-  const f2 = facts[1] || '';
-  const f3 = facts[2] || '';
-  const f4 = facts[3] || '';
+  const allFacts = Array.from(
+    new Set([
+      ...sourceSentences,
+      ...(params.knowledge?.keyFacts ?? []),
+      ...(params.knowledge?.relatedTopics ?? []),
+    ])
+  ).filter((s) => s.length >= 24);
+
   const baseRefs = params.knowledge?.references ?? [];
   const refs: KnowledgeReference[] = params.sourceContent?.url
     ? [
@@ -279,20 +461,319 @@ export function buildViralTemplateFallback(params: {
     : baseRefs;
 
   const isDialogue = Boolean(params.dialogueMode);
-  const visualBase = (params.knowledge?.englishQuery || topicLabel)
-    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .slice(0, 4)
-    .join(' ');
+  const visualBase = extractEnglishVisualQuery(topicLabel, params.knowledge?.englishQuery);
+  const visualModifiersEn = [
+    'close up',
+    'workspace desk',
+    'handcraft action',
+    'customer scene',
+    'studio lighting',
+    'wide shot',
+    'planning notebook',
+    'daily lifestyle',
+    'cinematic angle',
+    'clean architecture',
+    'portrait focus',
+    'natural daylight',
+    'analytical chart',
+    'editorial frame',
+  ];
+
+  const padSceneWords = (text: string, targetWords: number, extensionBank: string[]): string => {
+    let out = text.replace(/\s+/g, ' ').trim();
+    let count = out.split(/\s+/).filter(Boolean).length;
+    let idx = 0;
+    while (count < targetWords - 4 && idx < extensionBank.length) {
+      const extra = extensionBank[idx++].trim();
+      if (extra && !out.includes(extra.slice(0, 28))) {
+        out = `${out}${/[.!?]$/.test(out) ? '' : '.'} ${extra}`;
+        count = out.split(/\s+/).filter(Boolean).length;
+      }
+    }
+    return out;
+  };
+
+  const wordRate = plan.wordsPerSec;
+  const scenes: SceneSegment[] = [];
+  const targetBodyWords = Math.max(20, Math.round((plan.targetWords - 34) / bodyCount));
+
+  // 1. HOOK SCENE (3-5 detik tajam, langsung menyinggung ide user)
+  const hookFact = allFacts[0] || '';
+  const hookRaw = isEnglish
+    ? `${seriesLabel ? `Episode ${epNum || 2} of ${seriesLabel}: ` : ''}${isDialogue ? 'Wait, look closely at ' : 'Stop scrolling—almost everyone overlooks this about '}${coreSubject}. ${hookFact ? hookFact.split(/(?<=[.!?])\s+/)[0] : `Here is what actually drives real results in ${topicLabel}.`}`
+    : `${seriesLabel ? `Episode ${epNum || 2} seri ${seriesLabel}: ` : ''}${isDialogue ? 'Pernah sadar nggak sih soal ' : 'Banyak orang salah kaprah tentang '}${topicLabel}! Padahal, detail kecil inilah yang paling menentukan hasilnya.`;
+
+  const hookWords = hookRaw.split(/\s+/).filter(Boolean).length;
+  scenes.push({
+    id: `scene-${Date.now()}-1`,
+    role: 'hook',
+    speakerRole: isDialogue ? 'A' : undefined,
+    title: seriesLabel ? `Hook Episode ${epNum || 2}` : 'Hook 3 Detik Pertama',
+    narration: hookRaw,
+    durationSec: Math.max(4, Math.min(9, Math.round(hookWords / wordRate + 0.5))),
+    visualHint: isEnglish ? `Arresting opener directly depicting ${topicLabel}` : `Visual pembuka yang langsung menampilkan ${topicLabel}`,
+    visualSearchQuery: `${visualBase} ${visualModifiersEn[0]}`.trim(),
+    visualPrompt: `Dramatic cinematic focal shot directly depicting ${visualBase}, crisp studio lighting, high detail, zero text`,
+  });
+
+  // 2. BODY SCENES (skala dinamis 2 s.d. 13 segmen agar durasi 45s / 90s / 180s / 300s pas)
+  const buildIdTopicAngles = (): Array<{ title: string; lead: string; ext: string[] }> => {
+    const unitCap = intent.listUnit.charAt(0).toUpperCase() + intent.listUnit.slice(1);
+    const angles: Array<{ title: string; lead: string; ext: string[] }> = [];
+
+    if (intent.listCount && intent.listCount >= 2) {
+      angles.push({
+        title: `Akar Masalah ${coreSubject}`,
+        lead: `Sebelum masuk ke ${intent.listCount} ${intent.listUnit} utama tentang ${topicLabel}, kita perlu memahami mengapa pola ini sering terjadi tanpa disadari.`,
+        ext: [
+          `Dalam keseharian, kebanyakan orang terburu-buru mengejar hasil instan sehingga mengabaikan fondasi penting di balik ${coreSubject}.`,
+          `Begitu kita memetakan pemicu awalnya, barulah terlihat bagian mana yang harus diperbaiki lebih dulu agar dampaknya terasa konsisten.`,
+        ],
+      });
+      for (let n = 1; n <= intent.listCount; n++) {
+        angles.push({
+          title: `${unitCap} #${n}: Kunci ${coreSubject}`,
+          lead: `${unitCap} ke-${n} dalam pembahasan ${topicLabel} berkaitan langsung dengan keputusan kecil yang dilakukan berulang kali setiap hari.`,
+          ext: [
+            `Saat bagian ke-${n} ini dibiarkan tanpa kontrol, efek dominonya langsung menurunkan kualitas keseluruhan dari ${coreSubject} yang sedang Anda bangun.`,
+            `Cara paling praktis memperbaikinya adalah memecahnya menjadi langkah sederhana yang bisa langsung dieksekusi mulai hari ini tanpa menunggu kondisi sempurna.`,
+          ],
+        });
+      }
+    }
+
+    if (intent.isBusiness) {
+      angles.push(
+        {
+          title: `Peluang Pasar ${coreSubject}`,
+          lead: `Jika berbicara soal ${topicLabel}, hal pertama yang wajib dibedah adalah kebutuhan nyata pembeli dan celah pasar yang belum tergarap maksimal.`,
+          ext: [
+            `Banyak pemula gagal di tengah jalan karena langsung menyalin konsep orang lain tanpa menghitung margin bersih, biaya operasional, dan kecepatan perputaran modal.`,
+            `Dengan fokus pada satu segmen pembeli yang jelas, ${coreSubject} bisa mulai berjalan jauh lebih ramping dan risikonya tetap terkendali.`,
+          ],
+        },
+        {
+          title: `Strategi Eksekusi & Modal ${coreSubject}`,
+          lead: `Agar ${topicLabel} menghasilkan arus kas yang sehat, alokasikan modal utama hanya pada kualitas inti produk dan pengujian pasar cepat.`,
+          ext: [
+            `Hindari pengeluaran besar di awal untuk hal-hal kosmetik sebelum produk pertama Anda terbukti dibeli berulang kali oleh pelanggan nyata.`,
+            `Catat setiap masukan pembeli dari sepuluh transaksi pertama sebagai bahan perbaikan cepat untuk menaikkan nilai jual di minggu berikutnya.`,
+          ],
+        },
+        {
+          title: `Pemasaran & Skala ${coreSubject}`,
+          lead: `Kunci membuat ${topicLabel} cepat dikenal adalah memadukan cerita nilai produk yang jujur dengan konten pendek yang rutin dibagikan tiap hari.`,
+          ext: [
+            `Tunjukkan proses nyata, keunggulan bahan, dan kepuasan pelanggan secara konsisten supaya kepercayaan terbangun secara organik tanpa bakar uang iklan.`,
+            `Ketika sistem pesan-antar dan pelayanan sudah rapi, barulah Anda menambah variasi produk yang margin keuntungannya paling tinggi.`,
+          ],
+        }
+      );
+    } else if (intent.isHowTo) {
+      angles.push(
+        {
+          title: `Fondasi Utama ${coreSubject}`,
+          lead: `Langkah pertama menguasai ${topicLabel} dimulai dari menyederhanakan target dan menyiapkan lingkungan yang mendukung eksekusi tanpa distraksi.`,
+          ext: [
+            `Banyak orang gagal mempraktikkan ${coreSubject} bukan karena kurang niat, melainkan karena beban awalnya dibuat terlalu berat sejak hari pertama.`,
+            `Mulailah dari porsi terkecil yang tetap bisa Anda lakukan meski sedang sibuk agar ritme kebiasaan baru benar-benar terbentuk.`,
+          ],
+        },
+        {
+          title: `Teknik Praktis ${coreSubject}`,
+          lead: `Inti penerapan ${topicLabel} terletak pada urutan langkah yang terukur dan bisa dievaluasi hasilnya secara langsung.`,
+          ext: [
+            `Fokuskan energi pada dua puluh persen tindakan paling berdampak di dalam ${coreSubject}, lalu singkirkan kebiasaan yang hanya menyita waktu tanpa hasil nyata.`,
+            `Setelah pola dasarnya terasa ringan, Anda bisa menaikkan intensitasnya secara bertahap supaya progres terus meningkat tanpa rasa jenuh.`,
+          ],
+        },
+        {
+          title: `Kesalahan Umum Saat Mempraktikkan ${coreSubject}`,
+          lead: `Salah satu jebakan terbesar dalam ${topicLabel} adalah mengharapkan perubahan drastis dalam semalam lalu berhenti saat hasilnya belum terlihat.`,
+          ext: [
+            `Padahal, konsistensi harian memberi efek majemuk yang jauh lebih besar dibandingkan usaha keras sesekali namun tidak berkesinambungan.`,
+            `Dengan mencatat progres harian secara jujur, Anda dapat langsung mendeteksi hambatan kecil dan memperbaikinya sebelum berubah menjadi kegagalan besar.`,
+          ],
+        }
+      );
+    } else if (intent.isStory) {
+      angles.push(
+        {
+          title: `Latar Belakang ${coreSubject}`,
+          lead: `Kisah di balik ${topicLabel} berawal dari titik balik penting yang mengubah cara pandang banyak orang pada masanya.`,
+          ext: [
+            `Kondisi saat itu penuh keterbatasan dan tantangan nyata yang memaksa lahirnya keputusan berani di luar kebiasaan umum.`,
+            `Dari fase awal itulah benih perubahan besar mulai terbentuk perlahan sebelum akhirnya menarik perhatian luas.`,
+          ],
+        },
+        {
+          title: `Titik Balik & Dinamika ${coreSubject}`,
+          lead: `Momen paling krusial dalam perjalanan ${topicLabel} terjadi ketika tekanan terbesar justru memicu terobosan yang tidak terduga.`,
+          ext: [
+            `Keputusan yang diambil pada fase genting tersebut menjadi pembeda antara sekadar bertahan dan menciptakan jejak yang dikenang panjang.`,
+            `Detail peristiwa ini menunjukkan betapa eratnya hubungan antara ketekunan, momentum waktu, dan keberanian mengambil langkah.`,
+          ],
+        }
+      );
+    }
+
+    const universalTopicAngles: Array<{ title: string; lead: string; ext: string[] }> = [
+      {
+        title: `Gambaran Inti ${coreSubject}`,
+        lead: `Mari kita bedah inti utama dari ${topicLabel} dengan bahasa yang sederhana dan langsung menyentuh kenyataan di lapangan.`,
+        ext: [
+          `Sering kali informasi seputar ${coreSubject} terdengar rumit karena disampaikan terpotong-potong tanpa konteks yang utuh.`,
+          `Jika dirangkai secara utuh, Anda bisa langsung melihat bagaimana setiap elemennya saling mendukung satu sama lain.`,
+        ],
+      },
+      {
+        title: `Faktor Penentu di Balik ${coreSubject}`,
+        lead: `Ada faktor penentu tersembunyi dalam ${topicLabel} yang jarang diperhatikan, padahal perannya sangat besar dalam menentukan hasil akhir.`,
+        ext: [
+          `Perbedaan antara hasil biasa saja dan hasil maksimal sering muncul dari ketelitian mengurus detail kecil tersebut secara konsisten.`,
+          `Saat faktor ini dipahami dengan benar, Anda tidak lagi sekadar menebak-nebak, melainkan punya pegangan yang jelas.`,
+        ],
+      },
+      {
+        title: `Dampak Nyata ${coreSubject}`,
+        lead: `Ketika prinsip ${topicLabel} diterapkan secara tepat, perubahan nyata mulai terasa pada efektivitas waktu, kualitas hasil, dan ketenangan berpikir.`,
+        ext: [
+          `Anda dapat melihat perbedaannya dari keputusan yang lebih terarah serta berkurangnya kesalahan berulang yang sebelumnya menguras energi.`,
+          `Inilah alasan mengapa topik ${coreSubject} terus relevan dan penting untuk dipelajari lebih dalam.`,
+        ],
+      },
+      {
+        title: `Contoh Penerapan ${coreSubject}`,
+        lead: `Sebagai gambaran konkret untuk ${topicLabel}, bayangkan situasi sehari-hari ketika Anda harus mengambil keputusan cepat di bawah tekanan.`,
+        ext: [
+          `Dengan menerapkan kerangka berpikir dari ${coreSubject}, langkah yang diambil menjadi jauh lebih tenang, terstruktur, dan tepat sasaran.`,
+          `Pola yang sama bisa langsung diadaptasi sesuai kebutuhan pribadi, pekerjaan, maupun target jangka panjang Anda.`,
+        ],
+      },
+      {
+        title: `Evaluasi & Optimasi ${coreSubject}`,
+        lead: `Agar pemahaman tentang ${topicLabel} terus bertumbuh, lakukan evaluasi singkat setiap akhir minggu untuk melihat bagian mana yang paling efektif.`,
+        ext: [
+          `Pertahankan kebiasaan yang terbukti memberi hasil positif, lalu perbaiki bagian yang masih tersendat dengan penyesuaian kecil namun terukur.`,
+          `Langkah sederhana ini memastikan seluruh proses ${coreSubject} tetap relevan mengikuti perkembangan kondisi terbaru.`,
+        ],
+      },
+      {
+        title: `Rangkuman Strategis ${coreSubject}`,
+        lead: `Singkatnya, keberhasilan dalam ${topicLabel} tidak membutuhkan langkah yang rumit, melainkan kejelasan arah dan konsistensi eksekusi.`,
+        ext: [
+          `Mulailah dari satu poin yang paling relevan dengan situasi Anda hari ini, praktikkan selama tujuh hari berturut-turut, dan rasakan perubahannya.`,
+        ],
+      },
+    ];
+
+    return [...angles, ...universalTopicAngles];
+  };
+
+  const idAngles = buildIdTopicAngles();
+
+  for (let b = 0; b < bodyCount; b++) {
+    const factIndex = b + 1;
+    const factText = allFacts[factIndex];
+    const extraFact = allFacts[factIndex + bodyCount];
+    const speaker: 'A' | 'B' | undefined = isDialogue ? (b % 2 === 0 ? 'B' : 'A') : undefined;
+    const mod = visualModifiersEn[(b + 1) % visualModifiersEn.length];
+
+    let title = '';
+    let narration = '';
+
+    if (isEnglish) {
+      const enAngles = [
+        {
+          title: `Core Context: ${coreSubject}`,
+          lead: factText || `To truly understand ${topicLabel}, we have to look past surface hype and examine what actually happens beneath.`,
+          ext: [
+            extraFact || `Most breakthroughs around ${coreSubject} come down to small, repeatable mechanisms working together over time.`,
+            `Once you see how these pieces connect, the entire pattern behind ${topicLabel} becomes remarkably clear.`,
+          ],
+        },
+        {
+          title: `Key Mechanism #${b + 1}`,
+          lead: factText || `Here is the decisive factor in ${topicLabel} that separates lasting outcomes from short-lived trends.`,
+          ext: [
+            extraFact || `Instead of guessing blindly, focusing on this single lever inside ${coreSubject} delivers measurable improvements right away.`,
+            `Notice how applying it step by step keeps momentum steady without unnecessary complexity.`,
+          ],
+        },
+        {
+          title: `Real-World Application`,
+          lead: factText || `In everyday practice, ${topicLabel} shapes results far faster when paired with clear priorities and consistent execution.`,
+          ext: [
+            extraFact || `Look closely at how high performers approach ${coreSubject}: they remove friction early and double down on what works.`,
+            `Even modest adjustments here compound into a massive advantage over weeks and months.`,
+          ],
+        },
+      ];
+      const chosen = enAngles[b % enAngles.length];
+      title = chosen.title.slice(0, 64);
+      const baseLine = isDialogue
+        ? `${b % 2 === 0 ? 'Exactly! ' : 'And look at this next part: '}${chosen.lead}`
+        : chosen.lead;
+      narration = padSceneWords(baseLine, targetBodyWords, chosen.ext);
+    } else {
+      const angle = idAngles[b % idAngles.length];
+      title = angle.title.slice(0, 64);
+      let lead = angle.lead;
+      if (factText && factText.length >= 28) {
+        lead = isDialogue
+          ? `${b % 2 === 0 ? 'Betul! Menariknya, ' : 'Nah, lanjut ke poin berikutnya: '}${factText}`
+          : factText;
+      }
+      const extPool = [
+        ...(extraFact ? [extraFact] : []),
+        ...angle.ext,
+        `Hal ini membuktikan bahwa memahami ${coreSubject} secara menyeluruh membuat setiap langkah terasa jauh lebih terukur.`,
+      ];
+      narration = padSceneWords(lead, targetBodyWords, extPool);
+    }
+
+    const words = narration.split(/\s+/).filter(Boolean).length;
+    const dur = Math.max(5, Math.round(words / wordRate + 0.5));
+    const sceneSpecific = extractEnglishVisualQuery(`${title} ${narration.slice(0, 120)}`, visualBase);
+    const sceneQuery = `${sceneSpecific} ${mod}`.trim().split(/\s+/).slice(0, 5).join(' ');
+
+    scenes.push({
+      id: `scene-${Date.now()}-${b + 2}`,
+      role: 'body',
+      speakerRole: speaker,
+      title,
+      narration,
+      durationSec: dur,
+      visualHint: isEnglish ? `Visualizing ${title}` : `Menampilkan visual nyata untuk: ${title}`,
+      visualSearchQuery: sceneQuery,
+      visualKeywordTags: sceneQuery.split(/\s+/).slice(0, 5),
+      visualPrompt: `Editorial documentary photo clearly showing ${sceneSpecific} in a ${mod} setting, crisp natural lighting, sharp focus, zero text`,
+    });
+  }
+
+  // 3. CTA CLOSING SCENE
+  const ctaNarration = isEnglish
+    ? `Now you have the full picture of ${topicLabel}. Save this video, share your thoughts in the comments, and subscribe for the next breakdown.`
+    : `Itulah pembahasan lengkap mengenai ${topicLabel}. Simpan video ini supaya mudah dipraktikkan, tulis pendapat Anda di komentar, dan klik Subscribe untuk pembahasan berikutnya.`;
+  const ctaWords = ctaNarration.split(/\s+/).filter(Boolean).length;
+  scenes.push({
+    id: `scene-${Date.now()}-${sceneCount}`,
+    role: 'cta',
+    speakerRole: isDialogue ? (scenes.length % 2 === 0 ? 'A' : 'B') : undefined,
+    title: isEnglish ? 'Closing & Subscribe CTA' : 'Penutup & Ajakan Subscribe',
+    narration: ctaNarration,
+    durationSec: Math.max(5, Math.round(ctaWords / wordRate + 0.6)),
+    visualHint: isEnglish ? 'Clean closing scene with space for Subscribe CTA' : 'Penutup bersih dengan ruang CTA Subscribe',
+    visualSearchQuery: `${visualBase} wide shot`.trim(),
+    visualPrompt: `Minimalist dark studio closing scene subtly featuring ${visualBase}, clean negative space for subscribe CTA, zero text`,
+  });
 
   if (isEnglish) {
     return {
       titleOptions: [
-        `${epPrefixEn}The Real Truth About ${topicLabel}`,
-        `${epPrefixEn}How ${topicLabel} Actually Works`,
-        `${epPrefixEn}What Most People Miss About ${topicLabel}`,
+        `${epPrefix}The Real Truth About ${topicLabel}`,
+        `${epPrefix}How ${topicLabel} Actually Works`,
+        `${epPrefix}What Most People Miss About ${topicLabel}`,
       ],
       hookHeadline: seriesLabel ? `PART ${epNum || 2}: THE NEXT STEP` : 'HERE IS THE REAL TRUTH',
       thumbnailText: seriesLabel
@@ -302,153 +783,25 @@ export function buildViralTemplateFallback(params: {
       knowledgeSummary: params.knowledge?.summary || params.sourceContent?.text?.slice(0, 300),
       references: refs,
       researchObservation: params.knowledge?.observation,
-      scenes: [
-        {
-          id: `scene-${Date.now()}-1`,
-          role: 'hook',
-          speakerRole: isDialogue ? 'A' : undefined,
-          title: seriesLabel ? `Episode ${epNum || 2} Hook` : isDialogue ? 'Host A · 3-Second Hook' : '3-Second Hook',
-          narration: f1
-            ? `${seriesLabel ? `Continuing ${seriesLabel} in Episode ${epNum || 2}: ` : ''}${isDialogue ? 'Wait, have you checked this angle on ' : 'Did you know this about '}${topicLabel}? ${f1}`
-            : `${seriesLabel ? `Welcome back to Episode ${epNum || 2} of ${seriesLabel}. ` : ''}Most people misunderstand ${topicLabel}, and that gap changes everything.`,
-          durationSec: Math.min(8, sceneDur),
-          visualHint: 'Dramatic focal shot introducing the core question',
-          visualSearchQuery: `${visualBase} close up`,
-          visualPrompt: `Dramatic cinematic focal shot illustrating ${topicLabel}, moody studio lighting, sharp detail`,
-        },
-        {
-          id: `scene-${Date.now()}-2`,
-          role: 'body',
-          speakerRole: isDialogue ? 'B' : undefined,
-          title: isDialogue ? 'Host B · Core Context' : 'Core Concept & Context',
-          narration: f2
-            ? (isDialogue ? `Exactly! What stands out is this: ${f2}` : f2)
-            : `At its core, ${topicLabel} operates on clear underlying principles rather than guesswork.`,
-          durationSec: sceneDur,
-          visualHint: 'Visualizing the foundational concept clearly',
-          visualSearchQuery: `${visualBase} documentary`,
-          visualPrompt: `High-contrast editorial visual explaining the concept of ${topicLabel}, deep obsidian tones and warm rim light`,
-        },
-        {
-          id: `scene-${Date.now()}-3`,
-          role: 'body',
-          speakerRole: isDialogue ? 'A' : undefined,
-          title: isDialogue ? 'Host A · Key Mechanism' : 'Key Mechanism',
-          narration: f3
-            ? (isDialogue ? `And if we look closer at the mechanism: ${f3}` : f3)
-            : `The decisive mechanism behind ${topicLabel} connects theory directly to real-world outcomes.`,
-          durationSec: sceneDur,
-          visualHint: 'Step-by-step analytical breakdown visual',
-          visualSearchQuery: `${visualBase} anatomy detail`,
-          visualPrompt: `Clean modern studio visual showing analytical precision and structure for ${topicLabel}, cinematic depth of field`,
-        },
-        {
-          id: `scene-${Date.now()}-4`,
-          role: 'body',
-          speakerRole: isDialogue ? 'B' : undefined,
-          title: isDialogue ? 'Host B · Real Impact' : 'Real-World Impact',
-          narration: f4
-            ? (isDialogue ? `That leads to the biggest takeaway: ${f4}` : f4)
-            : `Understanding this nuance in ${topicLabel} gives you a massive clarity advantage.`,
-          durationSec: sceneDur,
-          visualHint: 'Real-world application atmosphere',
-          visualSearchQuery: `${visualBase} environment`,
-          visualPrompt: `Uplifting realistic documentary frame representing real-world impact of ${topicLabel}, shallow depth of field`,
-        },
-        {
-          id: `scene-${Date.now()}-5`,
-          role: 'cta',
-          speakerRole: isDialogue ? 'A' : undefined,
-          title: isDialogue ? 'Host A · Subscribe CTA' : 'Subscribe CTA',
-          narration: `Save this breakdown for reference, share your take in the comments, and subscribe for more deep dives.`,
-          durationSec: Math.min(8, sceneDur),
-          visualHint: 'Clean closing frame with call to action space',
-          visualSearchQuery: `${visualBase} landscape`,
-          visualPrompt: `Sleek dark studio abstract backdrop with warm crimson rim light, clean negative space for end screen`,
-        },
-      ],
+      scenes,
     };
   }
 
   return {
     titleOptions: [
-      `${epPrefixId}Penjelasan Lengkap & Fakta Penting ${topicLabel}`,
-      `${epPrefixId}Mengapa ${topicLabel} Penting Dipahami?`,
-      `${epPrefixId}Membedah ${topicLabel} Secara Jelas`,
+      `${epPrefix}${topicLabel} — Penjelasan Lengkap & Praktis`,
+      `${epPrefix}Rahasia & Fakta Penting di Balik ${coreSubject}`,
+      `${epPrefix}Membedah ${topicLabel} Agar Hasilnya Maksimal`,
     ],
-    hookHeadline: seriesLabel ? `LANJUTAN SERI EPISODE ${epNum || 2}` : 'FAKTA PENTING YANG JARANG DIBAHAS',
+    hookHeadline: seriesLabel ? `LANJUTAN SERI EPISODE ${epNum || 2}` : 'WAJIB TAHU POLA INI!',
     thumbnailText: seriesLabel
-      ? `EP ${epNum || 2} · ${(topicLabel.split(/\s+/).slice(0, 2).join(' ') || 'LANJUTAN').toUpperCase()}`
-      : topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS',
-    ctaText: 'Subscribe untuk episode berikutnya',
+      ? `EP ${epNum || 2} · ${(coreSubject.split(/\s+/).slice(0, 2).join(' ') || 'LANJUTAN').toUpperCase()}`
+      : coreSubject.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS',
+    ctaText: 'Simpan & Subscribe untuk lanjutannya!',
     knowledgeSummary: params.knowledge?.summary || params.sourceContent?.text?.slice(0, 300),
     references: refs,
     researchObservation: params.knowledge?.observation,
-    scenes: [
-      {
-        id: `scene-${Date.now()}-1`,
-        role: 'hook',
-        speakerRole: isDialogue ? 'A' : undefined,
-        title: seriesLabel ? `Hook Episode ${epNum || 2}` : isDialogue ? 'Host A · Hook Pembuka' : 'Hook 3 Detik Pertama',
-        narration: f1
-          ? `${seriesLabel ? `Melanjutkan seri ${seriesLabel} di Episode ${epNum || 2}: ` : ''}${isDialogue ? 'Tahukah kamu fakta menarik soal ' : 'Tahukah Anda fakta penting soal '}${topicLabel}? ${f1}`
-          : `${seriesLabel ? `Selamat datang di Episode ${epNum || 2} seri ${seriesLabel}. ` : ''}Banyak orang sering mendengar tentang ${topicLabel}, tetapi jarang memahami inti cara kerjanya. Simak lanjutan pembahasannya berikut ini.`,
-        durationSec: Math.min(8, sceneDur),
-        visualHint: 'Visual pembuka kontras tinggi yang memicu rasa penasaran',
-        visualSearchQuery: `${visualBase} close up`,
-        visualPrompt: `Dramatic cinematic focal shot symbolizing ${topicLabel}, moody studio lighting, sharp detail`,
-      },
-      {
-        id: `scene-${Date.now()}-2`,
-        role: 'body',
-        speakerRole: isDialogue ? 'B' : undefined,
-        title: isDialogue ? 'Host B · Konteks Utama' : 'Definisi & Konteks Utama',
-        narration: f2
-          ? (isDialogue ? `Betul banget! Yang sering terlewat adalah fakta berikut: ${f2}` : f2)
-          : `Secara mendasar, ${topicLabel} berkaitan erat dengan bagaimana sistem, bukti, dan prinsip utamanya saling terhubung.`,
-        durationSec: sceneDur,
-        visualHint: 'Ilustrasi konsep dasar yang jernih dan terstruktur',
-        visualSearchQuery: `${visualBase} photography`,
-        visualPrompt: `Editorial documentary visual illustrating the core context of ${topicLabel}, deep obsidian tones and subtle warm rim light`,
-      },
-      {
-        id: `scene-${Date.now()}-3`,
-        role: 'body',
-        speakerRole: isDialogue ? 'A' : undefined,
-        title: isDialogue ? 'Host A · Fakta Kunci' : 'Mekanisme & Fakta Kunci',
-        narration: f3
-          ? (isDialogue ? `Lalu bagaimana mekanisme kerjanya di lapangan? ${f3}` : f3)
-          : `Poin penentu di balik ${topicLabel} terletak pada pola dan mekanisme utamanya yang membuat dampaknya begitu signifikan.`,
-        durationSec: sceneDur,
-        visualHint: 'Visual langkah terstruktur dan analisis mendalam',
-        visualSearchQuery: `${visualBase} science study`,
-        visualPrompt: `Clean modern studio visual showing clear mechanism and precision for ${topicLabel}, cinematic depth of field`,
-      },
-      {
-        id: `scene-${Date.now()}-4`,
-        role: 'body',
-        speakerRole: isDialogue ? 'B' : undefined,
-        title: isDialogue ? 'Host B · Dampak Nyata' : 'Dampak & Penerapan Nyata',
-        narration: f4
-          ? (isDialogue ? `Nah, dampak langsung yang paling terasa adalah ini: ${f4}` : f4)
-          : `Memahami ${topicLabel} membantu kita melihat gambaran besarnya secara akurat dan menerapkannya dalam konteks nyata.`,
-        durationSec: sceneDur,
-        visualHint: 'Suasana penerapan nyata yang berdampak luas',
-        visualSearchQuery: `${visualBase} real life`,
-        visualPrompt: `Inspiring wide cinematic scene showing real-world impact of ${topicLabel}, crisp natural lighting, rich dark color grading`,
-      },
-      {
-        id: `scene-${Date.now()}-5`,
-        role: 'cta',
-        speakerRole: isDialogue ? 'A' : undefined,
-        title: isDialogue ? 'Host A · Ajakan Subscribe' : 'Ajakan Subscribe (CTA)',
-        narration: `Simpan video ini sebagai referensi, tulis topik menarik berikutnya di kolom komentar, dan klik Subscribe untuk pembahasan cerdas lainnya.`,
-        durationSec: Math.min(8, sceneDur),
-        visualHint: 'Penutup bersih dengan ruang untuk CTA Subscribe',
-        visualSearchQuery: `${visualBase} wide view`,
-        visualPrompt: `Minimalist dark studio closing background with subtle vermilion accent light, clean composition`,
-      },
-    ],
+    scenes,
   };
 }
 
@@ -465,8 +818,9 @@ export async function generateScriptWithGemini(params: {
   dialogueMode?: boolean;
   sourceContent?: SourceContentInput;
 }): Promise<GeneratedScriptResult> {
-  const isShorts = params.aspectRatio === '9:16' || params.targetDurationSec <= 60;
-  const recommendedScenes = Math.max(4, Math.min(9, Math.round(params.targetDurationSec / (isShorts ? 9 : 14))));
+  const isShorts = params.aspectRatio === '9:16' && params.targetDurationSec <= 60;
+  const plan = getTargetScenePlan(params.targetDurationSec, params.aspectRatio);
+  const recommendedScenes = plan.sceneCount;
 
   const knowledgeContext = params.knowledge?.keyFacts?.length
     ? `\nREFERENSI FAKTA TERVERIFIKASI (Gunakan untuk memastikan akurasi ilmiah/faktual):\n${params.knowledge.keyFacts
@@ -490,7 +844,7 @@ export async function generateScriptWithGemini(params: {
 Gunakan pengetahuan faktual mendalam (termasuk Google Search grounding bila tersedia) untuk membuat paket naskah video yang AKURAT secara ilmiah/faktual sekaligus dirancang agar retensi tinggi, klik tinggi (CTR), dan layak masuk FYP / Rekomendasi YouTube—sekalipun topiknya sangat sulit, teknis, atau kompleks:
 - Topik: "${params.topic}"
 - Format & Rasio: ${params.aspectRatio} (${isShorts ? 'YouTube Shorts / ritme cepat' : 'YouTube Reguler / storytelling mendalam'})
-- Estimasi Total Durasi: ${params.targetDurationSec} detik (pecah menjadi ${recommendedScenes} segmen)
+- Estimasi Total Durasi: ${params.targetDurationSec} detik (WAJIB pecah menjadi ${recommendedScenes} segmen dengan total panjang narasi lisan sekitar ${plan.targetWords} kata, rata-rata ~${plan.wordsPerScene} kata per segmen agar durasi video benar-benar mencapai ~${params.targetDurationSec} detik)
 - Gaya Bahasa / Tone: ${params.tone}
 - Bahasa Naskah: ${params.language}
 ${knowledgeContext}${sourcePromptNote}${seriesPromptNote}${dialoguePromptNote}
@@ -498,12 +852,13 @@ ${knowledgeContext}${sourcePromptNote}${seriesPromptNote}${dialoguePromptNote}
 ATURAN KUALITAS & STRATEGI FYP:
 1. Terjemahkan konsep sulit/teknis menjadi penjelasan yang jernih, faktual, dan mudah dicerna penonton awam tanpa kehilangan akurasi.
 2. Scene 1 WAJIB berupa "Hook 3 Detik Pertama" (role: "hook") yang memicu rasa penasaran kuat atau fakta mengejutkan agar penonton tidak skip.
-3. Segmen tengah (role: "body") memaparkan mekanisme inti, data/fakta kunci, dan dampak nyata secara padat.
+3. Segmen tengah (role: "body") memaparkan mekanisme inti, data/fakta kunci, dan contoh nyata secara terperinci sesuai durasi target.
 4. Scene terakhir WAJIB berupa penutup + ajakan komentar & Subscribe yang natural (role: "cta").
-5. Buat 3 opsi judul high-CTR (memicu klik tanpa clickbait palsu).
-6. Buat "hookHeadline" (maksimal 5 kata KAPITAL untuk teks pembuka layar 3 detik pertama).
-7. Buat "thumbnailText" (maksimal 4 kata KAPITAL super kontras untuk teks Thumbnail YouTube).
-8. Buat "ctaText" (ajakan singkat 4-7 kata untuk banner Subscribe di akhir video).
+5. Setiap segmen WAJIB memiliki "visualSearchQuery" berupa 3-5 kata benda bahasa Inggris konkret (misalnya: "barista pouring latte coffee", "developer coding dark room") yang benar-benar cocok dengan isi kalimat narration segmen tersebut.
+6. Buat 3 opsi judul high-CTR (memicu klik tanpa clickbait palsu).
+7. Buat "hookHeadline" (maksimal 5 kata KAPITAL untuk teks pembuka layar 3 detik pertama).
+8. Buat "thumbnailText" (maksimal 4 kata KAPITAL super kontras untuk teks Thumbnail YouTube).
+9. Buat "ctaText" (ajakan singkat 4-7 kata untuk banner Subscribe di akhir video).
 
 Kembalikan HANYA JSON valid:
 {
@@ -518,7 +873,8 @@ Kembalikan HANYA JSON valid:
       "title": "Hook Pembuka",
       "narration": "Teks voiceover natural tanpa emoji dan tanpa tag panggung",
       "durationSec": 6,
-      "visualHint": "Deskripsi singkat adegan"
+      "visualHint": "Deskripsi singkat adegan",
+      "visualSearchQuery": "concrete english scene nouns"
     }
   ]
 }`;
@@ -542,6 +898,7 @@ Kembalikan HANYA JSON valid:
       narration?: string;
       durationSec?: number;
       visualHint?: string;
+      visualSearchQuery?: string;
     }>;
   };
 
@@ -555,22 +912,39 @@ Kembalikan HANYA JSON valid:
     throw new Error('Format JSON naskah tidak berisi daftar segmen. Silakan coba generate ulang.');
   }
 
-  const scenes: SceneSegment[] = scenesRaw.map((item, idx) => ({
-    id: `scene-${Date.now()}-${idx + 1}`,
-    role:
-      item.role ||
-      (idx === 0 ? 'hook' : idx === scenesRaw.length - 1 ? 'cta' : 'body'),
-    speakerRole: params.dialogueMode
-      ? item.speakerRole === 'B' || (item.speakerRole !== 'A' && idx % 2 === 1)
-        ? 'B'
-        : 'A'
-      : undefined,
-    title: String(item.title || `Scene ${idx + 1}`).trim(),
-    narration: String(item.narration || '').trim(),
-    durationSec: Math.max(3, Math.min(45, Math.round(Number(item.durationSec) || 8))),
-    visualHint: String(item.visualHint || '').trim(),
-    visualPrompt: '',
-  }));
+  const fallbackEnglishTopic = extractEnglishVisualQuery(
+    params.knowledge?.englishQuery || params.topic,
+    'modern concept illustration'
+  );
+
+  const scenes: SceneSegment[] = scenesRaw.map((item, idx) => {
+    const narration = String(item.narration || '').trim();
+    const wordCount = narration.split(/\s+/).filter(Boolean).length;
+    const rawDur = Math.round(Number(item.durationSec) || Math.max(4, Math.round(wordCount / 2.4)));
+    const rawQuery = String(item.visualSearchQuery || '').trim();
+    const cleanQuery =
+      rawQuery && /^[a-zA-Z0-9\s,'-]+$/.test(rawQuery) && rawQuery.split(/\s+/).length >= 2
+        ? rawQuery
+        : extractEnglishVisualQuery(`${item.visualHint || ''} ${narration}`, fallbackEnglishTopic);
+
+    return {
+      id: `scene-${Date.now()}-${idx + 1}`,
+      role:
+        item.role ||
+        (idx === 0 ? 'hook' : idx === scenesRaw.length - 1 ? 'cta' : 'body'),
+      speakerRole: params.dialogueMode
+        ? item.speakerRole === 'B' || (item.speakerRole !== 'A' && idx % 2 === 1)
+          ? 'B'
+          : 'A'
+        : undefined,
+      title: String(item.title || `Scene ${idx + 1}`).trim(),
+      narration,
+      durationSec: Math.max(3, Math.min(45, Math.max(rawDur, Math.round(wordCount / 2.5)))),
+      visualHint: String(item.visualHint || '').trim(),
+      visualSearchQuery: cleanQuery,
+      visualPrompt: '',
+    };
+  });
 
   const sourceRef: KnowledgeReference[] = params.sourceContent?.url
     ? [
@@ -664,7 +1038,7 @@ export function buildLocalVisualPromptsFallback(params: {
     Cinematic: 'cinematic dramatic rim lighting, ultra crisp 8k editorial photography, shallow depth of field',
     'Realistic Photography': 'authentic 8k documentary editorial photography, natural directional lighting, ultra realistic skin & material texture',
     Anime: 'modern vibrant anime studio key visual, expressive lighting, clean linework, rich color palette',
-    '3D Stylized': 'stylized 3D Pixar-inspired digital render, soft global illumination, vivid tactile textures',
+    '3D Stylized': 'stylized 3D digital render, soft global illumination, vivid tactile textures',
     Documentary: 'investigative documentary cinema shot, moody ambient lighting, grounded authentic atmosphere',
     'Minimalist Illustration': 'minimalist modern editorial vector illustration, clean negative space, refined architectural contrast',
     'Retro Film': 'classic 35mm analog film photography aesthetic, warm halation grain, nostalgic editorial framing',
@@ -675,15 +1049,19 @@ export function buildLocalVisualPromptsFallback(params: {
       ? 'vertical portrait 9:16 mobile framing'
       : 'widescreen cinematic 16:9 rule-of-thirds framing';
 
+  const topicEnglish = extractEnglishVisualQuery(params.topic);
   return params.scenes.map((scene, idx) => {
-    const contextHint = (scene.visualHint || scene.title || scene.narration || params.topic)
+    const sceneSubject = (
+      scene.visualSearchQuery?.trim() ||
+      extractEnglishVisualQuery(`${scene.title} ${scene.narration}`, topicEnglish)
+    )
       .replace(/["\n\r]+/g, ' ')
       .trim()
-      .slice(0, 120);
-    const punch = idx === 0 ? 'scroll-stopping dramatic opening focal subject,' : 'dynamic storytelling visual,';
+      .slice(0, 80);
+    const punch = idx === 0 ? 'scroll-stopping dramatic opening focal subject,' : 'dynamic documentary scene,';
     return {
       id: scene.id,
-      visualPrompt: `${punch} depicting "${contextHint}" related to "${params.topic}", ${styleDesc[params.visualStyle] || styleDesc.Cinematic}, ${framing}, zero embedded text, no watermark`,
+      visualPrompt: `${punch} clearly illustrating ${sceneSubject} for ${topicEnglish}, ${styleDesc[params.visualStyle] || styleDesc.Cinematic}, ${framing}, zero embedded text, no watermark`,
     };
   });
 }

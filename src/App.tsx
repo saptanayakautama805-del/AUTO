@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileCode2, KeyRound, LogOut, Scissors, User, X } from 'lucide-react';
+import { FileCode2, LogOut, SlidersHorizontal, User, X } from 'lucide-react';
 import { AutopilotStudio } from './components/AutopilotStudio';
 import {
   EmailLoginGate,
@@ -49,13 +49,6 @@ const STORAGE_HISTORY_KEY = 'faivs_projects_history_v1';
 const STORAGE_KNOWN_GOOGLE_CLIENT_ID = 'faivs_known_google_client_id_v1';
 const STORAGE_THEME_KEY = 'faivs_studio_theme_v1';
 
-const STUDIO_THEMES: Array<{ id: StudioThemePreset; label: string; swatch: string }> = [
-  { id: 'crimson', label: 'Crimson Studio', swatch: '#E5484D' },
-  { id: 'cobalt', label: 'Electric Cobalt', swatch: '#3B82F6' },
-  { id: 'emerald', label: 'Emerald Creator', swatch: '#10B981' },
-  { id: 'amber', label: 'Amber Cinema', swatch: '#F59E0B' },
-];
-
 function loadInitialTheme(): StudioThemePreset {
   try {
     const saved = localStorage.getItem(STORAGE_THEME_KEY);
@@ -65,7 +58,7 @@ function loadInitialTheme(): StudioThemePreset {
   } catch {
     // Ignore
   }
-  return 'crimson';
+  return 'cobalt';
 }
 
 function getConfigStorageKey(email?: string): string {
@@ -918,96 +911,99 @@ export default function App() {
 
   return (
     <StudioErrorBoundary>
-      <div className="min-h-screen flex flex-col bg-[#0B0E14] text-[#E6E9EF]">
-      {/* Top Bar: 3-Zone Contract */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-4 py-3.5 sm:px-6">
-          {/* Zone 1: Single-line Brand Wordmark */}
+      <div className="min-h-screen flex flex-col bg-[#0B0E14] text-[#EDF0F5]">
+      {/* Top Bar: Clean 3-Zone Navigation */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-6 px-4 py-3.5 sm:px-6">
+          {/* Zone 1: Minimal Brand Wordmark */}
           <button
             type="button"
             onClick={() => setViewMode('autopilot')}
-            className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 text-left"
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
           >
-            Free AI Video Studio
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#E5484D]" aria-hidden="true" />
+            <span className="font-display text-base font-semibold tracking-tight text-white">
+              Free AI Video Studio
+            </span>
           </button>
 
-          {/* Zone 2: Clean concise navigation */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium" aria-label="Navigasi Utama">
+          {/* Zone 2: Uniform Clean Navigation Links */}
+          <nav className="hidden md:flex items-center gap-6 text-[13px] font-medium" aria-label="Navigasi Utama">
             <button
               type="button"
               onClick={() => setViewMode('autopilot')}
-              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'autopilot' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'autopilot' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Autopilot FYP
+              Autopilot
               {viewMode === 'autopilot' && (
-                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
 
             <button
               type="button"
               onClick={() => setViewMode('history')}
-              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'history' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'history' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Riwayat &amp; Seri{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
+              Riwayat{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
               {viewMode === 'history' && (
-                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
 
             <button
               type="button"
               onClick={() => setViewMode('editor')}
-              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'editor' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'editor' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Editor Tahap
+              Editor
               {viewMode === 'editor' && (
-                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
 
             <button
               type="button"
               onClick={() => setViewMode('clipper')}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'clipper'
-                  ? 'border-[#E5484D] bg-[#E5484D] text-white font-semibold'
-                  : 'border-[#E5484D]/40 bg-[#E5484D]/10 text-white hover:bg-[#E5484D]/20'
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'clipper' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              <Scissors className="h-3.5 w-3.5" />
-              Auto-Clipper AI
+              Auto-Clipper
+              {viewMode === 'clipper' && (
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => setViewMode('export')}
-              className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'export' ? 'text-white font-semibold' : 'text-[#9AA4B2] hover:text-white'
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'export' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Simpan &amp; Push
+              Ekspor &amp; Upload
               {viewMode === 'export' && (
-                <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#E5484D]" />
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
           </nav>
 
-          {/* Zone 3: Active Email + Primary Action + Connected YouTube Channel */}
+          {/* Zone 3: User Session + Settings */}
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden lg:flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-3 py-1.5 text-xs text-[#9AA4B2]">
-              <User className="h-3.5 w-3.5 text-[#E5484D] shrink-0" />
-              <span className="max-w-[160px] truncate text-[#E6E9EF]">{userSession.email}</span>
+            <div className="hidden lg:flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-3 py-1.5 text-xs text-[#94A0B2]">
+              <User className="h-3.5 w-3.5 text-[#94A0B2] shrink-0" />
+              <span className="max-w-[150px] truncate text-[#EDF0F5]">{userSession.email}</span>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="ml-1 border-l border-white/10 pl-2 text-[#9AA4B2] hover:text-white whitespace-nowrap"
+                className="ml-1 border-l border-white/10 pl-2 text-[#94A0B2] hover:text-white whitespace-nowrap"
               >
                 Keluar
               </button>
@@ -1017,118 +1013,86 @@ export default function App() {
               type="button"
               onClick={handleLogout}
               title={`Keluar (${userSession.email})`}
-              className="lg:hidden inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-2 text-xs text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
+              className="lg:hidden inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-2 text-xs text-[#94A0B2] hover:text-white whitespace-nowrap shrink-0"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Keluar</span>
             </button>
 
             {youtubeChannel && (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="hidden sm:inline max-w-[140px] truncate font-medium text-emerald-400">
-                  {youtubeChannel.title}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleDisconnectYouTube}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Disconnect</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleDisconnectYouTube}
+                title={`Putuskan ${youtubeChannel.title}`}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-1.5 text-xs text-emerald-400 hover:text-white whitespace-nowrap shrink-0"
+              >
+                <span className="max-w-[110px] truncate">{youtubeChannel.title}</span>
+                <LogOut className="h-3 w-3 text-[#94A0B2]" />
+              </button>
             )}
-
-            <div
-              className="hidden sm:flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5"
-              role="group"
-              aria-label="Tema Aksen Studio"
-            >
-              {STUDIO_THEMES.map((t) => {
-                const active = themePreset === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    title={t.label}
-                    aria-label={`Tema ${t.label}`}
-                    aria-pressed={active}
-                    onClick={() => setThemePreset(t.id)}
-                    className={`h-4 w-4 rounded-sm transition-transform ${
-                      active ? 'scale-110 ring-2 ring-white/80' : 'opacity-65 hover:opacity-100'
-                    }`}
-                    style={{ backgroundColor: t.swatch }}
-                  />
-                );
-              })}
-            </div>
 
             <button
               type="button"
               onClick={() => openIntegrations('all')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-white/10 whitespace-nowrap shrink-0"
             >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span>Layanan &amp; Key</span>
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#E5484D]" />
+              <span>Pengaturan</span>
             </button>
           </div>
         </div>
 
         {/* Mobile Nav Strip */}
-        <div className="flex md:hidden items-center gap-4 overflow-x-auto border-t border-white/10 px-4 py-2 text-xs font-medium">
+        <div className="flex md:hidden items-center gap-5 overflow-x-auto border-t border-white/10 px-4 py-2.5 text-xs font-medium">
           <button
             type="button"
             onClick={() => setViewMode('autopilot')}
-            className={`whitespace-nowrap shrink-0 py-1 ${
-              viewMode === 'autopilot' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'autopilot' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Autopilot FYP
+            Autopilot
           </button>
           <button
             type="button"
             onClick={() => setViewMode('history')}
-            className={`whitespace-nowrap shrink-0 py-1 ${
-              viewMode === 'history' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'history' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Riwayat &amp; Seri
+            Riwayat
           </button>
           <button
             type="button"
             onClick={() => setViewMode('editor')}
-            className={`whitespace-nowrap shrink-0 py-1 ${
-              viewMode === 'editor' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'editor' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Editor Tahap
+            Editor
           </button>
           <button
             type="button"
             onClick={() => setViewMode('clipper')}
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 whitespace-nowrap shrink-0 ${
-              viewMode === 'clipper'
-                ? 'border-[#E5484D] bg-[#E5484D] text-white font-semibold'
-                : 'border-[#E5484D]/40 bg-[#E5484D]/10 text-white'
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'clipper' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            <Scissors className="h-3 w-3" />
-            Auto-Clipper AI
+            Auto-Clipper
           </button>
           <button
             type="button"
             onClick={() => setViewMode('export')}
-            className={`whitespace-nowrap shrink-0 py-1 ${
-              viewMode === 'export' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#9AA4B2]'
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'export' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Simpan &amp; Push
+            Ekspor
           </button>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-8 sm:px-6">
         {notice && (
           <div
             role="status"
@@ -1316,16 +1280,16 @@ export default function App() {
 
       {/* Quiet Studio Footer */}
       <footer className="border-t border-white/10 bg-[#0B0E14] py-5">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 text-xs text-[#9AA4B2] sm:px-6">
-          <span>Free AI Video Studio · 100% Client-Side &amp; Zero Hardcoded Secrets</span>
+        <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-4 px-4 text-xs text-[#94A0B2] sm:px-6">
+          <span>Free AI Video Studio · 100% Client-Side</span>
           <div className="flex items-center gap-4">
             <button
               type="button"
               onClick={() => openIntegrations('github')}
-              className="inline-flex items-center gap-1.5 text-[#E6E9EF] hover:text-white underline underline-offset-4"
+              className="inline-flex items-center gap-1.5 text-[#EDF0F5] hover:text-white underline underline-offset-4"
             >
               <FileCode2 className="h-3.5 w-3.5 text-[#E5484D]" />
-              Deploy GitHub Pages (Layanan &amp; Key)
+              Deploy GitHub Pages
             </button>
           </div>
         </div>
@@ -1338,6 +1302,8 @@ export default function App() {
         config={config}
         onSaveConfig={setConfig}
         onResetKeys={handleResetKeys}
+        themePreset={themePreset}
+        onChangeThemePreset={setThemePreset}
         youtubeChannel={youtubeChannel}
         isConnectingYt={isConnectingYt}
         onConnectYouTube={handleConnectYouTube}

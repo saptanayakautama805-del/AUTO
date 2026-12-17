@@ -3,31 +3,39 @@
 
 @layer base {
   :root {
-    --bg-canvas: #0B0E14;
-    --bg-surface: #121722;
-    --bg-elevated: #181E2C;
-    --border-hairline: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.16);
-    --text-primary: #E6E9EF;
-    --text-secondary: #9AA4B2;
-    --text-muted: #6C7687;
+    --bg-canvas: #090B10;
+    --bg-surface: #10141D;
+    --bg-elevated: #171C28;
+    --border-hairline: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text-primary: #EDF0F5;
+    --text-secondary: #94A0B2;
+    --text-muted: #667285;
     --accent-primary: #E5484D;
     --accent-hover: #F2555A;
+    --accent-soft: rgba(229, 72, 77, 0.12);
+    --accent-border: rgba(229, 72, 77, 0.4);
   }
 
   :root[data-studio-theme="cobalt"] {
     --accent-primary: #3B82F6;
     --accent-hover: #60A5FA;
+    --accent-soft: rgba(59, 130, 246, 0.12);
+    --accent-border: rgba(59, 130, 246, 0.4);
   }
 
   :root[data-studio-theme="emerald"] {
     --accent-primary: #10B981;
     --accent-hover: #34D399;
+    --accent-soft: rgba(16, 185, 129, 0.12);
+    --accent-border: rgba(16, 185, 129, 0.4);
   }
 
   :root[data-studio-theme="amber"] {
     --accent-primary: #F59E0B;
     --accent-hover: #FBBF24;
+    --accent-soft: rgba(245, 158, 11, 0.12);
+    --accent-border: rgba(245, 158, 11, 0.4);
   }
 
   html {
@@ -35,16 +43,36 @@
     font-family: "DM Sans", system-ui, -apple-system, sans-serif;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.02em;
   }
 
   .font-mono-tabular {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Unified Modern Obsidian-Slate Surface Harmonization */
+.bg-\[\#0B0E14\] {
+  background-color: var(--bg-canvas) !important;
+}
+
+.bg-\[\#121722\] {
+  background-color: var(--bg-surface) !important;
+}
+
+.bg-\[\#181E2C\] {
+  background-color: var(--bg-elevated) !important;
+}
+
+.border-white\/10 {
+  border-color: var(--border-hairline) !important;
 }
 
 /* Dynamic Studio Theme Accent Mapping for Cobalt / Emerald / Amber Presets */
@@ -54,9 +82,21 @@
   background-color: var(--accent-primary) !important;
 }
 
+:root[data-studio-theme="cobalt"] .bg-\[\#E5484D\]\/10,
+:root[data-studio-theme="cobalt"] .bg-\[\#E5484D\]\/15,
+:root[data-studio-theme="emerald"] .bg-\[\#E5484D\]\/10,
+:root[data-studio-theme="emerald"] .bg-\[\#E5484D\]\/15,
+:root[data-studio-theme="amber"] .bg-\[\#E5484D\]\/10,
+:root[data-studio-theme="amber"] .bg-\[\#E5484D\]\/15 {
+  background-color: var(--accent-soft) !important;
+}
+
 :root[data-studio-theme="cobalt"] .hover\:bg-\[\#F2555A\]:hover,
+:root[data-studio-theme="cobalt"] .hover\:bg-\[\#E5484D\]:hover,
 :root[data-studio-theme="emerald"] .hover\:bg-\[\#F2555A\]:hover,
-:root[data-studio-theme="amber"] .hover\:bg-\[\#F2555A\]:hover {
+:root[data-studio-theme="emerald"] .hover\:bg-\[\#E5484D\]:hover,
+:root[data-studio-theme="amber"] .hover\:bg-\[\#F2555A\]:hover,
+:root[data-studio-theme="amber"] .hover\:bg-\[\#E5484D\]:hover {
   background-color: var(--accent-hover) !important;
 }
 
@@ -66,10 +106,28 @@
   color: var(--accent-primary) !important;
 }
 
+:root[data-studio-theme="cobalt"] .hover\:text-\[\#E5484D\]:hover,
+:root[data-studio-theme="emerald"] .hover\:text-\[\#E5484D\]:hover,
+:root[data-studio-theme="amber"] .hover\:text-\[\#E5484D\]:hover {
+  color: var(--accent-primary) !important;
+}
+
 :root[data-studio-theme="cobalt"] .border-\[\#E5484D\],
 :root[data-studio-theme="emerald"] .border-\[\#E5484D\],
 :root[data-studio-theme="amber"] .border-\[\#E5484D\] {
   border-color: var(--accent-primary) !important;
+}
+
+:root[data-studio-theme="cobalt"] .border-\[\#E5484D\]\/35,
+:root[data-studio-theme="cobalt"] .border-\[\#E5484D\]\/40,
+:root[data-studio-theme="cobalt"] .border-\[\#E5484D\]\/50,
+:root[data-studio-theme="emerald"] .border-\[\#E5484D\]\/35,
+:root[data-studio-theme="emerald"] .border-\[\#E5484D\]\/40,
+:root[data-studio-theme="emerald"] .border-\[\#E5484D\]\/50,
+:root[data-studio-theme="amber"] .border-\[\#E5484D\]\/35,
+:root[data-studio-theme="amber"] .border-\[\#E5484D\]\/40,
+:root[data-studio-theme="amber"] .border-\[\#E5484D\]\/50 {
+  border-color: var(--accent-border) !important;
 }
 
 :root[data-studio-theme="cobalt"] .focus\:border-\[\#E5484D\]:focus,
@@ -92,21 +150,21 @@
 
 /* Custom subtle scrollbars for dark studio surfaces */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0E14;
+  background: var(--bg-canvas);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #232B3B;
+  background: #222938;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #323D52;
+  background: #303A4F;
 }
 
 @media (prefers-reduced-motion: reduce) {
