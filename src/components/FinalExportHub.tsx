@@ -515,7 +515,7 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
                     <button type="button" onClick={onOpenEditor} className="font-semibold underline hover:text-white">
                       Edit Detail Segmen
                     </button>{' '}
-                    atau isi Gemini/ElevenLabs Key di Settings lalu render ulang agar suara narator ikut terekam di file unduhan.
+                    atau isi Gemini/ElevenLabs Key di Layanan &amp; Key lalu render ulang agar suara narator ikut terekam di file unduhan.
                   </p>
                 )}
               </div>
@@ -658,7 +658,7 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
                 onClick={onOpenSettings}
                 className="text-xs text-[#9AA4B2] underline hover:text-white"
               >
-                Atur OAuth Client ID
+                Atur YouTube di Layanan &amp; Key
               </button>
             )}
           </div>

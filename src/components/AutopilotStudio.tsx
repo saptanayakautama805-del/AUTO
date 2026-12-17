@@ -664,7 +664,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       if (rendered.hasBakedVoice === false) {
         onNotify(
           'warning',
-          'Video selesai dirender dengan musik latar & subtitle, tetapi suara narasi belum tertanam karena engine TTS tidak aktif di host ini. Isi Gemini/ElevenLabs API Key di Settings atau rekam/unggah suara di Tahap 2 agar file unduhan bersuara.'
+          'Video selesai dirender dengan musik latar & subtitle, tetapi suara narasi belum tertanam karena engine TTS tidak aktif di host ini. Isi Gemini/ElevenLabs Key di Layanan & Key atau rekam/unggah suara di Tahap 2 agar file unduhan bersuara.'
         );
       } else {
         onNotify(
@@ -1306,7 +1306,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                     onClick={onOpenSettings}
                     className="text-white underline underline-offset-2 hover:text-[#E5484D]"
                   >
-                    Isi API Key (Opsional)
+                    Atur Layanan &amp; Key (Opsional)
                   </button>
                 </span>
               )}

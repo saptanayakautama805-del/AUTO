@@ -129,7 +129,7 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
     if (!config.geminiApiKey.trim()) {
       onNotify(
         'warning',
-        'Gemini API Key belum diisi. Buka "Settings" untuk mengisi key gratis atau gunakan tombol Buat Template Riset Lokal.'
+        'Gemini API Key belum diisi. Buka "Layanan & Key" untuk mengisi key gratis atau gunakan tombol Buat Template Riset Lokal.'
       );
       onOpenSettings();
       return;

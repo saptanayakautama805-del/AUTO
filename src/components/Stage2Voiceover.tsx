@@ -4,8 +4,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Download,
-  Eye,
-  EyeOff,
+  KeyRound,
   Loader2,
   Mic,
   Music,
@@ -52,6 +51,7 @@ interface Stage2VoiceoverProps {
   onUpdateVoiceSettings: (next: VoiceSettings) => void;
   onUpdateConfig?: (updater: (prev: StudioConfig) => StudioConfig) => void;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
+  onOpenSettings?: () => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
   onNextStage: () => void;
 }
@@ -138,6 +138,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   onUpdateVoiceSettings,
   onUpdateConfig,
   onUpdateProject,
+  onOpenSettings,
   onNotify,
   onNextStage,
 }) => {
@@ -165,8 +166,6 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const [elevenVoices, setElevenVoices] = useState<TtsVoiceOption[]>(ELEVENLABS_VOICES);
   const [elevenQuotaInfo, setElevenQuotaInfo] = useState<string>('');
   const [isSyncingEleven, setIsSyncingEleven] = useState(false);
-  const [showElevenKey, setShowElevenKey] = useState(false);
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [speakingSceneId, setSpeakingSceneId] = useState<string | null>(null);
   const [isPreviewingAll, setIsPreviewingAll] = useState(false);
   const [recordingSceneId, setRecordingSceneId] = useState<string | null>(null);
@@ -1184,34 +1183,24 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                 </select>
               </div>
 
-              <div>
-                <label htmlFor="stage2-gemini-key" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                  Gemini API Key (Gratis dari aistudio.google.com)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="stage2-gemini-key"
-                    type={showGeminiKey ? 'text' : 'password'}
-                    value={config.geminiApiKey}
-                    onChange={(e) =>
-                      onUpdateConfig?.((prev) => ({
-                        ...prev,
-                        ttsProvider: 'gemini-tts',
-                        geminiApiKey: e.target.value,
-                      }))
-                    }
-                    placeholder="AIzaSy..."
-                    autoComplete="off"
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowGeminiKey((v) => !v)}
-                    aria-label={showGeminiKey ? 'Sembunyikan Gemini API Key' : 'Tampilkan Gemini API Key'}
-                    className="shrink-0 rounded-lg border border-white/10 bg-[#0B0E14] px-3 text-[#9AA4B2] hover:text-white"
-                  >
-                    {showGeminiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
+              <div className="flex flex-col justify-end">
+                <span className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Status Kunci Gemini AI
+                </span>
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2">
+                  <span className={`text-xs font-medium ${config.geminiApiKey.trim() ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {config.geminiApiKey.trim() ? 'Gemini API Key Aktif' : 'Belum diisi (Opsional)'}
+                  </span>
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+                    >
+                      <KeyRound className="h-3 w-3 text-[#E5484D]" />
+                      Atur di Layanan &amp; Key
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1374,33 +1363,23 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
             <div className="grid gap-4 md:grid-cols-3">
               <div>
-                <label htmlFor="eleven-api-key" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                  ElevenLabs API Key
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="eleven-api-key"
-                    type={showElevenKey ? 'text' : 'password'}
-                    value={effectiveElevenKey}
-                    onChange={(e) =>
-                      onUpdateConfig?.((prev) => ({
-                        ...prev,
-                        ttsProvider: 'elevenlabs',
-                        elevenLabsApiKey: e.target.value,
-                      }))
-                    }
-                    placeholder="sk_..."
-                    autoComplete="off"
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowElevenKey((v) => !v)}
-                    aria-label={showElevenKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
-                    className="shrink-0 rounded-lg border border-white/10 bg-[#0B0E14] px-3 text-[#9AA4B2] hover:text-white"
-                  >
-                    {showElevenKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
+                <span className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Status Kunci ElevenLabs
+                </span>
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2">
+                  <span className={`text-xs font-medium ${effectiveElevenKey ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {effectiveElevenKey ? 'Key ElevenLabs Aktif' : 'Belum diisi'}
+                  </span>
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+                    >
+                      <KeyRound className="h-3 w-3 text-[#E5484D]" />
+                      Atur di Layanan &amp; Key
+                    </button>
+                  )}
                 </div>
               </div>
 

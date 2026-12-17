@@ -512,7 +512,7 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
             ) : (
               <div className="space-y-3">
                 <p className="text-xs text-[#9AA4B2]">
-                  Belum ada akun YouTube yang terhubung. Pastikan Google OAuth 2.0 Client ID sudah diisi di Settings.
+                  Belum ada akun YouTube yang terhubung. Pastikan Google Client ID sudah diisi pada Layanan &amp; Key.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -528,7 +528,7 @@ export const Stage5YouTube: React.FC<Stage5YouTubeProps> = ({
                     onClick={onOpenSettings}
                     className="rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/10 whitespace-nowrap shrink-0"
                   >
-                    Buka Settings
+                    Buka Layanan &amp; Key
                   </button>
                 </div>
               </div>

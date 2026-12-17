@@ -284,7 +284,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
               onClick={onOpenSettings}
               className="hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
-              Pengaturan Key
+              Layanan &amp; Key
             </button>
           </nav>
 
@@ -434,8 +434,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-xs leading-relaxed text-[#9AA4B2]">
-                        Agar tombol pop-up Google Gmail aktif di situs statis ini, tempel{' '}
-                        <span className="text-white font-medium">Google OAuth Client ID</span> sekali saja (atau pilih akun tersimpan di bawah):
+                        Opsional: tempel Google Client ID di bawah, atau langsung ketik alamat email Anda di formulir bawah tanpa perlu Client ID.
                       </p>
                       <button
                         type="button"
@@ -459,7 +458,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                         onClick={onOpenSettings}
                         className="text-xs text-[#9AA4B2] underline underline-offset-2 hover:text-white"
                       >
-                        Buka Panduan di Settings
+                        Buka Layanan &amp; Key
                       </button>
                       <button
                         type="submit"
@@ -576,11 +575,11 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    title="Atur API Key & Google Client ID"
+                    title="Semua layanan pihak ke-3 (Gemini, Suara, YouTube, GitHub)"
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#0B0E14] px-3.5 py-3 text-xs font-medium text-[#E6E9EF] hover:border-white/25 hover:text-white whitespace-nowrap shrink-0"
                   >
                     <KeyRound className="h-3.5 w-3.5 text-[#9AA4B2]" />
-                    <span>Settings</span>
+                    <span>Layanan &amp; Key</span>
                   </button>
                 </div>
               </form>

@@ -1,57 +1,193 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
+  FileCode2,
+  Globe,
   KeyRound,
   Loader2,
+  LogOut,
   RotateCcw,
-  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   Upload,
+  UploadCloud,
+  Volume2,
   X,
+  Youtube,
 } from 'lucide-react';
+import readmeRaw from '../../README.md?raw';
 import { FREE_TIER_GEMINI_MODELS, normalizeFreeGeminiModel } from '../services/geminiClient';
+import {
+  enableGitHubPagesSite,
+  ensureOrRenameGitHubRepo,
+  GitHubUser,
+  pushFilesToGitHubRepo,
+  verifyGitHubToken,
+} from '../services/githubClient';
 import { ELEVENLABS_MODELS, fetchElevenLabsAccountInfo } from '../services/ttsClient';
-import { ElevenLabsModelId, StudioConfig } from '../types/studio';
+import { ElevenLabsModelId, StudioConfig, YouTubeChannel } from '../types/studio';
+
+export type IntegrationHubTab = 'all' | 'ai' | 'youtube' | 'github';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: IntegrationHubTab;
   config: StudioConfig;
   onSaveConfig: (next: StudioConfig) => void;
   onResetKeys: () => void;
+  youtubeChannel?: YouTubeChannel | null;
+  isConnectingYt?: boolean;
+  onConnectYouTube?: () => Promise<void> | void;
+  onDisconnectYouTube?: () => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
+}
+
+type ExportFileKey = 'index.html' | 'style.css' | 'app.js' | 'README.md';
+
+const GH_TOKEN_STORAGE_KEY = 'faivs_gh_pat_v1';
+const GH_TARGET_STORAGE_KEY = 'faivs_gh_target_v1';
+
+function loadSavedGhTarget(): { user: string; repo: string; renameFrom: string } {
+  try {
+    const raw = localStorage.getItem(GH_TARGET_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { user?: string; repo?: string; renameFrom?: string };
+      return {
+        user: String(parsed.user || ''),
+        repo: String(parsed.repo || 'studio-video-ai'),
+        renameFrom: String(parsed.renameFrom || ''),
+      };
+    }
+  } catch {
+    // Ignore
+  }
+  return { user: '', repo: 'studio-video-ai', renameFrom: '' };
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
+  initialTab = 'all',
   config,
   onSaveConfig,
   onResetKeys,
+  youtubeChannel = null,
+  isConnectingYt = false,
+  onConnectYouTube,
+  onDisconnectYouTube,
   onNotify,
 }) => {
+  const [activeTab, setActiveTab] = useState<IntegrationHubTab>(initialTab);
   const [draft, setDraft] = useState<StudioConfig>(config);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showElevenKey, setShowElevenKey] = useState(false);
   const [showTtsKey, setShowTtsKey] = useState(false);
+  const [showGhToken, setShowGhToken] = useState(false);
   const [testingEleven, setTestingEleven] = useState(false);
   const [elevenStatusMsg, setElevenStatusMsg] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  React.useEffect(() => {
-    if (isOpen) {
-      setDraft(config);
-      setElevenStatusMsg('');
+  // Unified GitHub Pages state (previously separate modal)
+  const initialTarget = loadSavedGhTarget();
+  const [activeFile, setActiveFile] = useState<ExportFileKey>('index.html');
+  const [githubUser, setGithubUser] = useState(initialTarget.user);
+  const [repoName, setRepoName] = useState(initialTarget.repo);
+  const [renameFromRepo, setRenameFromRepo] = useState(initialTarget.renameFrom);
+  const [ghToken, setGhToken] = useState(() => {
+    try {
+      return localStorage.getItem(GH_TOKEN_STORAGE_KEY) || '';
+    } catch {
+      return '';
     }
-  }, [isOpen, config]);
+  });
+  const [connectedUser, setConnectedUser] = useState<GitHubUser | null>(null);
+  const [isConnectingGh, setIsConnectingGh] = useState(false);
+  const [isPushingGh, setIsPushingGh] = useState(false);
+  const [pushStatus, setPushStatus] = useState('');
+  const [pushError, setPushError] = useState('');
+  const [publishedUrl, setPublishedUrl] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [contents, setContents] = useState<Record<ExportFileKey, string>>({
+    'index.html': '',
+    'style.css': '',
+    'app.js': '',
+    'README.md': readmeRaw,
+  });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setActiveTab(initialTab);
+    setDraft(config);
+    setElevenStatusMsg('');
+
+    let cancelled = false;
+    const loadStaticFiles = async () => {
+      try {
+        const [htmlRes, cssRes, jsRes] = await Promise.all([
+          fetch('./github-pages/index.html'),
+          fetch('./github-pages/style.css'),
+          fetch('./github-pages/app.js'),
+        ]);
+        const [html, css, js] = await Promise.all([
+          htmlRes.text(),
+          cssRes.text(),
+          jsRes.text(),
+        ]);
+        if (!cancelled) {
+          setContents({
+            'index.html': html,
+            'style.css': css,
+            'app.js': js,
+            'README.md': readmeRaw,
+          });
+        }
+      } catch {
+        // Keep existing state
+      }
+    };
+    void loadStaticFiles();
+
+    if (ghToken.trim() && !connectedUser) {
+      verifyGitHubToken(ghToken)
+        .then((u) => {
+          if (!cancelled) {
+            setConnectedUser(u);
+            setGithubUser(u.login);
+          }
+        })
+        .catch(() => {
+          // Wait for manual reconnect
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, initialTab, config]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        GH_TARGET_STORAGE_KEY,
+        JSON.stringify({ user: githubUser, repo: repoName, renameFrom: renameFromRepo })
+      );
+    } catch {
+      // Ignore
+    }
+  }, [githubUser, repoName, renameFromRepo]);
 
   if (!isOpen) return null;
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSaveConfig({
+  const commitDraftToApp = (closeAfter = false) => {
+    const cleaned: StudioConfig = {
       ...draft,
       geminiApiKey: draft.geminiApiKey.trim(),
       googleClientId: draft.googleClientId.trim(),
@@ -59,9 +195,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       elevenLabsModel: draft.elevenLabsModel || 'eleven_multilingual_v2',
       externalTtsApiKey: draft.externalTtsApiKey.trim(),
       geminiModel: normalizeFreeGeminiModel(draft.geminiModel),
-    });
-    onNotify('success', 'Konfigurasi Settings disimpan ke localStorage browser.');
-    onClose();
+    };
+    onSaveConfig(cleaned);
+    if (closeAfter) {
+      onNotify('success', 'Semua pengaturan layanan pihak ke-3 disimpan ke browser.');
+      onClose();
+    }
+    return cleaned;
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    commitDraftToApp(true);
   };
 
   const handleTestElevenLabsKey = async () => {
@@ -88,6 +233,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setTestingEleven(false);
     }
+  };
+
+  const handleConnectYouTubeFromHub = async () => {
+    const saved = commitDraftToApp(false);
+    if (!saved.googleClientId) {
+      onNotify(
+        'warning',
+        'Tempel dulu Google Client ID pada kolom di atas sebelum menghubungkan akun YouTube.'
+      );
+      return;
+    }
+    await onConnectYouTube?.();
   };
 
   const handleExportConfig = () => {
@@ -144,7 +301,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleReset = () => {
+  const handleResetAll = () => {
     onResetKeys();
     setDraft({
       geminiApiKey: '',
@@ -156,8 +313,170 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       externalTtsApiKey: '',
     });
     setElevenStatusMsg('');
-    onNotify('info', 'Semua API Key & Client ID telah dihapus dari localStorage.');
+    setConnectedUser(null);
+    setGhToken('');
+    setPublishedUrl('');
+    setPushStatus('');
+    setPushError('');
+    try {
+      localStorage.removeItem(GH_TOKEN_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    onNotify('info', 'Semua API Key, Client ID, dan Token GitHub telah dihapus dari browser.');
   };
+
+  // GitHub handlers
+  const cleanUser = githubUser.trim().replace(/[^a-zA-Z0-9-]/g, '') || 'username-anda';
+  const cleanRepo = repoName.trim().replace(/[^a-zA-Z0-9._-]/g, '') || 'studio-video-ai';
+  const isUserSite = cleanRepo.toLowerCase() === `${cleanUser.toLowerCase()}.github.io`;
+  const githubPagesOrigin = `https://${cleanUser}.github.io`;
+  const githubPagesUrl = isUserSite ? `${githubPagesOrigin}/` : `${githubPagesOrigin}/${cleanRepo}/`;
+  const gitRemoteUrl = `https://github.com/${cleanUser}/${cleanRepo}.git`;
+  const gitCommands = [
+    'git init',
+    'git add index.html style.css app.js README.md',
+    'git commit -m "Deploy Free AI Video Studio"',
+    'git branch -M main',
+    `git remote add origin ${gitRemoteUrl}`,
+    'git push -u origin main',
+  ].join('\n');
+
+  const handleConnectGitHub = async () => {
+    setPushError('');
+    setPushStatus('');
+    setIsConnectingGh(true);
+    try {
+      const user = await verifyGitHubToken(ghToken);
+      setConnectedUser(user);
+      setGithubUser(user.login);
+      try {
+        localStorage.setItem(GH_TOKEN_STORAGE_KEY, ghToken.trim());
+      } catch {
+        // Ignore
+      }
+      onNotify('success', `Akun GitHub @${user.login} terhubung.`);
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : 'Gagal terhubung ke GitHub.');
+    } finally {
+      setIsConnectingGh(false);
+    }
+  };
+
+  const handleDisconnectGitHub = () => {
+    setConnectedUser(null);
+    setGhToken('');
+    setPublishedUrl('');
+    setPushStatus('');
+    setPushError('');
+    try {
+      localStorage.removeItem(GH_TOKEN_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleDirectPush = async () => {
+    setPushError('');
+    setPublishedUrl('');
+    if (!ghToken.trim()) {
+      setPushError('Masukkan Token GitHub terlebih dahulu.');
+      return;
+    }
+    if (!contents['index.html'] || !contents['app.js']) {
+      setPushError('File statis belum selesai dimuat. Tunggu sebentar lalu coba lagi.');
+      return;
+    }
+
+    setIsPushingGh(true);
+    try {
+      setPushStatus('Memverifikasi akun GitHub...');
+      const user = connectedUser || (await verifyGitHubToken(ghToken));
+      setConnectedUser(user);
+      const owner = user.login;
+      setGithubUser(owner);
+
+      setPushStatus(`Menyiapkan repository "${cleanRepo}"...`);
+      const repoInfo = await ensureOrRenameGitHubRepo({
+        token: ghToken,
+        owner,
+        targetRepo: cleanRepo,
+        renameFromRepo: renameFromRepo.trim(),
+      });
+
+      const actionLabel =
+        repoInfo.action === 'renamed'
+          ? `Repository "${renameFromRepo}" berhasil diubah menjadi "${repoInfo.repoName}".`
+          : repoInfo.action === 'created'
+          ? `Repository baru "${repoInfo.repoName}" dibuat.`
+          : `Repository "${repoInfo.repoName}" ditemukan.`;
+      setPushStatus(actionLabel);
+
+      await pushFilesToGitHubRepo({
+        token: ghToken,
+        owner,
+        repo: repoInfo.repoName,
+        branch: repoInfo.defaultBranch,
+        files: [
+          { path: 'index.html', content: contents['index.html'] },
+          { path: 'style.css', content: contents['style.css'] },
+          { path: 'app.js', content: contents['app.js'] },
+          { path: 'README.md', content: contents['README.md'] },
+          { path: '.nojekyll', content: '' },
+        ],
+        onProgress: (msg) => setPushStatus(msg),
+      });
+
+      setPushStatus('Mengaktifkan GitHub Pages...');
+      const liveUrl = await enableGitHubPagesSite({
+        token: ghToken,
+        owner,
+        repo: repoInfo.repoName,
+        branch: repoInfo.defaultBranch,
+      });
+
+      setPublishedUrl(liveUrl);
+      setPushStatus('Selesai! File berhasil di-push dan GitHub Pages aktif.');
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : 'Gagal push ke GitHub.');
+    } finally {
+      setIsPushingGh(false);
+    }
+  };
+
+  const downloadFile = (filename: ExportFileKey) => {
+    const text = contents[filename];
+    if (!text) return;
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadAll = () => {
+    (['index.html', 'style.css', 'app.js', 'README.md'] as ExportFileKey[]).forEach((name, idx) => {
+      setTimeout(() => downloadFile(name), idx * 180);
+    });
+  };
+
+  const handleCopy = async (key: string, value: string) => {
+    if (!value) return;
+    await navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  const showAi = activeTab === 'all' || activeTab === 'ai';
+  const showYoutube = activeTab === 'all' || activeTab === 'youtube';
+  const showGithub = activeTab === 'all' || activeTab === 'github';
+
+  const geminiReady = Boolean(draft.geminiApiKey.trim());
+  const elevenReady = Boolean(draft.elevenLabsApiKey.trim());
+  const youtubeReady = Boolean(youtubeChannel || draft.googleClientId.trim());
+  const githubReady = Boolean(connectedUser || ghToken.trim());
 
   return (
     <div
@@ -166,18 +485,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       aria-modal="true"
       aria-labelledby="settings-modal-title"
     >
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-white/10 bg-[#121722] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+      <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-xl border border-white/10 bg-[#121722] shadow-2xl">
+        {/* Header */}
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/10 bg-[#121722]/95 px-6 py-4 backdrop-blur">
           <div className="flex items-center gap-2.5">
             <KeyRound className="h-5 w-5 text-[#E5484D]" aria-hidden="true" />
-            <h2 id="settings-modal-title" className="text-lg font-semibold text-white">
-              Settings (Free Mode &amp; API Keys)
-            </h2>
+            <div>
+              <h2 id="settings-modal-title" className="text-lg font-semibold text-white">
+                Pusat Layanan Pihak ke-3 &amp; Key
+              </h2>
+              <p className="text-xs text-[#9AA4B2]">
+                Semua koneksi luar (Gemini AI, Suara, YouTube, GitHub) dikumpulkan di sini.
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup Settings"
+            aria-label="Tutup Pusat Layanan"
             className="rounded-lg p-2 text-[#9AA4B2] transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5484D]"
           >
             <X className="h-5 w-5" />
@@ -185,236 +510,636 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <form onSubmit={handleSave} className="space-y-6 p-6">
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+          {/* Plain-language Beginner Reassurance Banner */}
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-100">
             <div className="flex items-start gap-3">
-              <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
               <div className="space-y-1">
-                <p className="font-medium text-amber-200">
-                  Prioritas Free Tier &amp; Zero Hardcoded Secrets
+                <p className="font-semibold text-emerald-200">
+                  Tidak paham API Key? Tidak masalah — semua di bawah ini OPSIONAL!
                 </p>
-                <p className="text-xs leading-relaxed text-amber-100/90">
-                  Semua kredensial hanya disimpan lokal di <code className="font-mono-tabular">localStorage</code> browser Anda. Gunakan Gemini Free Tier + Edge TTS secara gratis, atau tambahkan ElevenLabs API Key untuk narasi suara ultra-natural kelas studio.
+                <p className="text-xs leading-relaxed text-emerald-100/90">
+                  Anda bisa langsung membuat video secara <strong>GRATIS tanpa mengisi apa pun</strong> (memakai suara Edge Neural &amp; pembuat naskah lokal). Isi bagian yang Anda butuhkan saja, dan semua kunci tersimpan aman hanya di browser Anda sendiri.
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="space-y-4">
-            <div>
-              <label htmlFor="gemini-api-key" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-                Gemini API Key (Gratis dari aistudio.google.com)
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="gemini-api-key"
-                  type={showGeminiKey ? 'text' : 'password'}
-                  value={draft.geminiApiKey}
-                  onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
-                  placeholder="AIzaSy..."
-                  autoComplete="off"
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowGeminiKey((v) => !v)}
-                  className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-3 text-[#9AA4B2] hover:text-white"
-                  aria-label={showGeminiKey ? 'Sembunyikan Gemini API Key' : 'Tampilkan Gemini API Key'}
-                >
-                  {showGeminiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="gemini-model" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-                Model Gemini Prioritas Free Tier
-              </label>
-              <select
-                id="gemini-model"
-                value={draft.geminiModel}
-                onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
-                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+          {/* Unified Quick Status Strip + Filter Tabs */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <button
+                type="button"
+                onClick={() => setActiveTab('ai')}
+                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left transition-colors hover:border-white/25"
               >
-                {FREE_TIER_GEMINI_MODELS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1.5 text-xs text-[#9AA4B2]">
-                Jika muncul HTTP 429 atau 404 pada satu varian Flash, pindah sementara ke model free-tier alternatif di daftar ini.
-              </p>
-            </div>
-
-            <div className="border-t border-white/10 pt-4">
-              <label htmlFor="google-client-id" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-                Google OAuth 2.0 Client ID (Untuk Upload YouTube)
-              </label>
-              <input
-                id="google-client-id"
-                type="text"
-                value={draft.googleClientId}
-                onChange={(e) => setDraft({ ...draft, googleClientId: e.target.value })}
-                placeholder="1234567890-abcdefg.apps.googleusercontent.com"
-                autoComplete="off"
-                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
-              />
-              <p className="mt-1.5 text-xs text-[#9AA4B2]">
-                Origin saat ini: <span className="font-mono-tabular text-[#E6E9EF]">{window.location.origin}</span> — wajib didaftarkan di Google Cloud Console &gt; Authorized JavaScript origins.
-              </p>
-            </div>
-
-            {/* Dedicated ElevenLabs Studio Integration */}
-            <div className="border-t border-white/10 pt-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-white">
-                    ElevenLabs API Key (Opsional · Suara Ultra-Natural)
-                  </h3>
-                  <p className="text-xs text-[#9AA4B2]">
-                    Dapatkan key gratis (10.000 karakter/bulan) dari elevenlabs.io untuk narasi manusia ultra-realistis langsung di browser maupun Autopilot.
-                  </p>
+                <div className="flex items-center justify-between">
+                  <Sparkles className="h-4 w-4 text-[#E5484D]" />
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      geminiReady ? 'text-emerald-400' : 'text-[#9AA4B2]'
+                    }`}
+                  >
+                    {geminiReady ? 'Aktif' : 'Opsional'}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  disabled={testingEleven || !draft.elevenLabsApiKey.trim()}
-                  onClick={handleTestElevenLabsKey}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  {testingEleven ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                  )}
-                  Tes Key &amp; Cek Kuota
-                </button>
-              </div>
+                <p className="mt-1.5 text-xs font-semibold text-white">1. Gemini AI</p>
+                <p className="text-[11px] text-[#9AA4B2]">Naskah &amp; suara pintar</p>
+              </button>
 
-              <div className="grid gap-4 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab('ai')}
+                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left transition-colors hover:border-white/25"
+              >
+                <div className="flex items-center justify-between">
+                  <Volume2 className="h-4 w-4 text-[#E5484D]" />
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      elevenReady ? 'text-emerald-400' : 'text-sky-300'
+                    }`}
+                  >
+                    {elevenReady ? 'ElevenLabs' : 'Gratis Aktif'}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs font-semibold text-white">2. Suara AI</p>
+                <p className="text-[11px] text-[#9AA4B2]">Edge gratis / ElevenLabs</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('youtube')}
+                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left transition-colors hover:border-white/25"
+              >
+                <div className="flex items-center justify-between">
+                  <Youtube className="h-4 w-4 text-[#E5484D]" />
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      youtubeChannel
+                        ? 'text-emerald-400'
+                        : youtubeReady
+                        ? 'text-amber-300'
+                        : 'text-[#9AA4B2]'
+                    }`}
+                  >
+                    {youtubeChannel ? 'Terhubung' : youtubeReady ? 'Siap Connect' : 'Opsional'}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs font-semibold text-white">3. YouTube</p>
+                <p className="text-[11px] text-[#9AA4B2]">Upload video otomatis</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('github')}
+                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left transition-colors hover:border-white/25"
+              >
+                <div className="flex items-center justify-between">
+                  <FileCode2 className="h-4 w-4 text-[#E5484D]" />
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      githubReady ? 'text-emerald-400' : 'text-[#9AA4B2]'
+                    }`}
+                  >
+                    {connectedUser ? `@${connectedUser.login}` : githubReady ? 'Token Ada' : 'Opsional'}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs font-semibold text-white">4. GitHub Pages</p>
+                <p className="text-[11px] text-[#9AA4B2]">Online-kan web statis</p>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 pb-3">
+              {(
+                [
+                  { id: 'all', label: 'Tampilkan Semua (1 Halaman)' },
+                  { id: 'ai', label: 'AI & Suara' },
+                  { id: 'youtube', label: 'YouTube & Google' },
+                  { id: 'github', label: 'GitHub Pages' },
+                ] as Array<{ id: IntegrationHubTab; label: string }>
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    activeTab === tab.id
+                      ? 'bg-[#E5484D] text-white'
+                      : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* SECTION 1 & 2: AI Gemini + Voice Engines */}
+          {showAi && (
+            <div className="space-y-5">
+              {/* Card 1: Gemini AI */}
+              <section className="rounded-xl border border-white/10 bg-[#0B0E14] p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      1. AI Penulis Naskah &amp; Suara — Google Gemini (Opsional · Gratis)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[#9AA4B2]">
+                      Membuat ide, naskah otomatis, riset, suara Gemini TTS, &amp; judul/tag SEO YouTube. Jika dikosongkan, studio tetap berjalan memakai template lokal.
+                    </p>
+                  </div>
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121722] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-[#E5484D] hover:text-white whitespace-nowrap shrink-0"
+                  >
+                    Ambil Key Gratis <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+
                 <div>
-                  <label htmlFor="elevenlabs-api-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
-                    ElevenLabs API Key
+                  <label htmlFor="gemini-api-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                    Gemini API Key
                   </label>
                   <div className="flex gap-2">
                     <input
-                      id="elevenlabs-api-key"
-                      type={showElevenKey ? 'text' : 'password'}
-                      value={draft.elevenLabsApiKey}
-                      onChange={(e) => setDraft({ ...draft, elevenLabsApiKey: e.target.value })}
-                      placeholder="sk_..."
+                      id="gemini-api-key"
+                      type={showGeminiKey ? 'text' : 'password'}
+                      value={draft.geminiApiKey}
+                      onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
+                      placeholder="AIzaSy... (kosongkan jika ingin pakai mode gratis tanpa key)"
                       autoComplete="off"
-                      className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                      className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                     />
                     <button
                       type="button"
-                      onClick={() => setShowElevenKey((v) => !v)}
+                      onClick={() => setShowGeminiKey((v) => !v)}
                       className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-3 text-[#9AA4B2] hover:text-white"
-                      aria-label={showElevenKey ? 'Sembunyikan ElevenLabs API Key' : 'Tampilkan ElevenLabs API Key'}
+                      aria-label={showGeminiKey ? 'Sembunyikan Gemini API Key' : 'Tampilkan Gemini API Key'}
                     >
-                      {showElevenKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showGeminiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="elevenlabs-model" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
-                    Model Suara ElevenLabs
+                  <label htmlFor="gemini-model" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                    Model Gemini (Otomatis pilih varian gratis tercepat)
                   </label>
                   <select
-                    id="elevenlabs-model"
-                    value={draft.elevenLabsModel}
-                    onChange={(e) =>
-                      setDraft({ ...draft, elevenLabsModel: e.target.value as ElevenLabsModelId })
-                    }
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                    id="gemini-model"
+                    value={draft.geminiModel}
+                    onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
+                    className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
                   >
-                    {ELEVENLABS_MODELS.map((m) => (
+                    {FREE_TIER_GEMINI_MODELS.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.label}
                       </option>
                     ))}
                   </select>
                 </div>
-              </div>
+              </section>
 
-              {elevenStatusMsg && (
-                <p className="text-xs font-mono-tabular text-emerald-300">{elevenStatusMsg}</p>
-              )}
-            </div>
-
-            <div className="border-t border-white/10 pt-4 grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="tts-provider" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-                  Mesin TTS Default (Autopilot &amp; Voiceover)
-                </label>
-                <select
-                  id="tts-provider"
-                  value={draft.ttsProvider}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      ttsProvider: e.target.value as StudioConfig['ttsProvider'],
-                    })
-                  }
-                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
-                >
-                  <option value="edge-tts">Edge TTS Neural (Gratis &amp; Natural, 0 API Key)</option>
-                  <option value="elevenlabs">ElevenLabs AI (Ultra-Natural Studio)</option>
-                  <option value="webspeech">Web Speech API (Bawaan Browser Gratis)</option>
-                  <option value="gemini-tts">Gemini 3.8 / 2.5 Flash TTS (Gratis via Gemini Key)</option>
-                  <option value="voicerss">VoiceRSS Free Tier (350 req/hari)</option>
-                  <option value="huggingface">Hugging Face Router (Free Token)</option>
-                </select>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-[#9AA4B2]">
-                  Di GitHub Pages statis, ElevenLabs (API Key), Gemini TTS, VoiceRSS, Hugging Face, dan Web Speech berjalan 100% langsung di browser; Edge TTS tanpa key aktif pada mode server Node.js.
-                </p>
-              </div>
-
-              <div>
-                <label htmlFor="external-tts-key" className="mb-1.5 block text-sm font-medium text-[#E6E9EF]">
-                  API Key VoiceRSS / Hugging Face (Opsional)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="external-tts-key"
-                    type={showTtsKey ? 'text' : 'password'}
-                    value={draft.externalTtsApiKey}
-                    onChange={(e) => setDraft({ ...draft, externalTtsApiKey: e.target.value })}
-                    placeholder="Khusus VoiceRSS atau HuggingFace"
-                    autoComplete="off"
-                    className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
-                  />
+              {/* Card 2: Suara AI Studio (Edge Default + ElevenLabs + Advanced collapsed) */}
+              <section className="rounded-xl border border-white/10 bg-[#0B0E14] p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      2. Mesin Suara Narator — Edge Gratis &amp; ElevenLabs (Opsional)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[#9AA4B2]">
+                      Secara default sudah memakai <strong>Edge TTS Neural (Gratis tanpa key)</strong>. Tambahkan ElevenLabs hanya jika ingin kualitas suara premium studio.
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setShowTtsKey((v) => !v)}
-                    className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-3 text-[#9AA4B2] hover:text-white"
-                    aria-label={showTtsKey ? 'Sembunyikan TTS Key' : 'Tampilkan TTS Key'}
+                    disabled={testingEleven || !draft.elevenLabsApiKey.trim()}
+                    onClick={handleTestElevenLabsKey}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
-                    {showTtsKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {testingEleven ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    )}
+                    Tes Key ElevenLabs
+                  </button>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="tts-provider" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                      Suara Utama Autopilot
+                    </label>
+                    <select
+                      id="tts-provider"
+                      value={draft.ttsProvider}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          ttsProvider: e.target.value as StudioConfig['ttsProvider'],
+                        })
+                      }
+                      className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                    >
+                      <option value="edge-tts">Edge TTS Neural (Gratis · Tanpa API Key)</option>
+                      <option value="gemini-tts">Gemini AI TTS (Gratis via Gemini Key)</option>
+                      <option value="elevenlabs">ElevenLabs AI (Studio · Butuh Key ElevenLabs)</option>
+                      <option value="webspeech">Suara Bawaan Browser (Web Speech)</option>
+                      <option value="voicerss">VoiceRSS (Lanjutan)</option>
+                      <option value="huggingface">Hugging Face Router (Lanjutan)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="elevenlabs-api-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                      ElevenLabs API Key (Opsional)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="elevenlabs-api-key"
+                        type={showElevenKey ? 'text' : 'password'}
+                        value={draft.elevenLabsApiKey}
+                        onChange={(e) => setDraft({ ...draft, elevenLabsApiKey: e.target.value })}
+                        placeholder="sk_... (boleh dikosongkan)"
+                        autoComplete="off"
+                        className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowElevenKey((v) => !v)}
+                        className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-3 text-[#9AA4B2] hover:text-white"
+                        aria-label={showElevenKey ? 'Sembunyikan ElevenLabs API Key' : 'Tampilkan ElevenLabs API Key'}
+                      >
+                        {showElevenKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {elevenStatusMsg && (
+                  <p className="text-xs font-mono-tabular text-emerald-300">{elevenStatusMsg}</p>
+                )}
+
+                {/* Collapsed Advanced TTS Options so beginners aren't overwhelmed */}
+                <details className="rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5">
+                  <summary className="flex cursor-pointer items-center justify-between text-xs font-medium text-[#9AA4B2] hover:text-white list-none">
+                    <span>Pengaturan Suara Tambahan (Model ElevenLabs, VoiceRSS &amp; Hugging Face)</span>
+                    <ChevronDown className="h-4 w-4" />
+                  </summary>
+                  <div className="mt-3 grid gap-4 border-t border-white/10 pt-3 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="elevenlabs-model" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                        Model Suara ElevenLabs
+                      </label>
+                      <select
+                        id="elevenlabs-model"
+                        value={draft.elevenLabsModel}
+                        onChange={(e) =>
+                          setDraft({ ...draft, elevenLabsModel: e.target.value as ElevenLabsModelId })
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+                      >
+                        {ELEVENLABS_MODELS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="external-tts-key" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                        API Key VoiceRSS / Hugging Face
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          id="external-tts-key"
+                          type={showTtsKey ? 'text' : 'password'}
+                          value={draft.externalTtsApiKey}
+                          onChange={(e) => setDraft({ ...draft, externalTtsApiKey: e.target.value })}
+                          placeholder="Hanya jika pilih VoiceRSS / HF"
+                          autoComplete="off"
+                          className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowTtsKey((v) => !v)}
+                          className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-2.5 text-[#9AA4B2] hover:text-white"
+                          aria-label={showTtsKey ? 'Sembunyikan TTS Key' : 'Tampilkan TTS Key'}
+                        >
+                          {showTtsKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              </section>
+            </div>
+          )}
+
+          {/* SECTION 3: Google Account & YouTube Upload */}
+          {showYoutube && (
+            <section className="rounded-xl border border-white/10 bg-[#0B0E14] p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    3. Upload Langsung ke YouTube &amp; Login Gmail (Opsional)
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#9AA4B2]">
+                    Hanya dibutuhkan jika ingin langsung <strong>upload video ke YouTube</strong> dari aplikasi ini. Anda tetap bisa mengunduh video (.MP4/.WebM) lalu upload manual ke YouTube Studio tanpa mengisi bagian ini.
+                  </p>
+                </div>
+
+                {onConnectYouTube && (
+                  youtubeChannel ? (
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
+                        {youtubeChannel.title}
+                      </span>
+                      {onDisconnectYouTube && (
+                        <button
+                          type="button"
+                          onClick={onDisconnectYouTube}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-1.5 text-xs text-[#E6E9EF] hover:bg-white/10 whitespace-nowrap"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                          Putus
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isConnectingYt}
+                      onClick={handleConnectYouTubeFromHub}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      {isConnectingYt ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Youtube className="h-3.5 w-3.5" />
+                      )}
+                      {isConnectingYt ? 'Menghubungkan...' : 'Hubungkan YouTube'}
+                    </button>
+                  )
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="google-client-id" className="mb-1.5 block text-xs font-medium text-[#E6E9EF]">
+                  Google Client ID (dari Google Cloud Console)
+                </label>
+                <input
+                  id="google-client-id"
+                  type="text"
+                  value={draft.googleClientId}
+                  onChange={(e) => setDraft({ ...draft, googleClientId: e.target.value })}
+                  placeholder="1234567890-abcdefg.apps.googleusercontent.com"
+                  autoComplete="off"
+                  className="w-full rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                />
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9AA4B2]">
+                  <span>
+                    Alamat website ini (Origin):{' '}
+                    <code className="font-mono-tabular text-[#E6E9EF]">{window.location.origin}</code>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('origin-yt', window.location.origin)}
+                    className="inline-flex items-center gap-1 text-white hover:underline"
+                  >
+                    {copiedKey === 'origin-yt' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    {copiedKey === 'origin-yt' ? 'Origin Disalin' : 'Salin Origin'}
                   </button>
                 </div>
               </div>
-            </div>
-          </div>
+            </section>
+          )}
 
+          {/* SECTION 4: GitHub Pages Deploy (Merged from GitHubExportModal) */}
+          {showGithub && (
+            <section className="rounded-xl border border-white/10 bg-[#0B0E14] p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    4. Online-kan Web ke GitHub Pages (Opsional · Khusus Developer)
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#9AA4B2]">
+                    Abaikan bagian ini jika Anda cukup memakai aplikasi di sini. Gunakan hanya bila ingin mengirim versi web statis ke akun GitHub Anda sendiri.
+                  </p>
+                </div>
+                <a
+                  href="https://github.com/settings/tokens/new?scopes=repo&description=Free+AI+Video+Studio"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121722] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-[#E5484D] hover:text-white whitespace-nowrap shrink-0"
+                >
+                  Buat Token GitHub <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type={showGhToken ? 'text' : 'password'}
+                  value={ghToken}
+                  onChange={(e) => setGhToken(e.target.value)}
+                  placeholder="Token GitHub (ghp_... atau github_pat_...)"
+                  autoComplete="off"
+                  className="min-w-[220px] flex-1 rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGhToken((v) => !v)}
+                  className="shrink-0 rounded-lg border border-white/10 bg-[#181E2C] px-3 text-[#9AA4B2] hover:text-white"
+                  aria-label={showGhToken ? 'Sembunyikan Token GitHub' : 'Tampilkan Token GitHub'}
+                >
+                  {showGhToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+                {connectedUser ? (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectGitHub}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/10"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Putus (@{connectedUser.login})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isConnectingGh}
+                    onClick={handleConnectGitHub}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-50"
+                  >
+                    {isConnectingGh ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <KeyRound className="h-3.5 w-3.5" />
+                    )}
+                    Hubungkan Akun
+                  </button>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="gh-user-input" className="mb-1 block text-xs font-medium text-[#9AA4B2]">
+                    Username GitHub
+                  </label>
+                  <input
+                    id="gh-user-input"
+                    type="text"
+                    value={githubUser}
+                    onChange={(e) => setGithubUser(e.target.value)}
+                    placeholder="username-anda"
+                    className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="gh-rename-input" className="mb-1 block text-xs font-medium text-[#9AA4B2]">
+                    Ubah dari Repo Lama (Opsional)
+                  </label>
+                  <input
+                    id="gh-rename-input"
+                    type="text"
+                    value={renameFromRepo}
+                    onChange={(e) => setRenameFromRepo(e.target.value)}
+                    placeholder="Kosongkan jika baru"
+                    className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="gh-repo-input" className="mb-1 block text-xs font-medium text-[#9AA4B2]">
+                    Nama Repo Target
+                  </label>
+                  <input
+                    id="gh-repo-input"
+                    type="text"
+                    value={repoName}
+                    onChange={(e) => setRepoName(e.target.value)}
+                    placeholder="studio-video-ai"
+                    className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 text-xs text-[#9AA4B2]">
+                  <Globe className="h-3.5 w-3.5 text-[#E5484D]" />
+                  <span>Target:</span>
+                  <span className="font-mono-tabular text-emerald-300">{githubPagesUrl}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isPushingGh || !ghToken.trim()}
+                  onClick={handleDirectPush}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F2555A] disabled:opacity-50 whitespace-nowrap"
+                >
+                  {isPushingGh ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UploadCloud className="h-3.5 w-3.5" />}
+                  {isPushingGh ? 'Memproses...' : 'Push ke GitHub Pages'}
+                </button>
+              </div>
+
+              {pushStatus && (
+                <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-100">
+                  {pushStatus}
+                </div>
+              )}
+
+              {pushError && (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-100">
+                  {pushError}
+                </div>
+              )}
+
+              {publishedUrl && (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs space-y-1">
+                  <p className="font-semibold text-emerald-200">
+                    Berhasil! Website sedang dibangun oleh GitHub Pages (±30–60 detik):
+                  </p>
+                  <a
+                    href={publishedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 font-mono-tabular text-white underline"
+                  >
+                    {publishedUrl} <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              )}
+
+              <details className="rounded-lg border border-white/10 bg-[#121722] px-3.5 py-2.5">
+                <summary className="flex cursor-pointer items-center justify-between text-xs font-medium text-[#9AA4B2] hover:text-white list-none">
+                  <span>Unduh File Web Statis / Perintah Git Manual</span>
+                  <ChevronDown className="h-4 w-4" />
+                </summary>
+                <div className="mt-3 space-y-3 border-t border-white/10 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(['index.html', 'style.css', 'app.js', 'README.md'] as ExportFileKey[]).map((key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setActiveFile(key)}
+                          className={`rounded-md px-2.5 py-1 font-mono-tabular text-xs font-medium ${
+                            activeFile === key
+                              ? 'bg-[#E5484D] text-white'
+                              : 'bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                          }`}
+                        >
+                          {key}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopy('git-cmd', gitCommands)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#181E2C] px-2.5 py-1.5 text-xs text-white hover:bg-white/10"
+                      >
+                        {copiedKey === 'git-cmd' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                        {copiedKey === 'git-cmd' ? 'Disalin' : 'Copy Git CLI'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadAll}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#181E2C] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/10"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Unduh 4 File
+                      </button>
+                    </div>
+                  </div>
+                  <pre className="max-h-48 overflow-auto rounded-lg border border-white/10 bg-[#0B0E14] p-3 font-mono-tabular text-[11px] leading-relaxed text-[#E6E9EF]">
+                    <code>{contents[activeFile] || 'Memuat isi file...'}</code>
+                  </pre>
+                </div>
+              </details>
+            </section>
+          )}
+
+          {/* Footer actions */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleExportConfig}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
               >
-                <Download className="h-4 w-4" />
-                Export Config (.json)
+                <Download className="h-3.5 w-3.5" />
+                Backup Key (.json)
               </button>
 
               <button
                 type="button"
                 onClick={() => importInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
               >
-                <Upload className="h-4 w-4" />
-                Import Config (.json)
+                <Upload className="h-3.5 w-3.5" />
+                Pulihkan (.json)
               </button>
               <input
                 ref={importInputRef}
@@ -426,11 +1151,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <button
                 type="button"
-                onClick={handleReset}
-                className="inline-flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 whitespace-nowrap shrink-0"
+                onClick={handleResetAll}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 whitespace-nowrap shrink-0"
               >
-                <RotateCcw className="h-4 w-4" />
-                Reset/Clear Keys
+                <RotateCcw className="h-3.5 w-3.5" />
+                Hapus Semua Key
               </button>
             </div>
 
@@ -440,11 +1165,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onClick={onClose}
                 className="rounded-lg border border-white/10 px-4 py-2 text-sm font-medium text-[#9AA4B2] transition-colors hover:text-white whitespace-nowrap shrink-0"
               >
-                Batal
+                Tutup
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-[#E5484D] px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+                className="rounded-lg bg-[#E5484D] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
               >
                 Simpan Pengaturan
               </button>

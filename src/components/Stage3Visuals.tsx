@@ -59,7 +59,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     if (!config.geminiApiKey.trim()) {
       onNotify(
         'warning',
-        'Gemini API Key belum diisi. Buka "Settings (Free Mode)" atau tulis/edit prompt gambar secara manual.'
+        'Gemini API Key belum diisi. Buka "Layanan & Key" atau tulis/edit prompt gambar secara manual.'
       );
       onOpenSettings();
       return;

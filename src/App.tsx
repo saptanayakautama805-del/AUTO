@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileCode2, KeyRound, LogOut, Scissors, User, X, Youtube } from 'lucide-react';
+import { FileCode2, KeyRound, LogOut, Scissors, User, X } from 'lucide-react';
 import { AutopilotStudio } from './components/AutopilotStudio';
 import {
   EmailLoginGate,
@@ -7,9 +7,8 @@ import {
   UserSession,
 } from './components/EmailLoginGate';
 import { FinalExportHub } from './components/FinalExportHub';
-import { GitHubExportModal } from './components/GitHubExportModal';
 import { ProjectHistoryView } from './components/ProjectHistoryView';
-import { SettingsModal } from './components/SettingsModal';
+import { IntegrationHubTab, SettingsModal } from './components/SettingsModal';
 import { Stage1Script } from './components/Stage1Script';
 import { Stage2Voiceover } from './components/Stage2Voiceover';
 import { Stage3Visuals } from './components/Stage3Visuals';
@@ -433,9 +432,14 @@ export default function App() {
   const [isConnectingYt, setIsConnectingYt] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<IntegrationHubTab>('all');
   const [notice, setNotice] = useState<NoticeBanner | null>(null);
   const [themePreset, setThemePreset] = useState<StudioThemePreset>(loadInitialTheme);
+
+  const openIntegrations = (tab: IntegrationHubTab = 'all') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
 
   useEffect(() => {
     document.documentElement.setAttribute('data-studio-theme', themePreset);
@@ -761,9 +765,9 @@ export default function App() {
     if (!config.googleClientId.trim()) {
       notify(
         'warning',
-        'Masukkan Google OAuth 2.0 Client ID di menu Settings (Free Mode) sebelum menghubungkan YouTube.'
+        'Masukkan Google Client ID pada bagian YouTube di Layanan & Key terlebih dahulu.'
       );
-      setSettingsOpen(true);
+      openIntegrations('youtube');
       return;
     }
 
@@ -847,11 +851,12 @@ export default function App() {
           savedGoogleClientId={config.googleClientId}
           onSaveGoogleClientId={handleSaveGoogleClientIdFromGate}
           onLoginSuccess={handleLoginSuccess}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openIntegrations('all')}
         />
         <SettingsModal
           isOpen={settingsOpen}
           onClose={() => setSettingsOpen(false)}
+          initialTab={settingsTab}
           config={config}
           onSaveConfig={setConfig}
           onResetKeys={handleResetKeys}
@@ -968,7 +973,7 @@ export default function App() {
               <span className="hidden sm:inline">Keluar</span>
             </button>
 
-            {youtubeChannel ? (
+            {youtubeChannel && (
               <div className="flex items-center gap-2 text-xs">
                 <span className="hidden sm:inline max-w-[140px] truncate font-medium text-emerald-400">
                   {youtubeChannel.title}
@@ -982,17 +987,6 @@ export default function App() {
                   <span className="hidden sm:inline">Disconnect</span>
                 </button>
               </div>
-            ) : (
-              <button
-                type="button"
-                disabled={isConnectingYt}
-                onClick={handleConnectYouTube}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <Youtube className="h-3.5 w-3.5 text-[#E5484D]" />
-                <span className="hidden sm:inline">{isConnectingYt ? 'Menghubungkan...' : 'Connect YouTube'}</span>
-                <span className="sm:hidden">YouTube</span>
-              </button>
             )}
 
             <div
@@ -1021,11 +1015,11 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => openIntegrations('all')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
             >
               <KeyRound className="h-3.5 w-3.5" />
-              <span>Settings</span>
+              <span>Layanan &amp; Key</span>
             </button>
           </div>
         </div>
@@ -1114,7 +1108,7 @@ export default function App() {
             onSetRenderResult={setRenderResult}
             onUpdateSeo={setSeo}
             onCompleteToExport={() => setViewMode('export')}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => openIntegrations('all')}
             onOpenEditor={() => {
               setViewMode('editor');
               setStage(1);
@@ -1158,7 +1152,7 @@ export default function App() {
             onUpdateSeo={setSeo}
             onSetRenderResult={setRenderResult}
             onConnectYouTube={handleConnectYouTube}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => openIntegrations('youtube')}
             onBackToAutopilot={() => setViewMode('autopilot')}
             onOpenEditor={() => {
               setViewMode('editor');
@@ -1204,7 +1198,7 @@ export default function App() {
                 project={project}
                 config={config}
                 onUpdateProject={setProject}
-                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenSettings={() => openIntegrations('ai')}
                 onNotify={notify}
                 onNextStage={() => setStage(2)}
               />
@@ -1218,6 +1212,7 @@ export default function App() {
                 onUpdateVoiceSettings={setVoiceSettings}
                 onUpdateConfig={setConfig}
                 onUpdateProject={setProject}
+                onOpenSettings={() => openIntegrations('ai')}
                 onNotify={notify}
                 onNextStage={() => setStage(3)}
               />
@@ -1228,7 +1223,7 @@ export default function App() {
                 project={project}
                 config={config}
                 onUpdateProject={setProject}
-                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenSettings={() => openIntegrations('ai')}
                 onNotify={notify}
                 onNextStage={() => setStage(4)}
               />
@@ -1257,7 +1252,7 @@ export default function App() {
                 youtubeToken={youtubeToken}
                 youtubeChannel={youtubeChannel}
                 onConnectYouTube={handleConnectYouTube}
-                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenSettings={() => openIntegrations('youtube')}
                 onNotify={notify}
               />
             )}
@@ -1272,11 +1267,11 @@ export default function App() {
           <div className="flex items-center gap-4">
             <button
               type="button"
-              onClick={() => setExportOpen(true)}
+              onClick={() => openIntegrations('github')}
               className="inline-flex items-center gap-1.5 text-[#E6E9EF] hover:text-white underline underline-offset-4"
             >
               <FileCode2 className="h-3.5 w-3.5 text-[#E5484D]" />
-              Export Paket GitHub Pages (index.html, style.css, app.js, README.md)
+              Deploy GitHub Pages (Layanan &amp; Key)
             </button>
           </div>
         </div>
@@ -1285,13 +1280,16 @@ export default function App() {
       <SettingsModal
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        initialTab={settingsTab}
         config={config}
         onSaveConfig={setConfig}
         onResetKeys={handleResetKeys}
+        youtubeChannel={youtubeChannel}
+        isConnectingYt={isConnectingYt}
+        onConnectYouTube={handleConnectYouTube}
+        onDisconnectYouTube={handleDisconnectYouTube}
         onNotify={notify}
       />
-
-      <GitHubExportModal isOpen={exportOpen} onClose={() => setExportOpen(false)} />
       </div>
     </StudioErrorBoundary>
   );
