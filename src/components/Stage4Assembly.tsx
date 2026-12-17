@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Captions, Download, Film, Loader2, Play, Square, Volume2, VolumeX } from 'lucide-react';
+import { Archive, ArrowRight, Captions, Download, Film, Loader2, Play, RefreshCw, Square, Volume2, VolumeX } from 'lucide-react';
+import { convertVideoBlobToMp4InBrowser } from '../services/browserFfmpeg';
 import { generateVoiceoverForScene } from '../services/ttsClient';
 import { generateSrtFromProject, renderVideoInBrowser } from '../services/videoRenderer';
+import { downloadProjectZipBundle } from '../services/zipExporter';
 import {
   ColorGradePreset,
   RenderOptions,
@@ -81,6 +83,9 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
   const [showSafeZone, setShowSafeZone] = useState(false);
   const [renderPhaseText, setRenderPhaseText] = useState('');
   const [isRendering, setIsRendering] = useState(false);
+  const [isConvertingMp4, setIsConvertingMp4] = useState(false);
+  const [mp4Progress, setMp4Progress] = useState(0);
+  const [isZipping, setIsZipping] = useState(false);
   const [progress, setProgress] = useState({
     percent: 0,
     currentSceneIndex: 0,
@@ -157,27 +162,34 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
             throw new Error('Render dibatalkan oleh pengguna.');
           }
           const targetIdx = missingVoiceIndices[i];
+          const targetScene = scenesToRender[targetIdx];
+          const isHostB = Boolean(project.dialogueMode) && targetScene.speakerRole === 'B';
+          const hostB = voiceSettings?.dialogueHostB;
           setRenderPhaseText(
-            `Membuat suara narasi AI gratis (${i + 1}/${missingVoiceIndices.length})...`
+            `Membuat suara narasi AI ${
+              project.dialogueMode ? (isHostB ? 'Host B' : 'Host A') : 'gratis'
+            } (${i + 1}/${missingVoiceIndices.length})...`
           );
           try {
             scenesToRender[targetIdx] = await generateVoiceoverForScene({
-              scene: scenesToRender[targetIdx],
+              scene: targetScene,
               index: targetIdx,
               language: project.language,
               geminiApiKey: config.geminiApiKey,
-              geminiVoice: voiceSettings?.geminiVoice,
+              geminiVoice: isHostB ? hostB?.geminiVoice || 'Puck' : voiceSettings?.geminiVoice,
               ttsProvider: config.ttsProvider,
               externalTtsApiKey: config.externalTtsApiKey,
               elevenLabsApiKey: config.elevenLabsApiKey,
               elevenLabsModel: config.elevenLabsModel,
-              edgeVoice: voiceSettings?.edgeVoice,
-              elevenLabsVoiceId: voiceSettings?.elevenLabsVoiceId,
+              edgeVoice: isHostB ? hostB?.edgeVoice || 'id-ID-ArdiNeural' : voiceSettings?.edgeVoice,
+              elevenLabsVoiceId: isHostB
+                ? hostB?.elevenLabsVoiceId || voiceSettings?.elevenLabsVoiceId
+                : voiceSettings?.elevenLabsVoiceId,
               elevenLabsStability: voiceSettings?.elevenLabsStability,
               elevenLabsSimilarity: voiceSettings?.elevenLabsSimilarity,
               elevenLabsStyle: voiceSettings?.elevenLabsStyle,
-              rate: voiceSettings?.rate,
-              pitch: voiceSettings?.pitch,
+              rate: isHostB ? hostB?.rate ?? voiceSettings?.rate : voiceSettings?.rate,
+              pitch: isHostB ? hostB?.pitch ?? 2 : voiceSettings?.pitch,
               requireBakeableAudio: true,
             });
           } catch {
@@ -199,6 +211,8 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           hookHeadline: project.hookHeadline,
           ctaText: project.ctaText,
           musicMood: project.musicMood,
+          customBgmDataUrl: project.customBgmDataUrl,
+          customBgmName: project.customBgmName,
           audioFx: voiceSettings
             ? {
                 reverbPreset: voiceSettings.reverbPreset,
@@ -273,6 +287,48 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify('success', 'File subtitle (.srt) berhasil diunduh.');
+  };
+
+  const handleConvertToMp4 = async () => {
+    if (!renderResult || renderResult.mimeType.includes('mp4')) return;
+    setIsConvertingMp4(true);
+    setMp4Progress(0);
+    onNotify('info', 'Memuat FFmpeg.wasm di browser untuk mengonversi hasil render ke MP4 H.264...');
+    try {
+      const mp4Blob = await convertVideoBlobToMp4InBrowser(renderResult.blob, (pct) => setMp4Progress(pct));
+      const oldUrl = renderResult.url;
+      const nextUrl = URL.createObjectURL(mp4Blob);
+      onSetRenderResult({
+        ...renderResult,
+        blob: mp4Blob,
+        url: nextUrl,
+        mimeType: 'video/mp4',
+        sizeBytes: mp4Blob.size,
+      });
+      URL.revokeObjectURL(oldUrl);
+      onNotify(
+        'success',
+        `Konversi MP4 selesai (${(mp4Blob.size / (1024 * 1024)).toFixed(2)} MB). Video siap diputar di semua perangkat & editor.`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengonversi video ke MP4.');
+    } finally {
+      setIsConvertingMp4(false);
+      setMp4Progress(0);
+    }
+  };
+
+  const handleDownloadZipBundle = async () => {
+    if (!renderResult) return;
+    setIsZipping(true);
+    try {
+      const zipName = await downloadProjectZipBundle({ project, renderResult });
+      onNotify('success', `Paket lengkap "${zipName}" (video + thumbnail + .srt + metadata) berhasil diunduh.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat paket .ZIP.');
+    } finally {
+      setIsZipping(false);
+    }
   };
 
   return (
@@ -666,15 +722,43 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
                   className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
                 >
                   <Download className="h-4 w-4" />
-                  Download Video
+                  Download Video ({renderResult.mimeType.includes('mp4') ? 'MP4' : 'WebM'})
                 </button>
+                {!renderResult.mimeType.includes('mp4') && (
+                  <button
+                    type="button"
+                    disabled={isConvertingMp4}
+                    onClick={handleConvertToMp4}
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {isConvertingMp4 ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5 text-[#E5484D]" />
+                    )}
+                    {isConvertingMp4 ? `Konversi MP4 (${mp4Progress}%)` : 'Konversi MP4'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleDownloadSrt}
                   className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-white/5 whitespace-nowrap shrink-0"
                 >
                   <Captions className="h-4 w-4 text-[#E5484D]" />
-                  Unduh Subtitle (.srt)
+                  Unduh .SRT
+                </button>
+                <button
+                  type="button"
+                  disabled={isZipping}
+                  onClick={handleDownloadZipBundle}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] transition-colors hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {isZipping ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                  ) : (
+                    <Archive className="h-4 w-4 text-emerald-400" />
+                  )}
+                  Unduh Paket (.ZIP)
                 </button>
               </div>
 

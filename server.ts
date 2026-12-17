@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
@@ -259,6 +261,163 @@ function runFfmpegTranscode(inputPath: string, outputPath: string): Promise<void
   });
 }
 
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function isPrivateOrReservedIp(rawIp: string): boolean {
+  const clean = rawIp.trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  const ipVer = net.isIP(clean);
+  if (ipVer === 4) {
+    return isPrivateOrReservedIpv4(clean);
+  }
+  if (ipVer === 6) {
+    if (clean === '::' || clean === '::1') return true;
+    if (clean.startsWith('fc') || clean.startsWith('fd')) return true;
+    if (clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) {
+      return true;
+    }
+    if (clean.startsWith('ff')) return true;
+    const mappedV4 = clean.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mappedV4) {
+      return isPrivateOrReservedIpv4(mappedV4[1]);
+    }
+    return false;
+  }
+  return true;
+}
+
+async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw Object.assign(new Error('Format URL artikel tidak valid.'), { statusCode: 400 });
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw Object.assign(new Error('Hanya URL HTTP/HTTPS publik yang diizinkan.'), { statusCode: 400 });
+  }
+  if (parsed.username || parsed.password) {
+    throw Object.assign(new Error('URL berkredensial tidak diizinkan.'), { statusCode: 400 });
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    throw Object.assign(new Error('Akses ke host lokal/internal diblokir demi keamanan.'), { statusCode: 403 });
+  }
+
+  const literalIpType = net.isIP(host.replace(/^\[|\]$/g, ''));
+  if (literalIpType !== 0) {
+    if (isPrivateOrReservedIp(host)) {
+      throw Object.assign(new Error('Alamat IP privat atau internal tidak diizinkan.'), { statusCode: 403 });
+    }
+    return parsed;
+  }
+
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await dns.lookup(host, { all: true });
+  } catch {
+    throw Object.assign(new Error('Domain URL artikel tidak dapat dijangkau (DNS gagal).'), { statusCode: 400 });
+  }
+
+  if (!Array.isArray(resolved) || resolved.length === 0) {
+    throw Object.assign(new Error('Domain URL tidak mengembalikan alamat IP.'), { statusCode: 400 });
+  }
+  for (const entry of resolved) {
+    if (isPrivateOrReservedIp(entry.address)) {
+      throw Object.assign(new Error('Domain mengarah ke jaringan privat/lokal dan diblokir.'), { statusCode: 403 });
+    }
+  }
+  return parsed;
+}
+
+function decodeHtmlEntitiesBasic(str: string): string {
+  return str
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code) || 32))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractReadableArticleFromHtml(html: string): {
+  title: string;
+  description: string;
+  content: string;
+} {
+  const ogTitle =
+    html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i)?.[1];
+  const tagTitle = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
+  const title = decodeHtmlEntitiesBasic(ogTitle || tagTitle || '');
+
+  const metaDesc =
+    html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    '';
+  const description = decodeHtmlEntitiesBasic(metaDesc);
+
+  const articleMatch =
+    html.match(/<article[^>]*>([\s\S]*?)<\/article>/i)?.[1] ||
+    html.match(/<main[^>]*>([\s\S]*?)<\/main>/i)?.[1] ||
+    html.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ||
+    html;
+
+  const cleanedHtml = articleMatch
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+    .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+    .replace(/<aside[\s\S]*?<\/aside>/gi, ' ');
+
+  const blockChunks: string[] = [];
+  const blockRegex = /<(?:h1|h2|h3|p|li|blockquote)[^>]*>([\s\S]*?)<\/(?:h1|h2|h3|p|li|blockquote)>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRegex.exec(cleanedHtml)) !== null) {
+    const plain = decodeHtmlEntitiesBasic(m[1].replace(/<[^>]+>/g, ' '));
+    if (plain.length >= 25) {
+      blockChunks.push(plain);
+    }
+    if (blockChunks.join('\n').length >= 14000) break;
+  }
+
+  let content = blockChunks.join('\n\n').trim();
+  if (content.length < 180) {
+    content = decodeHtmlEntitiesBasic(cleanedHtml.replace(/<[^>]+>/g, ' ')).slice(0, 12000);
+  }
+
+  return {
+    title,
+    description,
+    content: content.slice(0, 14000),
+  };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
@@ -483,6 +642,122 @@ async function startServer() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Gagal mengambil gambar.';
       res.status(502).json({ error: message });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/extract-url', async (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!rawUrl) {
+      res.status(400).json({ error: 'URL artikel wajib diisi.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 11000);
+
+    try {
+      let currentUrl = await assertSafePublicUrl(rawUrl);
+      let upstream: Response | null = null;
+
+      for (let hop = 0; hop < 4; hop++) {
+        const resp = await fetch(currentUrl.toString(), {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (compatible; FreeAIVideoStudio/1.0; +https://github.com/features)',
+            Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+          },
+        });
+
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc) {
+            throw Object.assign(new Error('Redirect tanpa tujuan.'), { statusCode: 502 });
+          }
+          const nextUrl = new URL(loc, currentUrl).toString();
+          currentUrl = await assertSafePublicUrl(nextUrl);
+          continue;
+        }
+
+        upstream = resp;
+        break;
+      }
+
+      if (!upstream) {
+        res.status(502).json({ error: 'Terlalu banyak redirect pada URL artikel.' });
+        return;
+      }
+
+      if (!upstream.ok) {
+        res.status(502).json({ error: `Situs mengembalikan HTTP ${upstream.status}.` });
+        return;
+      }
+
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (ct && !ct.includes('text/html') && !ct.includes('text/plain') && !ct.includes('xhtml')) {
+        res.status(415).json({ error: 'URL bukan halaman artikel/teks (mis. biner atau PDF langsung).' });
+        return;
+      }
+
+      const maxBytes = 2 * 1024 * 1024;
+      let rawText = '';
+      if (upstream.body) {
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            received += value.byteLength;
+            rawText += decoder.decode(value, { stream: true });
+            if (received >= maxBytes) {
+              await reader.cancel().catch(() => undefined);
+              break;
+            }
+          }
+        }
+        rawText += decoder.decode();
+      } else {
+        rawText = (await upstream.text()).slice(0, maxBytes);
+      }
+
+      const extracted = ct.includes('text/plain')
+        ? {
+            title: currentUrl.hostname,
+            description: '',
+            content: rawText.slice(0, 14000).trim(),
+          }
+        : extractReadableArticleFromHtml(rawText);
+
+      if (!extracted.content || extracted.content.length < 60) {
+        res.status(422).json({
+          error: 'Tidak cukup teks artikel terbaca dari halaman ini (kemungkinan halaman memakai proteksi JS penuh).',
+        });
+        return;
+      }
+
+      const wordCount = extracted.content.split(/\s+/).filter(Boolean).length;
+      res.json({
+        url: currentUrl.toString(),
+        title: extracted.title || currentUrl.hostname,
+        description: extracted.description,
+        content: extracted.content,
+        wordCount,
+      });
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'statusCode' in err &&
+        typeof (err as { statusCode?: number }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 502;
+      const msg = err instanceof Error ? err.message : 'Gagal mengekstrak konten artikel.';
+      res.status(status).json({ error: msg });
     } finally {
       clearTimeout(timer);
     }

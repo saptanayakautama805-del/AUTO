@@ -8,6 +8,7 @@ import {
   EyeOff,
   Loader2,
   Mic,
+  Music,
   Play,
   RefreshCw,
   Sliders,
@@ -201,6 +202,9 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   const selectedGeminiVoice = voiceSettings.geminiVoice || GEMINI_TTS_VOICES[0].id;
   const selectedEdgeVoice = voiceSettings.edgeVoice || defaultEdgeVoiceForLanguage(project.language);
   const selectedElevenVoice = voiceSettings.elevenLabsVoiceId || elevenVoices[0]?.id || ELEVENLABS_VOICES[0].id;
+  const hostBGeminiVoice = voiceSettings.dialogueHostB?.geminiVoice || 'Puck';
+  const hostBEdgeVoice = voiceSettings.dialogueHostB?.edgeVoice || 'id-ID-ArdiNeural';
+  const hostBElevenVoice = voiceSettings.dialogueHostB?.elevenLabsVoiceId || elevenVoices[1]?.id || ELEVENLABS_VOICES[0].id;
   const effectiveElevenKey = (config.elevenLabsApiKey || (config.ttsProvider === 'elevenlabs' ? config.externalTtsApiKey : '')).trim();
   const elevenStability = voiceSettings.elevenLabsStability ?? 0.45;
   const elevenSimilarity = voiceSettings.elevenLabsSimilarity ?? 0.78;
@@ -720,12 +724,40 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
   };
 
+  const handleUploadCustomBgm = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      onNotify('warning', 'Ukuran musik latar kustom maksimal 25 MB.');
+      return;
+    }
+    try {
+      const dataUrl = await blobToDataUrl(file);
+      onUpdateProject((prev) => ({
+        ...prev,
+        customBgmDataUrl: dataUrl,
+        customBgmName: file.name,
+      }));
+      onNotify('success', `BGM kustom "${file.name}" siap dicampur otomatis dengan auto-ducking.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membaca file BGM kustom.');
+    }
+  };
+
   const synthesizeSceneWithEngine = async (
     scene: SceneSegment,
     idx: number,
     engine: 'gemini-tts' | 'edge-tts' | 'elevenlabs'
   ): Promise<SceneSegment | null> => {
     if (!scene.narration.trim()) return scene;
+
+    const isHostB = Boolean(project.dialogueMode) && scene.speakerRole === 'B';
+    const activeGeminiVoice = isHostB ? hostBGeminiVoice : selectedGeminiVoice;
+    const activeEdgeVoice = isHostB ? hostBEdgeVoice : selectedEdgeVoice;
+    const activeElevenVoice = isHostB ? hostBElevenVoice : selectedElevenVoice;
+    const activeRate = isHostB ? voiceSettings.dialogueHostB?.rate ?? voiceSettings.rate : voiceSettings.rate;
+    const activePitch = isHostB ? voiceSettings.dialogueHostB?.pitch ?? voiceSettings.pitch : voiceSettings.pitch;
 
     if (engine === 'gemini-tts') {
       if (!config.geminiApiKey.trim()) {
@@ -736,7 +768,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       const wavBlob = await tryGeminiFreeTts({
         apiKey: config.geminiApiKey,
         text: scene.narration,
-        voiceName: selectedGeminiVoice,
+        voiceName: activeGeminiVoice,
       });
       if (!wavBlob) {
         throw new Error('Gemini TTS sedang sibuk atau kuota Free Tier sementara tercapai.');
@@ -746,7 +778,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       return {
         ...scene,
         audioDataUrl: dataUrl,
-        audioFileName: `narasi-${idx + 1}-gemini-${selectedGeminiVoice.toLowerCase()}.wav`,
+        audioFileName: `narasi-${idx + 1}-gemini-${activeGeminiVoice.toLowerCase()}.wav`,
         audioDurationSec: dur,
         durationSec: Math.max(2, Math.ceil(dur)),
         audioSource: 'gemini-tts',
@@ -756,7 +788,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     if (engine === 'elevenlabs') {
       const result = await synthesizeWithElevenLabs({
         text: scene.narration,
-        voiceId: selectedElevenVoice,
+        voiceId: activeElevenVoice,
         apiKey: effectiveElevenKey,
         modelId: config.elevenLabsModel,
         stability: elevenStability,
@@ -778,9 +810,9 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     const result = await synthesizeWithEdgeTts({
       text: scene.narration,
       language: project.language,
-      voice: selectedEdgeVoice,
-      rate: voiceSettings.rate,
-      pitch: voiceSettings.pitch,
+      voice: activeEdgeVoice,
+      rate: activeRate,
+      pitch: activePitch,
     });
     const dataUrl = await blobToDataUrl(result.blob);
     const dur = await readAudioDuration(dataUrl);
@@ -1896,6 +1928,178 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
             </label>
           </div>
         </div>
+
+        {/* Custom BGM Uploader & 2-Speaker Podcast Voice Host B Config */}
+        <div className="grid gap-4 lg:grid-cols-2 border-t border-white/10 pt-4">
+          <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Music className="h-4 w-4 text-[#E5484D] shrink-0" />
+                <div>
+                  <h3 className="text-xs font-semibold text-white">Musik Latar (BGM) Kustom</h3>
+                  <p className="text-[11px] text-[#9AA4B2]">
+                    Unggah lagu MP3/WAV/OGG sendiri atau pilih preset BGM gratis.
+                  </p>
+                </div>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
+                <Upload className="h-3.5 w-3.5 text-[#E5484D]" />
+                Upload BGM
+                <input
+                  type="file"
+                  accept="audio/*,.mp3,.wav,.ogg,.m4a"
+                  onChange={handleUploadCustomBgm}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {project.customBgmDataUrl ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium text-emerald-300">
+                    Aktif: {project.customBgmName || 'bgm-kustom.mp3'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        customBgmDataUrl: undefined,
+                        customBgmName: undefined,
+                      }))
+                    }
+                    className="text-red-300 hover:text-red-200 whitespace-nowrap"
+                  >
+                    Hapus BGM Kustom
+                  </button>
+                </div>
+                <audio controls src={project.customBgmDataUrl} className="h-8 w-full" />
+              </div>
+            ) : (
+              <select
+                aria-label="Mood BGM Bawaan"
+                value={project.musicMood}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    musicMood: e.target.value as ScriptProject['musicMood'],
+                  }))
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+              >
+                <option value="ambient">Cinematic Ambient (Synth Bawaan)</option>
+                <option value="lofi">Lo-Fi Focus (Synth Bawaan)</option>
+                <option value="upbeat">Upbeat Tech (Synth Bawaan)</option>
+                <option value="none">Tanpa Musik Latar</option>
+              </select>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-4 space-y-3">
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <div className="flex items-center gap-2">
+                <Mic className="h-4 w-4 text-[#E5484D] shrink-0" />
+                <div>
+                  <span className="block text-xs font-semibold text-white">
+                    Mode Dialog 2 Suara (Host A &amp; Host B)
+                  </span>
+                  <span className="block text-[11px] text-[#9AA4B2]">
+                    Gunakan suara berbeda untuk segmen Host A dan Host B.
+                  </span>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(project.dialogueMode)}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    dialogueMode: e.target.checked,
+                    scenes: prev.scenes.map((sc, sIdx) => ({
+                      ...sc,
+                      speakerRole: e.target.checked
+                        ? sc.speakerRole || (sIdx % 2 === 0 ? 'A' : 'B')
+                        : undefined,
+                    })),
+                  }))
+                }
+                className="h-4 w-4 accent-[#E5484D] shrink-0"
+              />
+            </label>
+
+            {project.dialogueMode && (
+              <div className="grid gap-2 sm:grid-cols-3 pt-1">
+                <div>
+                  <label className="mb-1 block text-[11px] text-[#9AA4B2]">Host B (Gemini)</label>
+                  <select
+                    value={hostBGeminiVoice}
+                    onChange={(e) =>
+                      onUpdateVoiceSettings({
+                        ...voiceSettings,
+                        dialogueHostB: {
+                          ...voiceSettings.dialogueHostB,
+                          geminiVoice: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full rounded border border-white/10 bg-[#121722] px-2 py-1.5 text-xs text-white"
+                  >
+                    {GEMINI_TTS_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.id} ({v.tone.split('·')[0].trim()})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[#9AA4B2]">Host B (Edge)</label>
+                  <select
+                    value={hostBEdgeVoice}
+                    onChange={(e) =>
+                      onUpdateVoiceSettings({
+                        ...voiceSettings,
+                        dialogueHostB: {
+                          ...voiceSettings.dialogueHostB,
+                          edgeVoice: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full rounded border border-white/10 bg-[#121722] px-2 py-1.5 text-xs text-white"
+                  >
+                    {EDGE_TTS_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label.split('—')[0].trim()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[#9AA4B2]">Host B (Eleven)</label>
+                  <select
+                    value={hostBElevenVoice}
+                    onChange={(e) =>
+                      onUpdateVoiceSettings({
+                        ...voiceSettings,
+                        dialogueHostB: {
+                          ...voiceSettings.dialogueHostB,
+                          elevenLabsVoiceId: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full rounded border border-white/10 bg-[#121722] px-2 py-1.5 text-xs text-white"
+                  >
+                    {elevenVoices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label.split('—')[0].trim()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       </section>
 
       {/* Per-scene audio list */}
@@ -1909,8 +2113,28 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           return (
             <div key={scene.id} className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs text-[#9AA4B2] font-mono-tabular">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#9AA4B2] font-mono-tabular">
                   <span className="font-semibold text-white">Scene {String(idx + 1).padStart(2, '0')}</span>
+                  {project.dialogueMode && (
+                    <select
+                      aria-label={`Pembicara Scene ${idx + 1}`}
+                      value={scene.speakerRole || (idx % 2 === 0 ? 'A' : 'B')}
+                      onChange={(e) =>
+                        onUpdateProject((prev) => ({
+                          ...prev,
+                          scenes: prev.scenes.map((sc) =>
+                            sc.id === scene.id
+                              ? { ...sc, speakerRole: e.target.value as 'A' | 'B' }
+                              : sc
+                          ),
+                        }))
+                      }
+                      className="rounded border border-[#E5484D]/40 bg-[#0B0E14] px-2 py-0.5 text-[11px] font-semibold text-white"
+                    >
+                      <option value="A">Host A</option>
+                      <option value="B">Host B</option>
+                    </select>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="text-[#E6E9EF]">{scene.title}</span>
                   <span aria-hidden="true">·</span>

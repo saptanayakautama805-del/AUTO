@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   ArrowLeft,
   Captions,
   Check,
@@ -19,9 +20,11 @@ import {
   Youtube,
 } from 'lucide-react';
 import { SafeZoneGuide, SafeZoneToggleButton } from './SafeZoneOverlay';
+import { convertVideoBlobToMp4InBrowser } from '../services/browserFfmpeg';
 import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import { generateHighCtrThumbnail, generateSrtFromProject } from '../services/videoRenderer';
 import { uploadThumbnailToYouTube, uploadVideoToYouTube } from '../services/youtubeClient';
+import { downloadProjectZipBundle } from '../services/zipExporter';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
 import {
   PrivacyStatus,
@@ -40,6 +43,7 @@ interface FinalExportHubProps {
   youtubeChannel: YouTubeChannel | null;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onUpdateSeo: (next: SeoPackage) => void;
+  onSetRenderResult?: (res: RenderResult | null) => void;
   onConnectYouTube: () => Promise<void>;
   onOpenSettings: () => void;
   onBackToAutopilot: () => void;
@@ -55,6 +59,7 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   youtubeChannel,
   onUpdateProject,
   onUpdateSeo,
+  onSetRenderResult,
   onConnectYouTube,
   onOpenSettings,
   onBackToAutopilot,
@@ -67,6 +72,9 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   const [uploadPercent, setUploadPercent] = useState(0);
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
   const [isRegenThumb, setIsRegenThumb] = useState(false);
+  const [isConvertingMp4, setIsConvertingMp4] = useState(false);
+  const [mp4Progress, setMp4Progress] = useState(0);
+  const [isZipping, setIsZipping] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showSafeZone, setShowSafeZone] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -141,6 +149,62 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify('success', 'Subtitle (.srt) siap diunggah ke YouTube Studio atau editor eksternal.');
+  };
+
+  const handleConvertToMp4 = async () => {
+    if (!renderResult || renderResult.mimeType.includes('mp4')) return;
+    setIsConvertingMp4(true);
+    setMp4Progress(0);
+    onNotify('info', 'Mengonversi video ke format universal MP4 (H.264/AAC) di browser...');
+    try {
+      const mp4Blob = await convertVideoBlobToMp4InBrowser(renderResult.blob, (pct) => setMp4Progress(pct));
+      const nextUrl = URL.createObjectURL(mp4Blob);
+      if (onSetRenderResult) {
+        const oldUrl = renderResult.url;
+        onSetRenderResult({
+          ...renderResult,
+          blob: mp4Blob,
+          url: nextUrl,
+          mimeType: 'video/mp4',
+          sizeBytes: mp4Blob.size,
+        });
+        URL.revokeObjectURL(oldUrl);
+      } else {
+        const a = document.createElement('a');
+        a.href = nextUrl;
+        a.download = 'video-converted.mp4';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(nextUrl), 2500);
+      }
+      onNotify(
+        'success',
+        `Konversi MP4 selesai (${(mp4Blob.size / (1024 * 1024)).toFixed(2)} MB). Siap diunduh atau dipush!`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengonversi video ke MP4.');
+    } finally {
+      setIsConvertingMp4(false);
+      setMp4Progress(0);
+    }
+  };
+
+  const handleDownloadZipBundle = async () => {
+    if (!renderResult) {
+      onNotify('warning', 'Belum ada video hasil render. Jalankan Autopilot atau Render di Editor.');
+      return;
+    }
+    setIsZipping(true);
+    try {
+      const zipName = await downloadProjectZipBundle({ project, renderResult, seo });
+      onNotify(
+        'success',
+        `Paket lengkap "${zipName}" (video + thumbnail + subtitle .srt + metadata SEO) berhasil diunduh.`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengemas paket .ZIP.');
+    } finally {
+      setIsZipping(false);
+    }
   };
 
   const handleRegenerateThumbnail = async () => {
@@ -284,8 +348,23 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
               className="inline-flex items-center gap-2 rounded-lg bg-[#181E2C] border border-white/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-4 w-4" />
-              Save Video
+              Save Video ({renderResult?.mimeType.includes('mp4') ? 'MP4' : 'WebM'})
             </button>
+            {renderResult && !renderResult.mimeType.includes('mp4') && (
+              <button
+                type="button"
+                disabled={isConvertingMp4}
+                onClick={handleConvertToMp4}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs font-medium text-[#E6E9EF] hover:bg-white/5 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {isConvertingMp4 ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5 text-[#E5484D]" />
+                )}
+                {isConvertingMp4 ? `Konversi MP4 (${mp4Progress}%)` : 'Konversi ke MP4'}
+              </button>
+            )}
             <button
               type="button"
               disabled={!project.thumbnailDataUrl}
@@ -303,6 +382,19 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
             >
               <Captions className="h-4 w-4 text-[#E5484D]" />
               Save .SRT
+            </button>
+            <button
+              type="button"
+              disabled={!renderResult || isZipping}
+              onClick={handleDownloadZipBundle}
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {isZipping ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Archive className="h-4 w-4 text-emerald-400" />
+              )}
+              Paket Lengkap (.ZIP)
             </button>
           </div>
         </div>

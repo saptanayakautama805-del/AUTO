@@ -1515,6 +1515,7 @@ function scheduleBackgroundMusicBed(params: {
   audioCtx: AudioContext;
   audioDest: MediaStreamAudioDestinationNode;
   mood: MusicMood;
+  customBgmBuffer?: AudioBuffer | null;
   totalDurationSec: number;
   hasVoiceAudio: boolean;
   sceneStartsSec: number[];
@@ -1530,6 +1531,7 @@ function scheduleBackgroundMusicBed(params: {
     audioCtx,
     audioDest,
     mood,
+    customBgmBuffer,
     totalDurationSec,
     hasVoiceAudio,
     sceneStartsSec,
@@ -1543,91 +1545,104 @@ function scheduleBackgroundMusicBed(params: {
   } = params;
 
   const createdNodes: AudioNode[] = [];
-  if (mood === 'none' && hasVoiceAudio) return createdNodes;
+  const shouldPlayBed = Boolean(customBgmBuffer) || !(mood === 'none' && hasVoiceAudio);
 
-  const effectiveMood: Exclude<MusicMood, 'none'> = mood === 'none' ? 'ambient' : mood;
-  const masterGain = audioCtx.createGain();
-  const volMult = Math.max(0.1, Math.min(1.4, bgmVolume));
-  const baseLevel = (hasVoiceAudio ? 0.14 : 0.25) * volMult;
-  const duckedLevel = baseLevel * Math.max(0.12, 1 - Math.max(0.2, Math.min(0.9, duckingDepth)) * 0.85);
+  if (shouldPlayBed) {
+    const effectiveMood: Exclude<MusicMood, 'none'> = mood === 'none' ? 'ambient' : mood;
+    const masterGain = audioCtx.createGain();
+    const volMult = Math.max(0.1, Math.min(1.4, bgmVolume));
+    const baseLevel = (customBgmBuffer ? (hasVoiceAudio ? 0.22 : 0.42) : hasVoiceAudio ? 0.14 : 0.25) * volMult;
+    const duckedLevel = baseLevel * Math.max(0.12, 1 - Math.max(0.2, Math.min(0.9, duckingDepth)) * 0.85);
 
-  masterGain.gain.setValueAtTime(0.001, audioStartOrigin);
-  masterGain.gain.linearRampToValueAtTime(baseLevel, audioStartOrigin + 0.3);
+    masterGain.gain.setValueAtTime(0.001, audioStartOrigin);
+    masterGain.gain.linearRampToValueAtTime(baseLevel, audioStartOrigin + 0.3);
 
-  // Envelope-driven Auto-Ducking BGM: smoothly attenuates whenever narrator speaks & swells during gaps
-  if (hasVoiceAudio && autoDucking && voiceTimelineBins.length > 2) {
-    const stepSec = 0.12;
-    for (let t = 0.35; t < totalDurationSec - 0.35; t += stepSec) {
-      const binStart = Math.max(0, Math.floor(t * binsPerSec));
-      const binEnd = Math.min(voiceTimelineBins.length, Math.ceil((t + stepSec) * binsPerSec));
-      let peak = 0;
-      for (let b = binStart; b < binEnd; b++) {
-        if (voiceTimelineBins[b] > peak) peak = voiceTimelineBins[b];
+    // Envelope-driven Auto-Ducking BGM: smoothly attenuates whenever narrator speaks & swells during gaps
+    if (hasVoiceAudio && autoDucking && voiceTimelineBins.length > 2) {
+      const stepSec = 0.12;
+      for (let t = 0.35; t < totalDurationSec - 0.35; t += stepSec) {
+        const binStart = Math.max(0, Math.floor(t * binsPerSec));
+        const binEnd = Math.min(voiceTimelineBins.length, Math.ceil((t + stepSec) * binsPerSec));
+        let peak = 0;
+        for (let b = binStart; b < binEnd; b++) {
+          if (voiceTimelineBins[b] > peak) peak = voiceTimelineBins[b];
+        }
+        const targetGain = peak > 0.045 ? duckedLevel : baseLevel;
+        masterGain.gain.linearRampToValueAtTime(targetGain, audioStartOrigin + t);
       }
-      const targetGain = peak > 0.045 ? duckedLevel : baseLevel;
-      masterGain.gain.linearRampToValueAtTime(targetGain, audioStartOrigin + t);
+    } else {
+      masterGain.gain.setValueAtTime(
+        baseLevel,
+        Math.max(audioStartOrigin + 0.3, audioStartOrigin + totalDurationSec - 0.4)
+      );
     }
-  } else {
-    masterGain.gain.setValueAtTime(
-      baseLevel,
-      Math.max(audioStartOrigin + 0.3, audioStartOrigin + totalDurationSec - 0.4)
-    );
-  }
 
-  masterGain.gain.linearRampToValueAtTime(0.001, audioStartOrigin + totalDurationSec);
+    masterGain.gain.linearRampToValueAtTime(0.001, audioStartOrigin + totalDurationSec);
 
-  const filter = audioCtx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = effectiveMood === 'upbeat' ? 2200 : effectiveMood === 'lofi' ? 1650 : 1450;
+    if (customBgmBuffer) {
+      const bgmSource = audioCtx.createBufferSource();
+      bgmSource.buffer = customBgmBuffer;
+      bgmSource.loop = true;
+      bgmSource.connect(masterGain);
+      masterGain.connect(audioDest);
+      bgmSource.start(audioStartOrigin, 0);
+      bgmSource.stop(audioStartOrigin + totalDurationSec + 0.1);
+      createdNodes.push(bgmSource, masterGain);
+    } else {
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = effectiveMood === 'upbeat' ? 2200 : effectiveMood === 'lofi' ? 1650 : 1450;
 
-  masterGain.connect(filter);
-  filter.connect(audioDest);
-  createdNodes.push(masterGain, filter);
+      masterGain.connect(filter);
+      filter.connect(audioDest);
+      createdNodes.push(masterGain, filter);
 
-  const progressions: Record<Exclude<MusicMood, 'none'>, number[][]> = {
-    ambient: [
-      [130.81, 196.0, 233.08, 311.13],
-      [103.83, 155.56, 207.65, 261.63],
-      [87.31, 130.81, 174.61, 207.65],
-      [98.0, 146.83, 196.0, 233.08],
-    ],
-    lofi: [
-      [146.83, 220.0, 261.63, 329.63],
-      [196.0, 246.94, 293.66, 349.23],
-      [130.81, 196.0, 246.94, 329.63],
-      [110.0, 164.81, 196.0, 246.94],
-    ],
-    upbeat: [
-      [130.81, 261.63, 329.63, 392.0],
-      [110.0, 220.0, 261.63, 329.63],
-      [87.31, 174.61, 220.0, 261.63],
-      [98.0, 196.0, 246.94, 293.66],
-    ],
-  };
+      const progressions: Record<Exclude<MusicMood, 'none'>, number[][]> = {
+        ambient: [
+          [130.81, 196.0, 233.08, 311.13],
+          [103.83, 155.56, 207.65, 261.63],
+          [87.31, 130.81, 174.61, 207.65],
+          [98.0, 146.83, 196.0, 233.08],
+        ],
+        lofi: [
+          [146.83, 220.0, 261.63, 329.63],
+          [196.0, 246.94, 293.66, 349.23],
+          [130.81, 196.0, 246.94, 329.63],
+          [110.0, 164.81, 196.0, 246.94],
+        ],
+        upbeat: [
+          [130.81, 261.63, 329.63, 392.0],
+          [110.0, 220.0, 261.63, 329.63],
+          [87.31, 174.61, 220.0, 261.63],
+          [98.0, 196.0, 246.94, 293.66],
+        ],
+      };
 
-  const chords = progressions[effectiveMood];
-  const stepSec = effectiveMood === 'upbeat' ? 1.8 : 3.4;
+      const chords = progressions[effectiveMood];
+      const stepSec = effectiveMood === 'upbeat' ? 1.8 : 3.4;
 
-  for (let t = 0, chordIdx = 0; t < totalDurationSec; t += stepSec, chordIdx++) {
-    const chord = chords[chordIdx % chords.length];
-    const dur = Math.min(stepSec, totalDurationSec - t);
+      for (let t = 0, chordIdx = 0; t < totalDurationSec; t += stepSec, chordIdx++) {
+        const chord = chords[chordIdx % chords.length];
+        const dur = Math.min(stepSec, totalDurationSec - t);
 
-    chord.forEach((freq) => {
-      const osc = audioCtx.createOscillator();
-      const noteGain = audioCtx.createGain();
-      osc.type = effectiveMood === 'upbeat' ? 'triangle' : 'sine';
-      osc.frequency.value = freq;
+        chord.forEach((freq) => {
+          const osc = audioCtx.createOscillator();
+          const noteGain = audioCtx.createGain();
+          osc.type = effectiveMood === 'upbeat' ? 'triangle' : 'sine';
+          osc.frequency.value = freq;
 
-      noteGain.gain.setValueAtTime(0.001, audioStartOrigin + t);
-      noteGain.gain.linearRampToValueAtTime(0.22, audioStartOrigin + t + 0.14);
-      noteGain.gain.exponentialRampToValueAtTime(0.001, audioStartOrigin + t + dur);
+          noteGain.gain.setValueAtTime(0.001, audioStartOrigin + t);
+          noteGain.gain.linearRampToValueAtTime(0.22, audioStartOrigin + t + 0.14);
+          noteGain.gain.exponentialRampToValueAtTime(0.001, audioStartOrigin + t + dur);
 
-      osc.connect(noteGain);
-      noteGain.connect(masterGain);
-      osc.start(audioStartOrigin + t);
-      osc.stop(audioStartOrigin + t + dur + 0.05);
-      createdNodes.push(osc, noteGain);
-    });
+          osc.connect(noteGain);
+          noteGain.connect(masterGain);
+          osc.start(audioStartOrigin + t);
+          osc.stop(audioStartOrigin + t + dur + 0.05);
+          createdNodes.push(osc, noteGain);
+        });
+      }
+    }
   }
 
   // Soft cinematic filtered air-whoosh SFX at scene transitions
@@ -1901,6 +1916,19 @@ export async function renderVideoInBrowser(params: {
   }
 
   const totalDurationSec = timelineCursor;
+  let customBgmBuffer: AudioBuffer | null = null;
+  if (params.options.customBgmDataUrl) {
+    try {
+      const bgmResp = await fetch(params.options.customBgmDataUrl);
+      const bgmArr = await bgmResp.arrayBuffer();
+      const decodedBgm = await audioCtx.decodeAudioData(bgmArr);
+      if (decodedBgm && decodedBgm.numberOfChannels > 0 && decodedBgm.length > 0) {
+        customBgmBuffer = decodedBgm;
+      }
+    } catch {
+      customBgmBuffer = null;
+    }
+  }
   const fps = params.options.fps || 30;
   const canvasStream = canvas.captureStream(fps);
   const combinedStream = new MediaStream([
@@ -2153,6 +2181,7 @@ export async function renderVideoInBrowser(params: {
       audioCtx,
       audioDest,
       mood: params.options.musicMood || 'ambient',
+      customBgmBuffer,
       totalDurationSec,
       hasVoiceAudio,
       sceneStartsSec: prepared.map((p) => p.startSec),

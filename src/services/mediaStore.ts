@@ -15,6 +15,8 @@ interface StoredSceneMedia {
 interface StoredProjectMedia {
   projectId: string;
   thumbnailDataUrl?: string;
+  customBgmDataUrl?: string;
+  customBgmName?: string;
   scenesMedia: Record<string, StoredSceneMedia>;
   updatedAt: string;
 }
@@ -54,7 +56,7 @@ function openMediaDb(): Promise<IDBDatabase | null> {
 }
 
 function hasAnyMedia(project: ScriptProject): boolean {
-  if (project.thumbnailDataUrl) return true;
+  if (project.thumbnailDataUrl || project.customBgmDataUrl) return true;
   return project.scenes.some(
     (s) => Boolean(s.imageDataUrl || s.audioDataUrl || s.videoDataUrl)
   );
@@ -82,6 +84,8 @@ export async function saveProjectMediaToVault(project: ScriptProject): Promise<v
   const record: StoredProjectMedia = {
     projectId: project.id,
     ...(project.thumbnailDataUrl ? { thumbnailDataUrl: project.thumbnailDataUrl } : {}),
+    ...(project.customBgmDataUrl ? { customBgmDataUrl: project.customBgmDataUrl } : {}),
+    ...(project.customBgmName ? { customBgmName: project.customBgmName } : {}),
     scenesMedia,
     updatedAt: new Date().toISOString(),
   };
@@ -123,6 +127,8 @@ export async function hydrateProjectMediaFromVault(
   return {
     ...project,
     thumbnailDataUrl: project.thumbnailDataUrl || stored.thumbnailDataUrl,
+    customBgmDataUrl: project.customBgmDataUrl || stored.customBgmDataUrl,
+    customBgmName: project.customBgmName || stored.customBgmName,
     scenes: project.scenes.map((s) => {
       const media = stored.scenesMedia?.[s.id];
       if (!media) return s;

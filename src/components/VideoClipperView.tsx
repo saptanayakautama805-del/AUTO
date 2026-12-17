@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   CheckCircle2,
   Download,
   Film,
@@ -7,12 +8,15 @@ import {
   Loader2,
   Mic,
   Play,
+  RefreshCw,
   Scissors,
   Square,
   Upload,
   Youtube,
 } from 'lucide-react';
 import { SafeZoneGuide, SafeZoneToggleButton } from './SafeZoneOverlay';
+import { convertVideoBlobToMp4InBrowser } from '../services/browserFfmpeg';
+import { downloadAllClipsZipBundle, downloadClipZipBundle } from '../services/zipExporter';
 import {
   analyzeUploadedVideoForViralClips,
   formatClipTime,
@@ -62,6 +66,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
 
   const [isDragging, setIsDragging] = useState(false);
   const [isTranscoding, setIsTranscoding] = useState(false);
+  const [transcodeProgress, setTranscodeProgress] = useState(0);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeStatus, setAnalyzeStatus] = useState('');
   const [candidates, setCandidates] = useState<ViralClipCandidate[]>([]);
@@ -72,6 +77,10 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
   const [cuttingTotal, setCuttingTotal] = useState(0);
   const [cuttingPct, setCuttingPct] = useState(0);
   const [renderedClips, setRenderedClips] = useState<RenderedClipResult[]>([]);
+  const [convertingClipId, setConvertingClipId] = useState<string | null>(null);
+  const [mp4ClipPct, setMp4ClipPct] = useState(0);
+  const [isZippingAll, setIsZippingAll] = useState(false);
+  const [zippingClipId, setZippingClipId] = useState<string | null>(null);
   const [listeningClipId, setListeningClipId] = useState<string | null>(null);
   const [showSafeZone, setShowSafeZone] = useState(false);
 
@@ -122,12 +131,15 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
       const msg = err instanceof Error ? err.message : '';
       if (msg === 'CODEC_UNSUPPORTED') {
         setIsTranscoding(true);
+        setTranscodeProgress(0);
         onNotify(
           'info',
           `Format "${file.name}" sedang dikonversi otomatis ke MP4 agar bisa diputar & dipotong di browser...`
         );
         try {
-          const mp4Blob = await transcodeVideoViaServerFallback(file);
+          const mp4Blob = await transcodeVideoViaServerFallback(file, (pct) =>
+            setTranscodeProgress(pct)
+          );
           URL.revokeObjectURL(activeUrl);
           activeFile = new File([mp4Blob], `${file.name.replace(/\.[^.]+$/, '')}.mp4`, {
             type: 'video/mp4',
@@ -476,6 +488,74 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
     onNotify('info', `Mengunduh ${renderedClips.length} file video klip...`);
   };
 
+  const handleDownloadClipZip = async (item: RenderedClipResult) => {
+    setZippingClipId(item.clipId);
+    try {
+      const zipName = await downloadClipZipBundle(item);
+      onNotify('success', `Paket klip "${zipName}" (video + .srt + metadata) diunduh.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat paket .ZIP klip.');
+    } finally {
+      setZippingClipId(null);
+    }
+  };
+
+  const handleDownloadAllClipsZip = async () => {
+    if (renderedClips.length === 0) return;
+    setIsZippingAll(true);
+    try {
+      const zipName = await downloadAllClipsZipBundle(renderedClips);
+      onNotify(
+        'success',
+        `Paket lengkap "${zipName}" (${renderedClips.length} klip + subtitle .srt + ringkasan viral) diunduh.`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat paket batch .ZIP.');
+    } finally {
+      setIsZippingAll(false);
+    }
+  };
+
+  const handleConvertClipToMp4 = async (item: RenderedClipResult) => {
+    if (item.render.mimeType.includes('mp4')) return;
+    setConvertingClipId(item.clipId);
+    setMp4ClipPct(0);
+    onNotify('info', `Mengonversi Klip #${item.rank} ke MP4 via FFmpeg.wasm di browser...`);
+    try {
+      const mp4Blob = await convertVideoBlobToMp4InBrowser(item.render.blob, (pct) =>
+        setMp4ClipPct(pct)
+      );
+      const nextUrl = URL.createObjectURL(mp4Blob);
+      const oldUrl = item.render.url;
+      setRenderedClips((prev) =>
+        prev.map((c) =>
+          c.clipId === item.clipId
+            ? {
+                ...c,
+                render: {
+                  ...c.render,
+                  blob: mp4Blob,
+                  url: nextUrl,
+                  mimeType: 'video/mp4',
+                  sizeBytes: mp4Blob.size,
+                },
+              }
+            : c
+        )
+      );
+      URL.revokeObjectURL(oldUrl);
+      onNotify(
+        'success',
+        `Klip #${item.rank} berhasil dikonversi ke MP4 (${(mp4Blob.size / (1024 * 1024)).toFixed(2)} MB).`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal konversi klip ke MP4.');
+    } finally {
+      setConvertingClipId(null);
+      setMp4ClipPct(0);
+    }
+  };
+
   return (
     <div className="space-y-8">
       {/* Header */}
@@ -532,13 +612,15 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
               )}
               <span className="text-sm font-medium text-white truncate max-w-full">
                 {isTranscoding
-                  ? 'Mengonversi format video ke MP4...'
+                  ? transcodeProgress > 0
+                    ? `Mengonversi format video ke MP4 (${transcodeProgress}%)...`
+                    : 'Mengonversi format video ke MP4 (FFmpeg)...'
                   : sourceFile
                   ? sourceFile.name
                   : 'Pilih atau tarik-jatuhkan video Anda ke sini'}
               </span>
               <span className="text-[11px] leading-relaxed text-[#9AA4B2]">
-                MP4, WebM, MOV (hingga {MAX_BROWSER_NATIVE_VIDEO_GB}–4 GB lokal) · MKV, AVI, FLV, WMV (maks {MAX_SERVER_TRANSCODE_MB} MB mode server)
+                MP4, WebM, MOV (hingga {MAX_BROWSER_NATIVE_VIDEO_GB}–4 GB lokal) · MKV, AVI, FLV, WMV (server maks {MAX_SERVER_TRANSCODE_MB} MB / FFmpeg.wasm browser)
               </span>
               <input
                 type="file"
@@ -1077,7 +1159,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <SafeZoneToggleButton
                 visible={showSafeZone}
                 onToggle={() => setShowSafeZone((v) => !v)}
@@ -1089,6 +1171,19 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
               >
                 <Download className="h-4 w-4 text-[#E5484D]" />
                 Download Semua ({renderedClips.length} Klip)
+              </button>
+              <button
+                type="button"
+                disabled={isZippingAll}
+                onClick={handleDownloadAllClipsZip}
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {isZippingAll ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Archive className="h-4 w-4 text-emerald-400" />
+                )}
+                Semua Paket (.ZIP)
               </button>
             </div>
           </div>
@@ -1129,15 +1224,43 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                   <button
                     type="button"
                     onClick={() => downloadClip(item)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Unduh
+                    Unduh ({item.render.mimeType.includes('mp4') ? 'MP4' : 'WebM'})
+                  </button>
+                  {!item.render.mimeType.includes('mp4') && (
+                    <button
+                      type="button"
+                      disabled={convertingClipId === item.clipId}
+                      onClick={() => handleConvertClipToMp4(item)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      {convertingClipId === item.clipId ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5 text-[#E5484D]" />
+                      )}
+                      {convertingClipId === item.clipId ? `${mp4ClipPct}%` : 'MP4'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={zippingClipId === item.clipId}
+                    onClick={() => handleDownloadClipZip(item)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {zippingClipId === item.clipId ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Archive className="h-3.5 w-3.5 text-emerald-400" />
+                    )}
+                    .ZIP
                   </button>
                   <button
                     type="button"
                     onClick={() => onSendClipToExport(item)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E5484D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E5484D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap shrink-0"
                   >
                     <Youtube className="h-3.5 w-3.5" />
                     Push YouTube

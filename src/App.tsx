@@ -178,7 +178,9 @@ function compactProjectForStorage(p: ScriptProject): ScriptProject {
     ...p,
     id: p.id || createProjectId(),
     thumbnailDataUrl: undefined,
-        scenes: Array.isArray(p.scenes)
+    customBgmDataUrl: undefined,
+    sourceTextContext: p.sourceTextContext ? p.sourceTextContext.slice(0, 3500) : undefined,
+    scenes: Array.isArray(p.scenes)
       ? p.scenes.filter(Boolean).map((s) => ({
           ...s,
           imageDataUrl: undefined,
@@ -209,6 +211,10 @@ function sanitizeProject(parsed: Partial<ScriptProject> | null | undefined): Scr
       parsed.language === 'English' || parsed.language === 'Bilingual (ID + EN)'
         ? parsed.language
         : 'Bahasa Indonesia',
+    dialogueMode: Boolean(parsed.dialogueMode),
+    sourceUrl: parsed.sourceUrl ? String(parsed.sourceUrl) : undefined,
+    sourceTextContext: parsed.sourceTextContext ? String(parsed.sourceTextContext) : undefined,
+    customBgmName: parsed.customBgmName ? String(parsed.customBgmName) : undefined,
     selectedTitle: String(parsed.selectedTitle || ''),
     hookHeadline: String(parsed.hookHeadline || DEFAULT_PROJECT.hookHeadline),
     thumbnailText: String(parsed.thumbnailText || DEFAULT_PROJECT.thumbnailText),
@@ -397,6 +403,13 @@ export default function App() {
     elevenLabsStability: 0.45,
     elevenLabsSimilarity: 0.78,
     elevenLabsStyle: 0.32,
+    dialogueHostB: {
+      geminiVoice: 'Puck',
+      edgeVoice: 'id-ID-ArdiNeural',
+      elevenLabsVoiceId: 'TxGEqnHWrfWFTfGW9XjX',
+      rate: 1.02,
+      pitch: 0.98,
+    },
     reverbPreset: 'studio',
     reverbMix: 0.14,
     autoDucking: true,
@@ -465,6 +478,7 @@ export default function App() {
       }
       const hadNewMedia =
         (hydratedProj.thumbnailDataUrl && !project.thumbnailDataUrl) ||
+        (hydratedProj.customBgmDataUrl && !project.customBgmDataUrl) ||
         hydratedProj.scenes.some((s, idx) => {
           const orig = project.scenes[idx];
           return Boolean(
@@ -481,6 +495,8 @@ export default function App() {
             ? {
                 ...curr,
                 thumbnailDataUrl: curr.thumbnailDataUrl || hydratedProj.thumbnailDataUrl,
+                customBgmDataUrl: curr.customBgmDataUrl || hydratedProj.customBgmDataUrl,
+                customBgmName: curr.customBgmName || hydratedProj.customBgmName,
                 scenes: curr.scenes.map((sc) => {
                   const m = hydratedProj.scenes.find((hs) => hs.id === sc.id);
                   return m
@@ -980,7 +996,7 @@ export default function App() {
             )}
 
             <div
-              className="hidden xl:flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5"
+              className="hidden sm:flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5"
               role="group"
               aria-label="Tema Aksen Studio"
             >
@@ -1140,6 +1156,7 @@ export default function App() {
             youtubeChannel={youtubeChannel}
             onUpdateProject={setProject}
             onUpdateSeo={setSeo}
+            onSetRenderResult={setRenderResult}
             onConnectYouTube={handleConnectYouTube}
             onOpenSettings={() => setSettingsOpen(true)}
             onBackToAutopilot={() => setViewMode('autopilot')}

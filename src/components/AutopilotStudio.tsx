@@ -4,12 +4,17 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  Globe,
   Loader2,
+  Mic,
+  Music,
   Play,
   Scissors,
   SlidersHorizontal,
   Square,
+  Upload,
   Wand2,
+  X,
 } from 'lucide-react';
 import {
   buildLocalSeoFallback,
@@ -20,6 +25,7 @@ import {
 } from '../services/geminiClient';
 import { optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import { fetchTopicRealImages, KnowledgeBrief, researchTopicKnowledge } from '../services/knowledgeClient';
+import { extractTextFromDocumentFile, extractTextFromUrl } from '../services/sourceExtractor';
 import { generateVoiceoverForScene } from '../services/ttsClient';
 import {
   generateHighCtrThumbnail,
@@ -212,6 +218,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   });
   const [activeLog, setActiveLog] = useState('');
   const [renderPercent, setRenderPercent] = useState(0);
+  const [articleUrlInput, setArticleUrlInput] = useState(project.sourceUrl || '');
+  const [isExtractingSource, setIsExtractingSource] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -220,10 +228,80 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     abortRef.current?.abort();
   };
 
+  const handleExtractUrl = async () => {
+    if (!articleUrlInput.trim()) {
+      onNotify('warning', 'Tempel tautan artikel atau blog yang ingin dijadikan video.');
+      return;
+    }
+    setIsExtractingSource(true);
+    try {
+      const doc = await extractTextFromUrl(articleUrlInput);
+      onUpdateProject((prev) => ({
+        ...prev,
+        topic: doc.title || prev.topic,
+        sourceUrl: doc.sourceUrl || articleUrlInput.trim(),
+        sourceTextContext: doc.text,
+      }));
+      onNotify(
+        'success',
+        `Artikel "${doc.title}" (${doc.wordCount} kata) siap dijadikan video otomatis!`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengekstrak link artikel.');
+    } finally {
+      setIsExtractingSource(false);
+    }
+  };
+
+  const handleUploadSourceDoc = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsExtractingSource(true);
+    try {
+      const doc = await extractTextFromDocumentFile(file);
+      onUpdateProject((prev) => ({
+        ...prev,
+        topic: doc.title || prev.topic,
+        sourceUrl: undefined,
+        sourceTextContext: doc.text,
+      }));
+      onNotify(
+        'success',
+        `Dokumen "${file.name}" (${doc.wordCount} kata) siap dijadikan video otomatis!`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membaca dokumen PDF/TXT.');
+    } finally {
+      setIsExtractingSource(false);
+    }
+  };
+
+  const handleUploadCustomBgm = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      onNotify('warning', 'Ukuran musik latar kustom maksimal 25 MB.');
+      return;
+    }
+    try {
+      const dataUrl = await blobToDataUrl(file);
+      onUpdateProject((prev) => ({
+        ...prev,
+        customBgmDataUrl: dataUrl,
+        customBgmName: file.name,
+      }));
+      onNotify('success', `BGM kustom "${file.name}" terpasang untuk proyek ini.`);
+    } catch {
+      onNotify('error', 'Gagal membaca file musik latar kustom.');
+    }
+  };
+
   const handleRunAutopilot = async () => {
-    const cleanTopic = project.topic.trim();
+    const cleanTopic = project.topic.trim() || (project.sourceTextContext ? 'Ringkasan Artikel & Dokumen' : '');
     if (!cleanTopic) {
-      onNotify('warning', 'Masukkan topik atau ide video terlebih dahulu sebelum menjalankan AI Autopilot.');
+      onNotify('warning', 'Masukkan topik, tempel link artikel, atau unggah PDF sebelum menjalankan AI Autopilot.');
       return;
     }
 
@@ -251,7 +329,9 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       let wikiImages: string[] = [];
       try {
         const [kb, imgs] = await Promise.all([
-          researchTopicKnowledge(cleanTopic, project.language),
+          project.sourceTextContext?.trim()
+            ? Promise.resolve(undefined)
+            : researchTopicKnowledge(cleanTopic, project.language),
           fetchTopicRealImages(cleanTopic),
         ]);
         knowledge = kb;
@@ -265,13 +345,21 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
       // STEP 1: IDEATION, HOOK & VIRAL SCRIPT
       setActiveLog('Menyusun naskah faktual + hook 3 detik, judul high-CTR, dan CTA...');
-      let workingProject: ScriptProject = { ...project };
+      let workingProject: ScriptProject = { ...project, topic: cleanTopic };
 
       const seriesContext = project.seriesName?.trim()
         ? {
             seriesName: project.seriesName.trim(),
             episodeNumber: project.episodeNumber || 1,
             previousEpisodeSummary: project.previousEpisodeSummary,
+          }
+        : undefined;
+
+      const sourceContent = project.sourceTextContext?.trim()
+        ? {
+            title: cleanTopic,
+            text: project.sourceTextContext,
+            url: project.sourceUrl,
           }
         : undefined;
 
@@ -287,6 +375,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             language: project.language,
             knowledge,
             seriesContext,
+            dialogueMode: Boolean(project.dialogueMode),
+            sourceContent,
           });
           workingProject = {
             ...workingProject,
@@ -309,6 +399,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             language: project.language,
             knowledge,
             seriesContext,
+            dialogueMode: Boolean(project.dialogueMode),
+            sourceContent,
           });
           workingProject = {
             ...workingProject,
@@ -330,6 +422,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           language: project.language,
           knowledge,
           seriesContext,
+          dialogueMode: Boolean(project.dialogueMode),
+          sourceContent,
         });
         workingProject = {
           ...workingProject,
@@ -356,24 +450,30 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
       for (let i = 0; i < workingProject.scenes.length; i++) {
         if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
         const sc = workingProject.scenes[i];
-        setActiveLog(`Menghasilkan suara narasi segmen ${i + 1}/${workingProject.scenes.length}...`);
+        const isHostB = Boolean(workingProject.dialogueMode) && sc.speakerRole === 'B';
+        const hostB = voiceSettings?.dialogueHostB;
+        setActiveLog(
+          `Menghasilkan suara ${
+            workingProject.dialogueMode ? (isHostB ? 'Host B' : 'Host A') : 'narasi'
+          } segmen ${i + 1}/${workingProject.scenes.length}...`
+        );
         const nextScene = await generateVoiceoverForScene({
           scene: sc,
           index: i,
           language: workingProject.language,
           geminiApiKey: config.geminiApiKey,
-          geminiVoice: voiceSettings?.geminiVoice,
+          geminiVoice: isHostB ? hostB?.geminiVoice || 'Puck' : voiceSettings?.geminiVoice,
           ttsProvider: config.ttsProvider,
           elevenLabsApiKey: config.elevenLabsApiKey,
           elevenLabsModel: config.elevenLabsModel,
           externalTtsApiKey: config.externalTtsApiKey,
-          edgeVoice: voiceSettings?.edgeVoice,
-          elevenLabsVoiceId: voiceSettings?.elevenLabsVoiceId,
+          edgeVoice: isHostB ? hostB?.edgeVoice || 'id-ID-ArdiNeural' : voiceSettings?.edgeVoice,
+          elevenLabsVoiceId: isHostB ? hostB?.elevenLabsVoiceId || voiceSettings?.elevenLabsVoiceId : voiceSettings?.elevenLabsVoiceId,
           elevenLabsStability: voiceSettings?.elevenLabsStability,
           elevenLabsSimilarity: voiceSettings?.elevenLabsSimilarity,
           elevenLabsStyle: voiceSettings?.elevenLabsStyle,
-          rate: voiceSettings?.rate,
-          pitch: voiceSettings?.pitch,
+          rate: isHostB ? hostB?.rate ?? voiceSettings?.rate : voiceSettings?.rate,
+          pitch: isHostB ? hostB?.pitch ?? voiceSettings?.pitch : voiceSettings?.pitch,
           requireBakeableAudio: true,
         });
         voicedScenes.push(nextScene);
@@ -535,6 +635,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           showHookBanner: true,
           showSubscribeCta: true,
           musicMood: workingProject.musicMood,
+          customBgmDataUrl: workingProject.customBgmDataUrl,
+          customBgmName: workingProject.customBgmName,
           hookHeadline: workingProject.hookHeadline,
           ctaText: workingProject.ctaText,
           audioFx: voiceSettings
@@ -762,6 +864,102 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                 </button>
               ))}
             </div>
+
+            {/* 1-Click Link Artikel / Blog & PDF to Video */}
+            <div className="mt-4 rounded-lg border border-white/10 bg-[#0B0E14] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Globe className="h-3.5 w-3.5 text-[#E5484D]" />
+                  Atau Konversi Link Artikel / Blog / PDF ke Video (1-Klik)
+                </span>
+                {project.sourceTextContext && (
+                  <button
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        sourceUrl: undefined,
+                        sourceTextContext: undefined,
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] text-[#9AA4B2] hover:text-white whitespace-nowrap"
+                  >
+                    <X className="h-3 w-3" />
+                    Reset Sumber
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  aria-label="Tautan Artikel atau Blog"
+                  disabled={isRunning || isExtractingSource}
+                  value={articleUrlInput}
+                  onChange={(e) => setArticleUrlInput(e.target.value)}
+                  placeholder="Tempel link artikel/blog (https://...)"
+                  className="flex-1 min-w-[200px] rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isRunning || isExtractingSource}
+                  onClick={handleExtractUrl}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/50 bg-[#E5484D]/15 px-3 py-2 text-xs font-semibold text-white hover:bg-[#E5484D]/30 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {isExtractingSource ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Globe className="h-3.5 w-3.5 text-[#E5484D]" />
+                  )}
+                  Ambil Artikel
+                </button>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
+                  <Upload className="h-3.5 w-3.5 text-[#E5484D]" />
+                  Upload PDF/TXT
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.md,application/pdf,text/plain"
+                    disabled={isRunning || isExtractingSource}
+                    onChange={handleUploadSourceDoc}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {project.sourceTextContext && (
+                <p className="text-[11px] font-mono-tabular text-emerald-300">
+                  Dokumen aktif: {project.sourceTextContext.split(/\s+/).filter(Boolean).length} kata siap dirangkum otomatis ke video.
+                </p>
+              )}
+            </div>
+
+            {/* 2-Speaker Dialogue Mode Toggle */}
+            <label className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 cursor-pointer">
+              <div className="flex items-center gap-2.5">
+                <Mic className="h-4 w-4 text-[#E5484D] shrink-0" />
+                <div>
+                  <span className="block text-xs font-semibold text-white">
+                    Mode Dialog 2 Suara (Podcast Host A &amp; Host B)
+                  </span>
+                  <span className="block text-[11px] text-[#9AA4B2]">
+                    Naskah &amp; voiceover dibuat bergantian antar 2 narator berbeda secara otomatis.
+                  </span>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={isRunning}
+                checked={Boolean(project.dialogueMode)}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    dialogueMode: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-[#E5484D] shrink-0"
+              />
+            </label>
           </div>
 
           <div>
@@ -1048,6 +1246,49 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                     placeholder="Contoh: @StudioKreator"
                     className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
                   />
+                </div>
+
+                <div className="sm:col-span-2 rounded-lg border border-white/10 bg-[#0B0E14] p-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs">
+                    <Music className="h-4 w-4 text-[#E5484D] shrink-0" />
+                    <div>
+                      <p className="font-medium text-white">
+                        {project.customBgmName ? `BGM Kustom: ${project.customBgmName}` : 'Upload BGM Kustom (MP3/WAV/OGG)'}
+                      </p>
+                      <p className="text-[11px] text-[#9AA4B2]">
+                        Opsional — otomatis menggantikan musik sintetis &amp; ikut di-ducking saat narator berbicara.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
+                      <Upload className="h-3.5 w-3.5 text-[#E5484D]" />
+                      Pilih MP3/WAV
+                      <input
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.ogg,.m4a"
+                        disabled={isRunning}
+                        onChange={handleUploadCustomBgm}
+                        className="hidden"
+                      />
+                    </label>
+                    {project.customBgmDataUrl && (
+                      <button
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() =>
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            customBgmDataUrl: undefined,
+                            customBgmName: undefined,
+                          }))
+                        }
+                        className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-200 hover:bg-red-500/20 whitespace-nowrap"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

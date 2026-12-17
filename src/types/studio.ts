@@ -72,6 +72,7 @@ export interface SceneSegment {
     | 'free-tts'
     | 'edge-tts'
     | 'elevenlabs';
+  speakerRole?: 'A' | 'B';
   transitionIn?: SceneTransitionStyle;
 }
 
@@ -99,6 +100,11 @@ export interface ScriptProject {
   targetDurationSec: number;
   tone: string;
   language: 'Bahasa Indonesia' | 'English' | 'Bilingual (ID + EN)';
+  dialogueMode?: boolean;
+  sourceUrl?: string;
+  sourceTextContext?: string;
+  customBgmDataUrl?: string;
+  customBgmName?: string;
   selectedTitle: string;
   titleOptions: string[];
   hookHeadline: string;
@@ -133,6 +139,15 @@ export interface SavedAccountProfile {
   lastLoginAt: string;
 }
 
+export interface DialogueHostVoice {
+  geminiVoice?: string;
+  edgeVoice?: string;
+  elevenLabsVoiceId?: string;
+  voiceURI?: string;
+  rate?: number;
+  pitch?: number;
+}
+
 export interface VoiceSettings {
   voiceURI: string;
   rate: number;
@@ -143,6 +158,7 @@ export interface VoiceSettings {
   elevenLabsStability?: number;
   elevenLabsSimilarity?: number;
   elevenLabsStyle?: number;
+  dialogueHostB?: DialogueHostVoice;
   reverbPreset?: ReverbPreset;
   reverbMix?: number;
   autoDucking?: boolean;
@@ -169,6 +185,8 @@ export interface RenderOptions {
   showHookBanner: boolean;
   showSubscribeCta: boolean;
   musicMood: MusicMood;
+  customBgmDataUrl?: string;
+  customBgmName?: string;
   hookHeadline: string;
   ctaText: string;
   audioFx?: {

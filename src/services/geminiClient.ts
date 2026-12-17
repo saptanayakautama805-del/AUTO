@@ -213,6 +213,20 @@ export interface SeriesContextInput {
   previousEpisodeSummary?: string;
 }
 
+export interface SourceContentInput {
+  title?: string;
+  text: string;
+  url?: string;
+}
+
+function splitSourceSentences(raw: string): string[] {
+  return raw
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 30 && s.length <= 260);
+}
+
 export function buildViralTemplateFallback(params: {
   topic: string;
   aspectRatio: AspectRatio;
@@ -220,8 +234,10 @@ export function buildViralTemplateFallback(params: {
   language: string;
   knowledge?: KnowledgeBrief;
   seriesContext?: SeriesContextInput;
+  dialogueMode?: boolean;
+  sourceContent?: SourceContentInput;
 }): GeneratedScriptResult {
-  const topicLabel = params.topic.trim() || 'Rahasia Produktivitas Harian';
+  const topicLabel = params.topic.trim() || params.sourceContent?.title?.trim() || 'Rahasia Produktivitas Harian';
   const isEnglish = params.language === 'English';
   const isShorts = params.aspectRatio === '9:16' || params.targetDurationSec <= 60;
   const sceneDur = isShorts
@@ -233,12 +249,29 @@ export function buildViralTemplateFallback(params: {
   const epPrefixId = seriesLabel ? `[${seriesLabel} · Ep ${epNum || 2}] ` : '';
   const epPrefixEn = seriesLabel ? `[${seriesLabel} · Ep ${epNum || 2}] ` : '';
 
-  const facts = params.knowledge?.keyFacts ?? [];
+  const sourceSentences = params.sourceContent?.text
+    ? splitSourceSentences(params.sourceContent.text)
+    : [];
+
+  const facts = sourceSentences.length >= 3 ? sourceSentences : (params.knowledge?.keyFacts ?? []);
   const f1 = facts[0] || '';
   const f2 = facts[1] || '';
   const f3 = facts[2] || '';
   const f4 = facts[3] || '';
-  const refs = params.knowledge?.references ?? [];
+  const baseRefs = params.knowledge?.references ?? [];
+  const refs: KnowledgeReference[] = params.sourceContent?.url
+    ? [
+        {
+          title: params.sourceContent.title || topicLabel,
+          url: params.sourceContent.url,
+          source: 'Sumber Artikel Utama',
+          snippet: params.sourceContent.text.slice(0, 180),
+        },
+        ...baseRefs,
+      ].slice(0, 6)
+    : baseRefs;
+
+  const isDialogue = Boolean(params.dialogueMode);
 
   if (isEnglish) {
     return {
@@ -252,15 +285,16 @@ export function buildViralTemplateFallback(params: {
         ? `EP ${epNum || 2}: ${(topicLabel.split(/\s+/).slice(0, 2).join(' ') || 'SERIES').toUpperCase()}`
         : topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'DEEP DIVE',
       ctaText: 'Subscribe for the next episode',
-      knowledgeSummary: params.knowledge?.summary,
+      knowledgeSummary: params.knowledge?.summary || params.sourceContent?.text?.slice(0, 300),
       references: refs,
       scenes: [
         {
           id: `scene-${Date.now()}-1`,
           role: 'hook',
-          title: seriesLabel ? `Episode ${epNum || 2} Hook` : '3-Second Hook',
+          speakerRole: isDialogue ? 'A' : undefined,
+          title: seriesLabel ? `Episode ${epNum || 2} Hook` : isDialogue ? 'Host A · 3-Second Hook' : '3-Second Hook',
           narration: f1
-            ? `${seriesLabel ? `Continuing ${seriesLabel} in Episode ${epNum || 2}: ` : ''}Did you know this about ${topicLabel}? ${f1}`
+            ? `${seriesLabel ? `Continuing ${seriesLabel} in Episode ${epNum || 2}: ` : ''}${isDialogue ? 'Wait, have you checked this angle on ' : 'Did you know this about '}${topicLabel}? ${f1}`
             : `${seriesLabel ? `Welcome back to Episode ${epNum || 2} of ${seriesLabel}. ` : ''}Most people misunderstand ${topicLabel}, and that gap changes everything.`,
           durationSec: Math.min(8, sceneDur),
           visualHint: 'Dramatic focal shot introducing the core question',
@@ -269,9 +303,10 @@ export function buildViralTemplateFallback(params: {
         {
           id: `scene-${Date.now()}-2`,
           role: 'body',
-          title: 'Core Concept & Context',
+          speakerRole: isDialogue ? 'B' : undefined,
+          title: isDialogue ? 'Host B · Core Context' : 'Core Concept & Context',
           narration: f2
-            ? f2
+            ? (isDialogue ? `Exactly! What stands out is this: ${f2}` : f2)
             : `At its core, ${topicLabel} operates on clear underlying principles rather than guesswork.`,
           durationSec: sceneDur,
           visualHint: 'Visualizing the foundational concept clearly',
@@ -280,9 +315,10 @@ export function buildViralTemplateFallback(params: {
         {
           id: `scene-${Date.now()}-3`,
           role: 'body',
-          title: 'Key Mechanism',
+          speakerRole: isDialogue ? 'A' : undefined,
+          title: isDialogue ? 'Host A · Key Mechanism' : 'Key Mechanism',
           narration: f3
-            ? f3
+            ? (isDialogue ? `And if we look closer at the mechanism: ${f3}` : f3)
             : `The decisive mechanism behind ${topicLabel} connects theory directly to real-world outcomes.`,
           durationSec: sceneDur,
           visualHint: 'Step-by-step analytical breakdown visual',
@@ -291,9 +327,10 @@ export function buildViralTemplateFallback(params: {
         {
           id: `scene-${Date.now()}-4`,
           role: 'body',
-          title: 'Real-World Impact',
+          speakerRole: isDialogue ? 'B' : undefined,
+          title: isDialogue ? 'Host B · Real Impact' : 'Real-World Impact',
           narration: f4
-            ? f4
+            ? (isDialogue ? `That leads to the biggest takeaway: ${f4}` : f4)
             : `Understanding this nuance in ${topicLabel} gives you a massive clarity advantage.`,
           durationSec: sceneDur,
           visualHint: 'Real-world application atmosphere',
@@ -302,7 +339,8 @@ export function buildViralTemplateFallback(params: {
         {
           id: `scene-${Date.now()}-5`,
           role: 'cta',
-          title: 'Subscribe CTA',
+          speakerRole: isDialogue ? 'A' : undefined,
+          title: isDialogue ? 'Host A · Subscribe CTA' : 'Subscribe CTA',
           narration: `Save this breakdown for reference, share your take in the comments, and subscribe for more deep dives.`,
           durationSec: Math.min(8, sceneDur),
           visualHint: 'Clean closing frame with call to action space',
@@ -323,15 +361,16 @@ export function buildViralTemplateFallback(params: {
       ? `EP ${epNum || 2} · ${(topicLabel.split(/\s+/).slice(0, 2).join(' ') || 'LANJUTAN').toUpperCase()}`
       : topicLabel.split(/\s+/).slice(0, 3).join(' ').toUpperCase() || 'BEDAH TUNTAS',
     ctaText: 'Subscribe untuk episode berikutnya',
-    knowledgeSummary: params.knowledge?.summary,
+    knowledgeSummary: params.knowledge?.summary || params.sourceContent?.text?.slice(0, 300),
     references: refs,
     scenes: [
       {
         id: `scene-${Date.now()}-1`,
         role: 'hook',
-        title: seriesLabel ? `Hook Episode ${epNum || 2}` : 'Hook 3 Detik Pertama',
+        speakerRole: isDialogue ? 'A' : undefined,
+        title: seriesLabel ? `Hook Episode ${epNum || 2}` : isDialogue ? 'Host A · Hook Pembuka' : 'Hook 3 Detik Pertama',
         narration: f1
-          ? `${seriesLabel ? `Melanjutkan seri ${seriesLabel} di Episode ${epNum || 2}: ` : ''}Tahukah Anda fakta penting soal ${topicLabel}? ${f1}`
+          ? `${seriesLabel ? `Melanjutkan seri ${seriesLabel} di Episode ${epNum || 2}: ` : ''}${isDialogue ? 'Tahukah kamu fakta menarik soal ' : 'Tahukah Anda fakta penting soal '}${topicLabel}? ${f1}`
           : `${seriesLabel ? `Selamat datang di Episode ${epNum || 2} seri ${seriesLabel}. ` : ''}Banyak orang sering mendengar tentang ${topicLabel}, tetapi jarang memahami inti cara kerjanya. Simak lanjutan pembahasannya berikut ini.`,
         durationSec: Math.min(8, sceneDur),
         visualHint: 'Visual pembuka kontras tinggi yang memicu rasa penasaran',
@@ -340,9 +379,10 @@ export function buildViralTemplateFallback(params: {
       {
         id: `scene-${Date.now()}-2`,
         role: 'body',
-        title: 'Definisi & Konteks Utama',
+        speakerRole: isDialogue ? 'B' : undefined,
+        title: isDialogue ? 'Host B · Konteks Utama' : 'Definisi & Konteks Utama',
         narration: f2
-          ? f2
+          ? (isDialogue ? `Betul banget! Yang sering terlewat adalah fakta berikut: ${f2}` : f2)
           : `Secara mendasar, ${topicLabel} berkaitan erat dengan bagaimana sistem, bukti, dan prinsip utamanya saling terhubung.`,
         durationSec: sceneDur,
         visualHint: 'Ilustrasi konsep dasar yang jernih dan terstruktur',
@@ -351,9 +391,10 @@ export function buildViralTemplateFallback(params: {
       {
         id: `scene-${Date.now()}-3`,
         role: 'body',
-        title: 'Mekanisme & Fakta Kunci',
+        speakerRole: isDialogue ? 'A' : undefined,
+        title: isDialogue ? 'Host A · Fakta Kunci' : 'Mekanisme & Fakta Kunci',
         narration: f3
-          ? f3
+          ? (isDialogue ? `Lalu bagaimana mekanisme kerjanya di lapangan? ${f3}` : f3)
           : `Poin penentu di balik ${topicLabel} terletak pada pola dan mekanisme utamanya yang membuat dampaknya begitu signifikan.`,
         durationSec: sceneDur,
         visualHint: 'Visual langkah terstruktur dan analisis mendalam',
@@ -362,9 +403,10 @@ export function buildViralTemplateFallback(params: {
       {
         id: `scene-${Date.now()}-4`,
         role: 'body',
-        title: 'Dampak & Penerapan Nyata',
+        speakerRole: isDialogue ? 'B' : undefined,
+        title: isDialogue ? 'Host B · Dampak Nyata' : 'Dampak & Penerapan Nyata',
         narration: f4
-          ? f4
+          ? (isDialogue ? `Nah, dampak langsung yang paling terasa adalah ini: ${f4}` : f4)
           : `Memahami ${topicLabel} membantu kita melihat gambaran besarnya secara akurat dan menerapkannya dalam konteks nyata.`,
         durationSec: sceneDur,
         visualHint: 'Suasana penerapan nyata yang berdampak luas',
@@ -373,8 +415,9 @@ export function buildViralTemplateFallback(params: {
       {
         id: `scene-${Date.now()}-5`,
         role: 'cta',
-        title: 'Ajakan Subscribe (CTA)',
-        narration: `Simpan video ini sebagai referensi, tulis topik sulit berikutnya di kolom komentar, dan klik Subscribe untuk pembahasan cerdas lainnya.`,
+        speakerRole: isDialogue ? 'A' : undefined,
+        title: isDialogue ? 'Host A · Ajakan Subscribe' : 'Ajakan Subscribe (CTA)',
+        narration: `Simpan video ini sebagai referensi, tulis topik menarik berikutnya di kolom komentar, dan klik Subscribe untuk pembahasan cerdas lainnya.`,
         durationSec: Math.min(8, sceneDur),
         visualHint: 'Penutup bersih dengan ruang untuk CTA Subscribe',
         visualPrompt: `Minimalist dark studio closing background with subtle vermilion accent light, clean composition`,
@@ -393,6 +436,8 @@ export async function generateScriptWithGemini(params: {
   language: string;
   knowledge?: KnowledgeBrief;
   seriesContext?: SeriesContextInput;
+  dialogueMode?: boolean;
+  sourceContent?: SourceContentInput;
 }): Promise<GeneratedScriptResult> {
   const isShorts = params.aspectRatio === '9:16' || params.targetDurationSec <= 60;
   const recommendedScenes = Math.max(4, Math.min(9, Math.round(params.targetDurationSec / (isShorts ? 9 : 14))));
@@ -403,8 +448,16 @@ export async function generateScriptWithGemini(params: {
         .join('\n')}`
     : '';
 
+  const sourcePromptNote = params.sourceContent?.text?.trim()
+    ? `\nSUMBER DOKUMEN / ARTIKEL UTAMA YANG WAJIB DIRANGKUM MENJADI VIDEO:\n- Judul Sumber: ${params.sourceContent.title || params.topic}\n${params.sourceContent.url ? `- URL Sumber: ${params.sourceContent.url}\n` : ''}- Isi Teks Sumber:\n"""\n${params.sourceContent.text.slice(0, 8500)}\n"""\nSajikan poin-poin terpenting dari artikel/dokumen ini secara akurat, padat, dan menarik tanpa mengarang fakta di luar konteks.`
+    : '';
+
   const seriesPromptNote = params.seriesContext?.seriesName
     ? `\nKONTEKS VIDEO BERSERI:\n- Nama Seri: ${params.seriesContext.seriesName}\n- Nomor Episode Sekarang: Episode ${params.seriesContext.episodeNumber || 2}\n- Ringkasan Episode Sebelumnya: ${params.seriesContext.previousEpisodeSummary || 'Pembahasan pengantar seri ini'}\nPastikan Hook membuka kesinambungan dari episode sebelumnya tanpa mengulang materi yang sudah dibahas, dan CTA mengajak menonton episode berikutnya.`
+    : '';
+
+  const dialoguePromptNote = params.dialogueMode
+    ? `\nMODE DIALOG 2 SUARA (PODCAST / TALKSHOW):\nSusun naskah sebagai percakapan interaktif bergantian antara Host A ("speakerRole": "A", pembawa acara/penanya kritis) dan Host B ("speakerRole": "B", narasumber/analis). Buat setiap segmen bergantian secara natural antara "A" dan "B" seolah-olah sedang berdiskusi langsung (tanpa menulis label "Host A:" di dalam teks narration).`
     : '';
 
   const prompt = `Anda adalah YouTube Growth Strategist, periset ensiklopedis setara Google, dan sutradara visual.
@@ -414,7 +467,7 @@ Gunakan pengetahuan faktual mendalam (termasuk Google Search grounding bila ters
 - Estimasi Total Durasi: ${params.targetDurationSec} detik (pecah menjadi ${recommendedScenes} segmen)
 - Gaya Bahasa / Tone: ${params.tone}
 - Bahasa Naskah: ${params.language}
-${knowledgeContext}${seriesPromptNote}
+${knowledgeContext}${sourcePromptNote}${seriesPromptNote}${dialoguePromptNote}
 
 ATURAN KUALITAS & STRATEGI FYP:
 1. Terjemahkan konsep sulit/teknis menjadi penjelasan yang jernih, faktual, dan mudah dicerna penonton awam tanpa kehilangan akurasi.
@@ -435,6 +488,7 @@ Kembalikan HANYA JSON valid:
   "scenes": [
     {
       "role": "hook",
+      "speakerRole": "A",
       "title": "Hook Pembuka",
       "narration": "Teks voiceover natural tanpa emoji dan tanpa tag panggung",
       "durationSec": 6,
@@ -448,7 +502,7 @@ Kembalikan HANYA JSON valid:
     params.model,
     prompt,
     true,
-    true
+    !params.sourceContent?.text
   );
   const parsed = JSON.parse(extractJsonPayload(output.text)) as {
     titleOptions?: string[];
@@ -457,6 +511,7 @@ Kembalikan HANYA JSON valid:
     ctaText?: string;
     scenes?: Array<{
       role?: 'hook' | 'body' | 'cta';
+      speakerRole?: 'A' | 'B';
       title?: string;
       narration?: string;
       durationSec?: number;
@@ -479,6 +534,11 @@ Kembalikan HANYA JSON valid:
     role:
       item.role ||
       (idx === 0 ? 'hook' : idx === scenesRaw.length - 1 ? 'cta' : 'body'),
+    speakerRole: params.dialogueMode
+      ? item.speakerRole === 'B' || (item.speakerRole !== 'A' && idx % 2 === 1)
+        ? 'B'
+        : 'A'
+      : undefined,
     title: String(item.title || `Scene ${idx + 1}`).trim(),
     narration: String(item.narration || '').trim(),
     durationSec: Math.max(3, Math.min(45, Math.round(Number(item.durationSec) || 8))),
@@ -486,7 +546,18 @@ Kembalikan HANYA JSON valid:
     visualPrompt: '',
   }));
 
+  const sourceRef: KnowledgeReference[] = params.sourceContent?.url
+    ? [
+        {
+          title: params.sourceContent.title || params.topic,
+          url: params.sourceContent.url,
+          source: 'Sumber Artikel Utama',
+        },
+      ]
+    : [];
+
   const mergedReferences = [
+    ...sourceRef,
     ...output.groundingReferences,
     ...(params.knowledge?.references ?? []),
   ].slice(0, 6);
@@ -496,7 +567,7 @@ Kembalikan HANYA JSON valid:
     hookHeadline: String(parsed.hookHeadline || 'WAJIB TAHU INI!').trim().slice(0, 48),
     thumbnailText: String(parsed.thumbnailText || 'RAHASIA TERBONGKAR').trim().slice(0, 36),
     ctaText: String(parsed.ctaText || 'Subscribe & nyalakan loncengnya').trim().slice(0, 60),
-    knowledgeSummary: params.knowledge?.summary,
+    knowledgeSummary: params.knowledge?.summary || params.sourceContent?.text?.slice(0, 300),
     references: mergedReferences,
     scenes,
   };

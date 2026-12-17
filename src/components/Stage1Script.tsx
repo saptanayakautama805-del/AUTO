@@ -1,8 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, FileText, Flame, Loader2, Plus, Trash2, Wand2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  FileText,
+  Flame,
+  Globe,
+  Loader2,
+  Mic,
+  Plus,
+  Trash2,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
 import { buildViralTemplateFallback, generateScriptWithGemini } from '../services/geminiClient';
 import { researchTopicKnowledge } from '../services/knowledgeClient';
+import { extractTextFromDocumentFile, extractTextFromUrl } from '../services/sourceExtractor';
 import { AspectRatio, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
 
 interface Stage1ScriptProps {
@@ -41,9 +56,60 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
   onNextStage,
 }) => {
   const [isGenerating, setIsGenerating] = useState(false);
+  const [articleUrlInput, setArticleUrlInput] = useState(project.sourceUrl || '');
+  const [isExtractingSource, setIsExtractingSource] = useState(false);
 
   const totalEstimatedSec = project.scenes.reduce((acc, s) => acc + (Number(s.durationSec) || 0), 0);
   const fypAudit = useMemo(() => analyzeFypReadiness(project), [project]);
+
+  const handleExtractFromUrl = async () => {
+    if (!articleUrlInput.trim()) {
+      onNotify('warning', 'Tempel tautan artikel atau blog yang ingin dijadikan video.');
+      return;
+    }
+    setIsExtractingSource(true);
+    try {
+      const doc = await extractTextFromUrl(articleUrlInput);
+      onUpdateProject((prev) => ({
+        ...prev,
+        topic: prev.topic.trim() ? prev.topic : doc.title,
+        sourceUrl: doc.sourceUrl || articleUrlInput.trim(),
+        sourceTextContext: doc.text,
+      }));
+      onNotify(
+        'success',
+        `Artikel "${doc.title}" berhasil diekstrak (${doc.wordCount} kata). Klik Generate Naskah atau Template Manual!`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengekstrak link artikel.');
+    } finally {
+      setIsExtractingSource(false);
+    }
+  };
+
+  const handleUploadDocument = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsExtractingSource(true);
+    try {
+      const doc = await extractTextFromDocumentFile(file);
+      onUpdateProject((prev) => ({
+        ...prev,
+        topic: prev.topic.trim() ? prev.topic : doc.title,
+        sourceUrl: undefined,
+        sourceTextContext: doc.text,
+      }));
+      onNotify(
+        'success',
+        `Dokumen "${file.name}" terbaca (${doc.wordCount} kata${doc.pageCount ? ` · ${doc.pageCount} hal` : ''}). Klik Generate Naskah!`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membaca file PDF/TXT.');
+    } finally {
+      setIsExtractingSource(false);
+    }
+  };
 
   const handleOptimizeFyp = () => {
     if (project.scenes.length === 0) {
@@ -56,8 +122,8 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
   };
 
   const handleGenerateScript = async () => {
-    if (!project.topic.trim()) {
-      onNotify('warning', 'Tuliskan topik atau ide video terlebih dahulu.');
+    if (!project.topic.trim() && !project.sourceTextContext?.trim()) {
+      onNotify('warning', 'Tuliskan topik, tempel link artikel, atau unggah PDF terlebih dahulu.');
       return;
     }
     if (!config.geminiApiKey.trim()) {
@@ -71,22 +137,33 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
 
     setIsGenerating(true);
     try {
-      const knowledge = await researchTopicKnowledge(project.topic, project.language).catch(() => undefined);
+      const cleanTopic = project.topic.trim() || 'Ringkasan Artikel & Dokumen';
+      const knowledge = project.sourceTextContext?.trim()
+        ? undefined
+        : await researchTopicKnowledge(cleanTopic, project.language).catch(() => undefined);
       const result = await generateScriptWithGemini({
         apiKey: config.geminiApiKey,
         model: config.geminiModel,
-        topic: project.topic,
+        topic: cleanTopic,
         aspectRatio: project.aspectRatio,
         targetDurationSec: project.targetDurationSec,
         tone: project.tone,
         language: project.language,
         knowledge,
+        dialogueMode: Boolean(project.dialogueMode),
+        sourceContent: project.sourceTextContext?.trim()
+          ? {
+              title: cleanTopic,
+              text: project.sourceTextContext,
+              url: project.sourceUrl,
+            }
+          : undefined,
       });
 
       onUpdateProject((prev) => ({
         ...prev,
         titleOptions: result.titleOptions,
-        selectedTitle: result.titleOptions[0] || prev.topic,
+        selectedTitle: result.titleOptions[0] || cleanTopic,
         hookHeadline: result.hookHeadline,
         thumbnailText: result.thumbnailText,
         ctaText: result.ctaText,
@@ -106,15 +183,25 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
   const handleCreateManualTemplate = async () => {
     setIsGenerating(true);
     try {
-      const knowledge = project.topic.trim()
-        ? await researchTopicKnowledge(project.topic, project.language).catch(() => undefined)
-        : undefined;
+      const cleanTopic = project.topic.trim();
+      const knowledge =
+        cleanTopic && !project.sourceTextContext?.trim()
+          ? await researchTopicKnowledge(cleanTopic, project.language).catch(() => undefined)
+          : undefined;
       const fallback = buildViralTemplateFallback({
-        topic: project.topic,
+        topic: cleanTopic || 'Ringkasan Dokumen',
         aspectRatio: project.aspectRatio,
         targetDurationSec: project.targetDurationSec,
         language: project.language,
         knowledge,
+        dialogueMode: Boolean(project.dialogueMode),
+        sourceContent: project.sourceTextContext?.trim()
+          ? {
+              title: cleanTopic || undefined,
+              text: project.sourceTextContext,
+              url: project.sourceUrl,
+            }
+          : undefined,
       });
 
       onUpdateProject((prev) => ({
@@ -130,7 +217,9 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
       }));
       onNotify(
         'info',
-        knowledge?.references.length
+        project.sourceTextContext?.trim()
+          ? 'Naskah otomatis dirangkum dari artikel/PDF tanpa kuota Gemini API.'
+          : knowledge?.references.length
           ? `Naskah faktual dibuat dari ${knowledge.references.length} referensi web tanpa kuota Gemini API.`
           : 'Template FYP (Hook + Value + CTA Subscribe) dibuat tanpa memakai kuota Gemini API.'
       );
@@ -216,6 +305,70 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
             />
           </div>
 
+          {/* 1-Click Link Artikel / Blog & PDF Importer */}
+          <div className="lg:col-span-12 rounded-lg border border-white/10 bg-[#0B0E14] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <Globe className="h-4 w-4 text-[#E5484D]" />
+                <span>Konversi Link Artikel / Blog atau File PDF/TXT ke Naskah (1-Klik)</span>
+              </div>
+              {project.sourceTextContext && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      sourceUrl: undefined,
+                      sourceTextContext: undefined,
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] text-[#9AA4B2] hover:text-white whitespace-nowrap"
+                >
+                  <X className="h-3 w-3" />
+                  Hapus Sumber Teks
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="url"
+                aria-label="URL Artikel atau Blog"
+                disabled={isExtractingSource || isGenerating}
+                value={articleUrlInput}
+                onChange={(e) => setArticleUrlInput(e.target.value)}
+                placeholder="https://id.wikipedia.org/wiki/... atau tautan artikel blog..."
+                className="flex-1 min-w-[220px] rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={isExtractingSource || isGenerating}
+                onClick={handleExtractFromUrl}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/50 bg-[#E5484D]/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#E5484D]/30 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {isExtractingSource ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5 text-[#E5484D]" />}
+                Ekstrak Link
+              </button>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
+                <Upload className="h-3.5 w-3.5 text-[#E5484D]" />
+                Impor PDF / TXT
+                <input
+                  type="file"
+                  accept=".pdf,.txt,.md,application/pdf,text/plain"
+                  disabled={isExtractingSource || isGenerating}
+                  onChange={handleUploadDocument}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {project.sourceTextContext && (
+              <p className="text-[11px] text-emerald-300 font-mono-tabular">
+                Sumber aktif: {project.sourceTextContext.split(/\s+/).filter(Boolean).length} kata siap dirangkum menjadi segmen video.
+              </p>
+            )}
+          </div>
+
           <div className="lg:col-span-3">
             <span className="mb-2 block text-sm font-medium text-[#E6E9EF]">Rasio Video</span>
             <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#0B0E14] p-1">
@@ -296,6 +449,39 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
               <option value="English">English</option>
               <option value="Bilingual (ID + EN)">Bilingual (ID + EN)</option>
             </select>
+          </div>
+
+          <div className="lg:col-span-12">
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-2.5 cursor-pointer">
+              <div className="flex items-center gap-2.5">
+                <Mic className="h-4 w-4 text-[#E5484D] shrink-0" />
+                <div>
+                  <span className="block text-xs font-semibold text-white">
+                    Mode Dialog 2 Suara (Podcast Host A &amp; Host B)
+                  </span>
+                  <span className="block text-[11px] text-[#9AA4B2]">
+                    Naskah disusun sebagai percakapan bergantian antar 2 karakter suara berbeda di Tahap 2 Voiceover.
+                  </span>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(project.dialogueMode)}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    dialogueMode: e.target.checked,
+                    scenes: prev.scenes.map((sc, sIdx) => ({
+                      ...sc,
+                      speakerRole: e.target.checked
+                        ? sc.speakerRole || (sIdx % 2 === 0 ? 'A' : 'B')
+                        : undefined,
+                    })),
+                  }))
+                }
+                className="h-4 w-4 accent-[#E5484D] shrink-0"
+              />
+            </label>
           </div>
         </div>
 
@@ -435,6 +621,22 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
                     <span className="font-semibold text-white">Scene {String(index + 1).padStart(2, '0')}</span>
                     <span aria-hidden="true">·</span>
                     <span>{scene.durationSec} detik</span>
+                    {project.dialogueMode && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <select
+                          aria-label={`Pembicara Scene ${index + 1}`}
+                          value={scene.speakerRole || (index % 2 === 0 ? 'A' : 'B')}
+                          onChange={(e) =>
+                            updateScene(scene.id, { speakerRole: e.target.value as 'A' | 'B' })
+                          }
+                          className="rounded border border-white/15 bg-[#0B0E14] px-2 py-0.5 text-[11px] font-medium text-white"
+                        >
+                          <option value="A">Host A (Utama)</option>
+                          <option value="B">Host B (Partner)</option>
+                        </select>
+                      </>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1.5">

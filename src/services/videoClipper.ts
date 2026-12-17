@@ -1,3 +1,4 @@
+import { transcodeExoticVideoInBrowser } from './browserFfmpeg';
 import { normalizeFreeGeminiModel } from './geminiClient';
 import {
   AspectRatio,
@@ -77,60 +78,50 @@ export async function readVideoMetadata(objectUrl: string, file: File): Promise<
   });
 }
 
-export async function transcodeVideoViaServerFallback(file: File): Promise<Blob> {
-  const maxBytes = MAX_SERVER_TRANSCODE_MB * 1024 * 1024;
-  if (file.size > maxBytes) {
-    throw new Error(
-      `Format video ini tidak didukung langsung oleh browser, dan ukurannya (${(
-        file.size /
-        (1024 * 1024)
-      ).toFixed(0)} MB) melebihi batas konversi otomatis server (${MAX_SERVER_TRANSCODE_MB} MB). Untuk file besar hingga ${MAX_BROWSER_NATIVE_VIDEO_GB} GB+, gunakan MP4 (H.264), WebM, atau MOV.`
-    );
-  }
-
+export async function transcodeVideoViaServerFallback(
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<Blob> {
   const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]{2,6})$/);
   const ext = extMatch?.[1] || 'bin';
 
-  if (
+  const isStatic =
     typeof window !== 'undefined' &&
-    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:')
-  ) {
-    throw new Error(
-      `Konversi otomatis format non-browser (.${ext.toUpperCase()}) memerlukan mode server Node.js. Pada GitHub Pages statis, unggah video MP4, WebM, atau MOV secara langsung (kapasitas hingga ${MAX_BROWSER_NATIVE_VIDEO_GB}–4 GB).`
-    );
-  }
+    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
 
-  const res = await fetch('/api/video/transcode', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/octet-stream',
-      'X-File-Ext': ext,
-    },
-    body: file,
-  });
-
-  if (res.status === 404 || res.status === 405) {
-    throw new Error(
-      `Konversi otomatis format non-browser (.${ext.toUpperCase()}) memerlukan mode server Node.js. Pada GitHub Pages statis, unggah video MP4, WebM, atau MOV secara langsung (kapasitas hingga ${MAX_BROWSER_NATIVE_VIDEO_GB}–4 GB).`
-    );
-  }
-
-  if (!res.ok) {
-    let detail = `Gagal mengonversi video (HTTP ${res.status}).`;
+  if (!isStatic && file.size <= MAX_SERVER_TRANSCODE_MB * 1024 * 1024) {
     try {
-      const json = (await res.json()) as { error?: string };
-      if (json?.error) detail = json.error;
-    } catch {
-      // Ignore parse error
+      const res = await fetch('/api/video/transcode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-File-Ext': ext,
+        },
+        body: file,
+      });
+
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size >= 1000) {
+          return blob;
+        }
+      }
+      if (res.status !== 404 && res.status !== 405 && res.status < 500) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        if (json?.error) throw new Error(json.error);
+      }
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('melebihi batas') || err.message.includes('FFmpeg gagal'))
+      ) {
+        throw err;
+      }
+      // Fall through to FFmpeg.wasm browser transcode
     }
-    throw new Error(detail);
   }
 
-  const blob = await res.blob();
-  if (blob.size < 1000) {
-    throw new Error('Hasil konversi video kosong atau tidak valid.');
-  }
-  return blob;
+  return await transcodeExoticVideoInBrowser(file, onProgress);
 }
 
 async function computeFineAudioProfile(file: File, durationSec: number): Promise<FineAudioProfile> {
