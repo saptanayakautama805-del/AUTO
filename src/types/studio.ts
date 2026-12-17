@@ -135,6 +135,7 @@ export interface VoiceSettings {
   voiceURI: string;
   rate: number;
   pitch: number;
+  geminiVoice?: string;
   edgeVoice?: string;
   elevenLabsVoiceId?: string;
   elevenLabsStability?: number;
@@ -186,6 +187,7 @@ export interface RenderResult {
   durationSec: number;
   sizeBytes: number;
   createdAt: string;
+  hasBakedVoice?: boolean;
 }
 
 export interface SeoPackage {

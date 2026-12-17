@@ -1,12 +1,83 @@
 import { tryGeminiFreeTts } from './geminiClient';
 import { ElevenLabsModelId, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
 
+export type VoiceLanguageGroup = 'all' | 'id' | 'en' | 'ar' | 'asia' | 'eu';
+
 export interface TtsVoiceOption {
   id: string;
   label: string;
   lang: string;
+  langGroup?: Exclude<VoiceLanguageGroup, 'all'>;
   category?: string;
 }
+
+export const MULTILINGUAL_PREVIEW_SAMPLES: Array<{
+  code: string;
+  label: string;
+  langGroup: Exclude<VoiceLanguageGroup, 'all'>;
+  text: string;
+}> = [
+  {
+    code: 'id',
+    label: 'Indonesia',
+    langGroup: 'id',
+    text: 'Selamat datang di studio produksi video AI. Suara narasi ini diproses secara real-time agar jernih dan siap tayang.',
+  },
+  {
+    code: 'en',
+    label: 'English',
+    langGroup: 'en',
+    text: 'Welcome to the AI video studio. This real-time voice preview lets you audition clarity, pacing, and studio warmth.',
+  },
+  {
+    code: 'ar',
+    label: 'Arab',
+    langGroup: 'ar',
+    text: 'مرحباً بكم في استوديو الفيديو الذكي. هذه معاينة مباشرة للصوت بجودة واضحة واحترافية.',
+  },
+  {
+    code: 'ms',
+    label: 'Melayu',
+    langGroup: 'asia',
+    text: 'Selamat datang ke studio video pintar. Pratonton suara masa nyata ini memastikan sebutan yang jelas dan semula jadi.',
+  },
+  {
+    code: 'ja',
+    label: 'Jepang',
+    langGroup: 'asia',
+    text: 'AIビデオスタジオへようこそ。このリアルタイム音声プレビューで、自然な発音と声質を確認できます。',
+  },
+  {
+    code: 'ko',
+    label: 'Korea',
+    langGroup: 'asia',
+    text: 'AI 비디오 스튜디오에 오신 것을 환영합니다. 실시간 음성 미리듣기로 자연스러운 톤을 바로 확인해 보세요.',
+  },
+  {
+    code: 'zh',
+    label: 'Mandarin',
+    langGroup: 'asia',
+    text: '欢迎来到智能视频工作室。通过实时语音试听，您可以立即确认清晰自然的旁白效果。',
+  },
+  {
+    code: 'es',
+    label: 'Spanyol',
+    langGroup: 'eu',
+    text: 'Bienvenido al estudio de video con IA. Esta vista previa en tiempo real te permite escuchar la claridad de la voz.',
+  },
+  {
+    code: 'fr',
+    label: 'Prancis',
+    langGroup: 'eu',
+    text: 'Bienvenue dans le studio vidéo IA. Cet aperçu en temps réel vous permet de tester une narration naturelle et claire.',
+  },
+  {
+    code: 'de',
+    label: 'Jerman',
+    langGroup: 'eu',
+    text: 'Willkommen im KI-Videostudio. Mit dieser Echtzeit-Vorschau hören Sie sofort die Klangqualität der Erzählstimme.',
+  },
+];
 
 export const ELEVENLABS_MODELS: Array<{ id: ElevenLabsModelId; label: string }> = [
   { id: 'eleven_multilingual_v2', label: 'Multilingual v2 — Ultra-Natural Indonesia & Global' },
@@ -15,13 +86,45 @@ export const ELEVENLABS_MODELS: Array<{ id: ElevenLabsModelId; label: string }> 
 ];
 
 export const EDGE_TTS_VOICES: TtsVoiceOption[] = [
-  { id: 'id-ID-GadisNeural', label: 'Gadis — Indonesia (Wanita Natural)', lang: 'id-ID' },
-  { id: 'id-ID-ArdiNeural', label: 'Ardi — Indonesia (Pria Berwibawa)', lang: 'id-ID' },
-  { id: 'en-US-AndrewNeural', label: 'Andrew — English US (Pria Ekspresif)', lang: 'en-US' },
-  { id: 'en-US-AvaNeural', label: 'Ava — English US (Wanita Natural)', lang: 'en-US' },
-  { id: 'en-US-BrianNeural', label: 'Brian — English US (Storytelling)', lang: 'en-US' },
-  { id: 'en-US-EmmaNeural', label: 'Emma — English US (Percakapan Jelas)', lang: 'en-US' },
-  { id: 'en-GB-SoniaNeural', label: 'Sonia — English UK (Jernih)', lang: 'en-GB' },
+  // Bahasa Indonesia
+  { id: 'id-ID-GadisNeural', label: 'Gadis — Indonesia (Wanita Natural)', lang: 'id-ID', langGroup: 'id' },
+  { id: 'id-ID-ArdiNeural', label: 'Ardi — Indonesia (Pria Berwibawa)', lang: 'id-ID', langGroup: 'id' },
+
+  // English (US / UK / AU)
+  { id: 'en-US-AndrewMultilingualNeural', label: 'Andrew Multilingual — English US (Pria Ekspresif)', lang: 'en-US', langGroup: 'en' },
+  { id: 'en-US-AvaMultilingualNeural', label: 'Ava Multilingual — English US (Wanita Natural)', lang: 'en-US', langGroup: 'en' },
+  { id: 'en-US-BrianMultilingualNeural', label: 'Brian Multilingual — English US (Storytelling)', lang: 'en-US', langGroup: 'en' },
+  { id: 'en-US-EmmaMultilingualNeural', label: 'Emma Multilingual — English US (Percakapan Jelas)', lang: 'en-US', langGroup: 'en' },
+  { id: 'en-GB-SoniaNeural', label: 'Sonia — English UK (Wanita Jernih)', lang: 'en-GB', langGroup: 'en' },
+  { id: 'en-GB-RyanNeural', label: 'Ryan — English UK (Pria Dokumenter)', lang: 'en-GB', langGroup: 'en' },
+  { id: 'en-AU-NatashaNeural', label: 'Natasha — English AU (Wanita Hangat)', lang: 'en-AU', langGroup: 'en' },
+
+  // Arab (Saudi & Mesir)
+  { id: 'ar-SA-ZariyahNeural', label: 'Zariyah — Arab Saudi (Wanita Fasih)', lang: 'ar-SA', langGroup: 'ar' },
+  { id: 'ar-SA-HamedNeural', label: 'Hamed — Arab Saudi (Pria Tegas)', lang: 'ar-SA', langGroup: 'ar' },
+  { id: 'ar-EG-SalmaNeural', label: 'Salma — Arab Mesir (Wanita Ekspresif)', lang: 'ar-EG', langGroup: 'ar' },
+
+  // Asia (Melayu, Jepang, Korea, Mandarin, Thailand, Hindi)
+  { id: 'ms-MY-YasminNeural', label: 'Yasmin — Bahasa Melayu (Wanita Natural)', lang: 'ms-MY', langGroup: 'asia' },
+  { id: 'ms-MY-OsmanNeural', label: 'Osman — Bahasa Melayu (Pria Narator)', lang: 'ms-MY', langGroup: 'asia' },
+  { id: 'ja-JP-NanamiNeural', label: 'Nanami — Jepang (Wanita Anime/Vlog)', lang: 'ja-JP', langGroup: 'asia' },
+  { id: 'ja-JP-KeitaNeural', label: 'Keita — Jepang (Pria Jernih)', lang: 'ja-JP', langGroup: 'asia' },
+  { id: 'ko-KR-SunHiNeural', label: 'SunHi — Korea (Wanita Natural)', lang: 'ko-KR', langGroup: 'asia' },
+  { id: 'ko-KR-InJoonNeural', label: 'InJoon — Korea (Pria Storytelling)', lang: 'ko-KR', langGroup: 'asia' },
+  { id: 'zh-CN-XiaoxiaoNeural', label: 'Xiaoxiao — Mandarin (Wanita Populer)', lang: 'zh-CN', langGroup: 'asia' },
+  { id: 'zh-CN-YunxiNeural', label: 'Yunxi — Mandarin (Pria Muda)', lang: 'zh-CN', langGroup: 'asia' },
+  { id: 'th-TH-PremwadeeNeural', label: 'Premwadee — Thailand (Wanita Jernih)', lang: 'th-TH', langGroup: 'asia' },
+  { id: 'hi-IN-SwaraNeural', label: 'Swara — Hindi India (Wanita Natural)', lang: 'hi-IN', langGroup: 'asia' },
+
+  // Eropa & Global (Spanyol, Prancis, Jerman, Portugis, Turki)
+  { id: 'es-ES-ElviraNeural', label: 'Elvira — Spanyol (Wanita Jelas)', lang: 'es-ES', langGroup: 'eu' },
+  { id: 'es-MX-JorgeNeural', label: 'Jorge — Spanyol Meksiko (Pria Dinamis)', lang: 'es-MX', langGroup: 'eu' },
+  { id: 'fr-FR-DeniseNeural', label: 'Denise — Prancis (Wanita Elegan)', lang: 'fr-FR', langGroup: 'eu' },
+  { id: 'fr-FR-HenriNeural', label: 'Henri — Prancis (Pria Narator)', lang: 'fr-FR', langGroup: 'eu' },
+  { id: 'de-DE-KatjaNeural', label: 'Katja — Jerman (Wanita Tegas)', lang: 'de-DE', langGroup: 'eu' },
+  { id: 'de-DE-ConradNeural', label: 'Conrad — Jerman (Pria Berwibawa)', lang: 'de-DE', langGroup: 'eu' },
+  { id: 'pt-BR-FranciscaNeural', label: 'Francisca — Portugis Brasil (Wanita Ramah)', lang: 'pt-BR', langGroup: 'eu' },
+  { id: 'tr-TR-EmelNeural', label: 'Emel — Turki (Wanita Jernih)', lang: 'tr-TR', langGroup: 'eu' },
 ];
 
 export const ELEVENLABS_VOICES: TtsVoiceOption[] = [
@@ -356,6 +459,7 @@ export async function synthesizeFreeSpeechBlob(params: {
   text: string;
   language: ScriptProject['language'];
   geminiApiKey?: string;
+  geminiVoice?: string;
   ttsProvider?: StudioConfig['ttsProvider'];
   elevenLabsApiKey?: string;
   elevenLabsModel?: ElevenLabsModelId;
@@ -367,10 +471,12 @@ export async function synthesizeFreeSpeechBlob(params: {
   elevenLabsStyle?: number;
   rate?: number;
   pitch?: number;
+  requireBakeableAudio?: boolean;
 }): Promise<{ blob: Blob; source: SceneSegment['audioSource']; ext: string } | null> {
   const cleanText = params.text.trim();
   if (!cleanText) return null;
 
+  const allowBakeableFallback = params.ttsProvider !== 'webspeech' || params.requireBakeableAudio === true;
   const resolvedElevenKey = (params.elevenLabsApiKey || params.externalTtsApiKey || '').trim();
 
   // 1. Honor explicit ElevenLabs selection (or fallback when provider is elevenlabs)
@@ -434,6 +540,7 @@ export async function synthesizeFreeSpeechBlob(params: {
       const gemBlob = await tryGeminiFreeTts({
         apiKey: params.geminiApiKey,
         text: cleanText,
+        voiceName: params.geminiVoice,
       });
       if (gemBlob && gemBlob.size > 400) {
         return { blob: gemBlob, source: 'gemini-tts', ext: 'wav' };
@@ -444,7 +551,7 @@ export async function synthesizeFreeSpeechBlob(params: {
   }
 
   // 3. Natural Neural Edge TTS (when Express server is available)
-  if (cachedBackendTtsAvailable !== false && params.ttsProvider !== 'webspeech') {
+  if (cachedBackendTtsAvailable !== false && allowBakeableFallback) {
     try {
       return await synthesizeWithEdgeTts({
         text: cleanText,
@@ -459,7 +566,7 @@ export async function synthesizeFreeSpeechBlob(params: {
   }
 
   // 4. Unified server-side TTS synthesis (/api/tts)
-  if (cachedBackendTtsAvailable !== false && params.ttsProvider !== 'webspeech') {
+  if (cachedBackendTtsAvailable !== false && allowBakeableFallback) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 14000);
@@ -500,7 +607,7 @@ export async function synthesizeFreeSpeechBlob(params: {
   }
 
   // 5. On static hosts (e.g. GitHub Pages without Node backend), auto-use ElevenLabs (if key exists) or Gemini Free TTS
-  if (params.ttsProvider !== 'webspeech' && resolvedElevenKey && resolvedElevenKey.startsWith('sk_')) {
+  if (allowBakeableFallback && resolvedElevenKey && resolvedElevenKey.startsWith('sk_')) {
     try {
       return await synthesizeWithElevenLabs({
         text: cleanText,
@@ -516,11 +623,12 @@ export async function synthesizeFreeSpeechBlob(params: {
     }
   }
 
-  if (params.geminiApiKey?.trim() && params.ttsProvider !== 'webspeech') {
+  if (params.geminiApiKey?.trim() && allowBakeableFallback) {
     try {
       const gemBlob = await tryGeminiFreeTts({
         apiKey: params.geminiApiKey,
         text: cleanText,
+        voiceName: params.geminiVoice,
       });
       if (gemBlob && gemBlob.size > 400) {
         return { blob: gemBlob, source: 'gemini-tts', ext: 'wav' };
@@ -538,6 +646,7 @@ export async function generateVoiceoverForScene(params: {
   index: number;
   language: ScriptProject['language'];
   geminiApiKey?: string;
+  geminiVoice?: string;
   ttsProvider?: StudioConfig['ttsProvider'];
   elevenLabsApiKey?: string;
   elevenLabsModel?: ElevenLabsModelId;
@@ -550,6 +659,7 @@ export async function generateVoiceoverForScene(params: {
   rate?: number;
   pitch?: number;
   forceRegenerate?: boolean;
+  requireBakeableAudio?: boolean;
 }): Promise<SceneSegment> {
   if (!params.scene.narration.trim()) {
     return params.scene;
@@ -562,6 +672,7 @@ export async function generateVoiceoverForScene(params: {
     text: params.scene.narration,
     language: params.language,
     geminiApiKey: params.geminiApiKey,
+    geminiVoice: params.geminiVoice,
     ttsProvider: params.ttsProvider,
     elevenLabsApiKey: params.elevenLabsApiKey,
     elevenLabsModel: params.elevenLabsModel,
@@ -573,6 +684,7 @@ export async function generateVoiceoverForScene(params: {
     elevenLabsStyle: params.elevenLabsStyle,
     rate: params.rate,
     pitch: params.pitch,
+    requireBakeableAudio: params.requireBakeableAudio ?? true,
   });
 
   if (!synth) {

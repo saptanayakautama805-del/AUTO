@@ -149,6 +149,8 @@
     seo: { title: '', description: '', timestampsText: '', tags: [], hashtags: [] },
     voices: [],
     voiceURI: '',
+    geminiVoice: 'Kore',
+    elevenLabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
     rate: 1.0,
     isRunningAutopilot: false,
     abortFn: null,
@@ -157,6 +159,7 @@
     youtubeChannel: null,
     speakerEnabled: true,
     speakerLastSceneIdx: -1,
+    previewAudio: null,
   };
 
   function loadConfig(email) {
@@ -705,10 +708,11 @@
     return new Blob([buf], { type: 'audio/wav' });
   }
 
-  async function tryFreeGeminiTts(text) {
+  async function tryFreeGeminiTts(text, voiceOverride) {
     const key = state.config.geminiApiKey.trim();
     if (!key || !text.trim()) return null;
     const models = ['gemini-2.5-flash-preview-tts'];
+    const chosenVoice = voiceOverride || state.geminiVoice || 'Kore';
     for (let i = 0; i < models.length; i++) {
       try {
         const res = await fetch(
@@ -720,7 +724,7 @@
               contents: [{ parts: [{ text: text }] }],
               generationConfig: {
                 responseModalities: ['AUDIO'],
-                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } },
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: chosenVoice } } },
               },
             }),
           }
@@ -734,11 +738,42 @@
     return null;
   }
 
-  async function tryElevenLabsTtsStatic(text) {
+  async function tryBackendTtsStatic(text) {
+    if (!text || !text.trim()) return null;
+    if (typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')) return null;
+    const lang = state.project.language || 'Bahasa Indonesia';
+    const endpoints = ['/api/tts/edge', '/api/tts'];
+    for (let i = 0; i < endpoints.length; i++) {
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(function () { ctrl.abort(); }, 14000);
+        const res = await fetch(endpoints[i], {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: text.trim(),
+            language: lang,
+            voice: lang === 'English' ? 'en-US-AndrewNeural' : 'id-ID-GadisNeural',
+            rate: 1.04,
+            pitch: 1.0,
+          }),
+          signal: ctrl.signal,
+        });
+        clearTimeout(tid);
+        if (res.ok && (res.headers.get('content-type') || '').includes('audio')) {
+          const b = await res.blob();
+          if (b.size > 300) return b;
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  async function tryElevenLabsTtsStatic(text, voiceOverride) {
     const key = String(state.config.elevenLabsApiKey || '').trim();
     if (!key || !text.trim()) return null;
     try {
-      const voiceId = '21m00Tcm4TlvDq8ikWAM';
+      const voiceId = voiceOverride || state.elevenLabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
       const res = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voiceId, {
         method: 'POST',
         headers: {
@@ -1015,83 +1050,127 @@
     if (!words.length) return [];
     const safeDur = Math.max(0.4, durationSec);
     const spans = words.map(function (word) {
-      const clean = word.toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]/g, '');
+      const clean = word.toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]/g, '').replace(/(ai|au|oi|ei|ou)/g, 'a');
       const vowels = clean.match(/[aeiouy\u00C0-\u024F]+/g);
       const syl = Math.max(1, vowels ? vowels.length : Math.ceil(clean.length / 3));
-      const speakW = Math.max(0.85, syl * 0.88 + clean.length * 0.14);
+      const speakW = Math.max(0.8, syl * 0.9 + clean.length * 0.13);
       let pauseW = 0;
-      if (/[,;:]$/.test(word)) pauseW = 0.75;
-      else if (/[.!?]$/.test(word)) pauseW = 1.45;
-      return { speakW: speakW, pauseW: pauseW };
+      let clauseBreak = false;
+      if (/[,;:]$/.test(word)) { pauseW = 0.85; clauseBreak = true; }
+      else if (/[.!?]$/.test(word)) { pauseW = 1.55; clauseBreak = true; }
+      else if (/[-–—]$/.test(word)) { pauseW = 0.5; clauseBreak = true; }
+      return { speakW: speakW, pauseW: pauseW, clauseBreak: clauseBreak };
     });
 
-    if (audioBuffer && audioBuffer.duration > 0.25) {
-      const binsPerSec = 100;
-      const totalBins = Math.max(10, Math.ceil(audioBuffer.duration * binsPerSec));
+    if (audioBuffer && audioBuffer.duration > 0.25 && audioBuffer.numberOfChannels > 0) {
+      const binsPerSec = 200;
+      const totalBins = Math.max(16, Math.ceil(audioBuffer.duration * binsPerSec));
       const ch = audioBuffer.getChannelData(0);
       const step = Math.max(1, Math.floor(ch.length / totalBins));
-      const env = [];
+      const rawEnv = [];
       for (let b = 0; b < totalBins; b++) {
         const s = b * step;
         const e = Math.min(ch.length, s + step);
         let sq = 0;
         for (let i = s; i < e; i++) sq += ch[i] * ch[i];
-        env.push(Math.min(1, Math.sqrt(sq / Math.max(1, e - s)) * 3.8));
+        rawEnv.push(Math.min(1, Math.sqrt(sq / Math.max(1, e - s)) * 3.8));
       }
+      const env = rawEnv.map(function (val, i) {
+        const p = i > 0 ? rawEnv[i - 1] : val;
+        const n = i < rawEnv.length - 1 ? rawEnv[i + 1] : val;
+        return p * 0.25 + val * 0.5 + n * 0.25;
+      });
       const sorted = env.slice().sort(function (a, b) { return a - b; });
-      const peak = sorted[Math.floor(sorted.length * 0.93)] || 0.22;
-      const floor = sorted[Math.floor(sorted.length * 0.12)] || 0.012;
-      const thresh = Math.max(0.028, floor + (peak - floor) * 0.12);
-      let firstBin = 0;
-      let lastBin = env.length - 1;
-      for (let i = 0; i < env.length; i++) {
-        if (env[i] >= thresh) { firstBin = Math.max(0, i - 1); break; }
+      const peak = sorted[Math.floor(sorted.length * 0.94)] || 0.2;
+      const floor = sorted[Math.floor(sorted.length * 0.1)] || 0.01;
+      const thresh = Math.max(0.022, floor + (peak - floor) * 0.1);
+
+      const voiced = env.map(function (v) { return v >= thresh; });
+      const minGap = Math.round(0.075 * binsPerSec);
+      let gapStart = -1;
+      for (let i = 0; i < voiced.length; i++) {
+        if (!voiced[i] && gapStart === -1) gapStart = i;
+        else if (voiced[i] && gapStart !== -1) {
+          if (i - gapStart < minGap && gapStart > 0) {
+            for (let k = gapStart; k < i; k++) voiced[k] = true;
+          }
+          gapStart = -1;
+        }
       }
-      for (let i = env.length - 1; i >= 0; i--) {
-        if (env[i] >= thresh) { lastBin = Math.min(env.length - 1, i + 1); break; }
+      const islands = [];
+      let curSt = -1;
+      for (let i = 0; i < voiced.length; i++) {
+        if (voiced[i] && curSt === -1) curSt = i;
+        else if ((!voiced[i] || i === voiced.length - 1) && curSt !== -1) {
+          const enBin = voiced[i] ? i : i - 1;
+          if (enBin - curSt >= 7) {
+            islands.push({ startBin: Math.max(0, curSt - 2), endBin: Math.min(env.length - 1, enBin + 2) });
+          }
+          curSt = -1;
+        }
       }
-      if (lastBin > firstBin + 4) {
+      if (!islands.length) islands.push({ startBin: 0, endBin: env.length - 1 });
+
+      const binDur = safeDur / env.length;
+      const mapRange = function (wIdxList, sb, eb) {
         const cdf = [0];
         let acc = 0;
-        for (let i = 0; i < env.length; i++) {
-          let bw = 0;
-          if (i >= firstBin && i <= lastBin) {
-            bw = env[i] < thresh ? 0.004 : 0.22 + Math.pow(Math.min(1, env[i] / Math.max(0.08, peak)), 0.72) * 0.78;
-          }
+        for (let b = sb; b <= eb; b++) {
+          const onset = b > sb + 2 ? Math.max(0, env[b] - env[b - 3]) : 0;
+          const bw = env[b] < thresh ? 0.002 : 0.2 + Math.pow(Math.min(1, env[b] / Math.max(0.08, peak)), 0.7) * 0.65 + onset * 1.35;
           acc += bw;
           cdf.push(acc);
         }
-        if (acc > 0) {
-          const norm = cdf.map(function (v) { return v / acc; });
-          const binDur = safeDur / env.length;
-          const mapRatio = function (ratio) {
-            const r = Math.max(0, Math.min(1, ratio));
-            if (r <= 0) return firstBin * binDur;
-            if (r >= 1) return (lastBin + 1) * binDur;
-            let lo = 0;
-            let hi = norm.length - 1;
-            while (lo < hi - 1) {
-              const mid = (lo + hi) >> 1;
-              if (norm[mid] <= r) lo = mid;
-              else hi = mid;
-            }
-            const span = Math.max(1e-6, norm[hi] - norm[lo]);
-            const frac = Math.max(0, Math.min(1, (r - norm[lo]) / span));
-            return (lo + frac) * binDur;
-          };
-          const totalW = spans.reduce(function (a, s) { return a + s.speakW + s.pauseW * 0.15; }, 0) || words.length;
-          let curW = 0;
-          return words.map(function (word, idx) {
-            const sr = curW / totalW;
-            curW += spans[idx].speakW;
-            const er = curW / totalW;
-            curW += spans[idx].pauseW * 0.15;
-            const st = mapRatio(sr);
-            const en = Math.max(st + 0.07, mapRatio(er));
-            return { word: word, startSec: st, endSec: en };
+        if (acc <= 0) {
+          const spanS = Math.max(0.15, (eb - sb + 1) * binDur);
+          const tw = wIdxList.reduce(function (a, wi) { return a + spans[wi].speakW; }, 0) || wIdxList.length;
+          let c = 0;
+          return wIdxList.map(function (wi) {
+            const st = sb * binDur + (c / tw) * spanS;
+            c += spans[wi].speakW;
+            return { word: words[wi], startSec: st, endSec: Math.max(st + 0.07, sb * binDur + (c / tw) * spanS) };
           });
         }
+        const norm = cdf.map(function (v) { return v / acc; });
+        const mapR = function (ratio) {
+          const r = Math.max(0, Math.min(1, ratio));
+          if (r <= 0) return sb * binDur;
+          if (r >= 1) return (eb + 1) * binDur;
+          let lo = 0;
+          let hi = norm.length - 1;
+          while (lo < hi - 1) {
+            const mid = (lo + hi) >> 1;
+            if (norm[mid] <= r) lo = mid;
+            else hi = mid;
+          }
+          const sp = Math.max(1e-6, norm[hi] - norm[lo]);
+          return (sb + lo + Math.max(0, Math.min(1, (r - norm[lo]) / sp))) * binDur;
+        };
+        const tw = wIdxList.reduce(function (a, wi, pos) {
+          return a + spans[wi].speakW + (pos < wIdxList.length - 1 ? spans[wi].pauseW * 0.12 : 0);
+        }, 0) || wIdxList.length;
+        let cw = 0;
+        return wIdxList.map(function (wi, pos) {
+          const sr = cw / tw;
+          cw += spans[wi].speakW;
+          const er = cw / tw;
+          if (pos < wIdxList.length - 1) cw += spans[wi].pauseW * 0.12;
+          const st = mapR(sr);
+          return { word: words[wi], startSec: st, endSec: Math.max(st + 0.07, mapR(er)) };
+        });
+      };
+
+      const clauses = [[]];
+      for (let i = 0; i < words.length; i++) {
+        clauses[clauses.length - 1].push(i);
+        if (spans[i].clauseBreak && i < words.length - 1) clauses.push([]);
       }
+      if (clauses.length >= 2 && islands.length === clauses.length) {
+        let out = [];
+        for (let c = 0; c < clauses.length; c++) out = out.concat(mapRange(clauses[c], islands[c].startBin, islands[c].endBin));
+        return out;
+      }
+      return mapRange(words.map(function (_, i) { return i; }), islands[0].startBin, islands[islands.length - 1].endBin);
     }
 
     const totalW = spans.reduce(function (a, s) { return a + s.speakW + s.pauseW; }, 0) || words.length;
@@ -1182,31 +1261,17 @@
     };
 
     if (audioCtx.state === 'suspended') await audioCtx.resume();
-    const orig = audioCtx.currentTime + 0.08;
-    prepared.forEach(function (p) {
-      if (p.ab) {
-        const src = audioCtx.createBufferSource();
-        src.buffer = p.ab;
-        const vg = audioCtx.createGain();
-        vg.gain.value = 1.15;
-        src.connect(vg);
-        vg.connect(audioDest);
-        src.start(orig + p.startSec);
-      }
-    });
-    scheduleMusicBed(
-      audioCtx,
-      audioDest,
-      state.project.musicMood || 'ambient',
-      totalDur,
-      hasVoice,
-      prepared.map(function (p) { return p.startSec; })
-    );
+    const keepOsc = audioCtx.createOscillator();
+    const keepGain = audioCtx.createGain();
+    keepOsc.frequency.value = 180;
+    keepGain.gain.value = 0.00001;
+    keepOsc.connect(keepGain);
+    keepGain.connect(audioDest);
+    keepOsc.start();
 
     return await new Promise(function (resolve, reject) {
       let cancelled = false;
       let raf = 0;
-      const startMs = performance.now();
 
       state.abortFn = function () {
         cancelled = true;
@@ -1215,6 +1280,7 @@
 
       rec.onstop = function () {
         cancelAnimationFrame(raf);
+        try { keepOsc.stop(); keepOsc.disconnect(); keepGain.disconnect(); } catch {}
         try { audioCtx.close(); } catch {}
         stream.getTracks().forEach(function (t) { t.stop(); });
         state.abortFn = null;
@@ -1234,21 +1300,43 @@
         });
       };
 
+      // Start recorder first before scheduling audio at orig so Opus muxer captures frame-0 voice cleanly
       rec.start(250);
+      const orig = audioCtx.currentTime + 0.18;
+      prepared.forEach(function (p) {
+        if (p.ab) {
+          const src = audioCtx.createBufferSource();
+          src.buffer = p.ab;
+          const vg = audioCtx.createGain();
+          vg.gain.value = 1.18;
+          src.connect(vg);
+          vg.connect(audioDest);
+          src.start(orig + p.startSec);
+        }
+      });
+      scheduleMusicBed(
+        audioCtx,
+        audioDest,
+        state.project.musicMood || 'ambient',
+        totalDur,
+        hasVoice,
+        prepared.map(function (p) { return p.startSec; })
+      );
 
       function drawItemTo(targetCtx, it, prog) {
         targetCtx.fillStyle = '#0B0E14';
         targetCtx.fillRect(0, 0, w, h);
+        const punch = prog < 0.14 ? (1 - prog / 0.14) * 0.05 : 0;
         if (it.img) {
           const ir = it.img.naturalWidth / Math.max(1, it.img.naturalHeight);
           const cr = w / h;
           const bw = ir > cr ? h * ir : w;
           const bh = ir > cr ? h : w / ir;
-          const sc = 1.02 + Math.min(1.2, prog) * 0.08;
+          const sc = 1.02 + Math.min(1.2, prog) * 0.08 + punch;
           targetCtx.drawImage(it.img, (w - bw * sc) / 2, (h - bh * sc) / 2, bw * sc, bh * sc);
           const bs = targetCtx.createLinearGradient(0, h * 0.65, 0, h);
           bs.addColorStop(0, 'rgba(11,14,20,0)');
-          bs.addColorStop(1, 'rgba(11,14,20,0.6)');
+          bs.addColorStop(1, 'rgba(11,14,20,0.62)');
           targetCtx.fillStyle = bs;
           targetCtx.fillRect(0, h * 0.65, w, h * 0.35);
         } else {
@@ -1328,9 +1416,37 @@
             ctx.drawImage(currBuf, 0, 0);
             ctx.restore();
           }
+          // Anamorphic light-sweep flare during transition
+          ctx.save();
+          const sweepX = w * (-0.15 + smoothEase * 1.3);
+          const fl = ctx.createLinearGradient(sweepX - w * 0.14, 0, sweepX + w * 0.14, h * 0.35);
+          fl.addColorStop(0, 'rgba(229,72,77,0)');
+          fl.addColorStop(0.5, 'rgba(251,191,36,' + (0.24 * Math.sin(rawT * Math.PI)).toFixed(3) + ')');
+          fl.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = fl;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
         } else {
           drawItemTo(ctx, cur, prog);
         }
+
+        // Bottom audio-reactive spectrum bars
+        ctx.save();
+        const specN = w < h ? 16 : 24;
+        const specW = Math.min(w * 0.42, specN * 10);
+        const sGap = 4;
+        const sBarW = Math.max(2.5, (specW - (specN - 1) * sGap) / specN);
+        const sStart = (w - specW) / 2;
+        const sBaseY = h * 0.975;
+        const sMaxH = Math.max(12, Math.round(Math.min(w, h) * 0.025));
+        for (let bi = 0; bi < specN; bi++) {
+          const wave = 0.35 + 0.65 * Math.abs(Math.sin(elapsed * 9.5 + bi * 0.72));
+          const bh = Math.max(3, sMaxH * (hasVoice ? 0.75 : 0.45) * wave);
+          ctx.fillStyle = bi % 3 === 0 ? 'rgba(251,191,36,0.7)' : 'rgba(229,72,77,0.75)';
+          drawRoundedRectPathStatic(ctx, sStart + bi * (sBarW + sGap), sBaseY - bh, sBarW, bh, 2);
+          ctx.fill();
+        }
+        ctx.restore();
 
         // Corner scene badge
         ctx.save();
@@ -1360,33 +1476,54 @@
 
         // Subscribe CTA pada segmen terakhir
         if (idx === prepared.length - 1 && state.project.ctaText) {
+          ctx.save();
+          const ctaPulse = 1 + Math.sin(elapsed * 5.2) * 0.024;
           const fs = Math.max(16, Math.round(Math.min(w, h) * 0.03));
-          ctx.fillStyle = 'rgba(11,14,20,0.88)';
+          const cY = h * 0.12 + fs * 1.05;
+          ctx.translate(w / 2, cY);
+          ctx.scale(ctaPulse, ctaPulse);
+          ctx.translate(-w / 2, -cY);
+          ctx.fillStyle = 'rgba(11,14,20,0.9)';
           drawRoundedRectPathStatic(ctx, w * 0.08, h * 0.12, w * 0.84, fs * 2.1, 10);
           ctx.fill();
-          ctx.strokeStyle = '#E5484D';
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = Math.sin(elapsed * 5.2) > 0 ? '#E5484D' : '#FBBF24';
+          ctx.lineWidth = 2.5;
           ctx.stroke();
           ctx.fillStyle = '#FFFFFF';
           ctx.font = '600 ' + fs + 'px sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText('SUBSCRIBE · ' + state.project.ctaText, w / 2, h * 0.12 + fs * 1.35);
+          ctx.restore();
         }
 
-        // Karaoke word-by-word captions synced to audio timing
+        // Karaoke word-by-word captions synced to audio timing (holds on previous word during breath pauses)
         if (cur.scene.narration && subAlpha > 0.02) {
           const wt = cur.wordTimings || [];
           const allW = wt.length ? wt.map(function (t) { return t.word; }) : cur.scene.narration.trim().split(/\s+/);
           let activeIdx = 0;
           let activeProg = 0.5;
+          let preSpeech = false;
+          let gapHold = false;
           if (wt.length) {
-            activeIdx = wt.length - 1;
-            for (let wi = 0; wi < wt.length; wi++) {
-              if (scElapsed < wt[wi].endSec || wi === wt.length - 1) {
-                activeIdx = wi;
-                activeProg = Math.max(0, Math.min(1, (scElapsed - wt[wi].startSec) / Math.max(0.08, wt[wi].endSec - wt[wi].startSec)));
-                break;
+            const tol = 0.025;
+            if (scElapsed < wt[0].startSec - tol) {
+              activeIdx = 0;
+              activeProg = 0;
+              preSpeech = true;
+            } else {
+              activeIdx = wt.length - 1;
+              for (let wi = 0; wi < wt.length; wi++) {
+                if (scElapsed < wt[wi].startSec - tol) {
+                  activeIdx = Math.max(0, wi - 1);
+                  gapHold = true;
+                  break;
+                }
+                if (scElapsed <= wt[wi].endSec || wi === wt.length - 1) {
+                  activeIdx = wi;
+                  break;
+                }
               }
+              activeProg = gapHold ? 1 : Math.max(0, Math.min(1, (scElapsed - wt[activeIdx].startSec) / Math.max(0.08, wt[activeIdx].endSec - wt[activeIdx].startSec)));
             }
           } else {
             activeIdx = Math.min(allW.length - 1, Math.floor(prog * allW.length));
@@ -1406,7 +1543,7 @@
           let curLW = 0;
           cWords.forEach(function (word, li) {
             const gIdx = cStart + li;
-            const st = gIdx < activeIdx ? 'spoken' : gIdx === activeIdx ? 'active' : 'upcoming';
+            const st = gIdx < activeIdx ? 'spoken' : gIdx === activeIdx ? (preSpeech ? 'upcoming' : gapHold ? 'spoken' : 'active') : 'upcoming';
             const ww = ctx.measureText(word).width;
             if (curLine.length && curLW + spW + ww > maxLineW) {
               lines.push(curLine);
@@ -1630,13 +1767,16 @@
         const sc = state.project.scenes[i];
         if (!sc.narration) continue;
         let audioBlob = null;
-        if (state.config.ttsProvider === 'elevenlabs' || (state.config.elevenLabsApiKey && state.config.ttsProvider !== 'webspeech' && !state.config.geminiApiKey)) {
+        if (state.config.ttsProvider === 'elevenlabs' && state.config.elevenLabsApiKey) {
           audioBlob = await tryElevenLabsTtsStatic(sc.narration);
         }
-        if (!audioBlob && state.config.geminiApiKey.trim() && state.config.ttsProvider !== 'webspeech') {
+        if (!audioBlob) {
+          audioBlob = await tryBackendTtsStatic(sc.narration);
+        }
+        if (!audioBlob && state.config.geminiApiKey.trim()) {
           audioBlob = await tryFreeGeminiTts(sc.narration);
         }
-        if (!audioBlob && state.config.elevenLabsApiKey && state.config.ttsProvider !== 'webspeech') {
+        if (!audioBlob && state.config.elevenLabsApiKey) {
           audioBlob = await tryElevenLabsTtsStatic(sc.narration);
         }
         if (audioBlob) {
@@ -1723,7 +1863,11 @@
       void saveRenderToVaultStatic(state.project.id, state.renderResult);
 
       setStepBadge('render', 'done');
-      showNotice('success', 'Selesai! Pilih Simpan ke Perangkat atau Langsung Push ke YouTube.');
+      if (state.renderResult && state.renderResult.hasBakedVoice === false) {
+        showNotice('warning', 'Video selesai dirender dengan musik latar & subtitle, namun suara berbicara belum tertanam. Masukkan Gemini/ElevenLabs Key di Settings atau unggah audio di Tahap 2 agar file unduhan bersuara.');
+      } else {
+        showNotice('success', 'Selesai! Video lengkap dengan suara narasi, efek visual & subtitle siap disimpan atau di-push ke YouTube.');
+      }
       setView('export');
     } catch (err) {
       showNotice('error', err && err.message ? err.message : 'Autopilot gagal.');
@@ -1816,7 +1960,9 @@
     vid.muted = false;
     vid.volume = 1;
 
-    const hasBaked = state.project.scenes.some(function (s) { return Boolean(s.audioDataUrl); });
+    const hasBaked = (state.renderResult && typeof state.renderResult.hasBakedVoice === 'boolean')
+      ? state.renderResult.hasBakedVoice
+      : state.project.scenes.some(function (s) { return Boolean(s.audioDataUrl); });
     const bar = $('export-speaker-bar');
     const statusEl = $('export-speaker-status');
     const toggleBtn = $('btn-toggle-speaker');
@@ -1824,13 +1970,13 @@
       bar.classList.remove('hidden');
       bar.classList.add('flex');
       if (hasBaked) {
-        statusEl.textContent = 'Audio narasi & BGM tertanam langsung di video.';
+        statusEl.textContent = 'Audio narasi & BGM tertanam langsung di file video.';
         toggleBtn.classList.add('hidden');
       } else {
         toggleBtn.classList.remove('hidden');
         statusEl.textContent = state.speakerEnabled
-          ? 'Speaker narasi otomatis berbunyi saat video diputar.'
-          : 'Speaker narasi dibisukan (hanya musik latar).';
+          ? 'Speaker browser aktif saat pratinjau (file unduhan belum berisi suara orang — isi Gemini/ElevenLabs Key di Settings atau unggah audio di Tahap 2).'
+          : 'Speaker narasi dibisukan (file unduhan hanya musik latar).';
         toggleBtn.textContent = state.speakerEnabled ? 'Speaker Aktif' : 'Nyalakan Speaker';
         toggleBtn.onclick = function () {
           state.speakerEnabled = !state.speakerEnabled;
@@ -2704,6 +2850,138 @@
       renderExportView();
     };
     $('btn-push-youtube').onclick = pushToYouTube;
+
+    const STATIC_VOICE_SAMPLES = {
+      id: 'Selamat datang di studio video AI. Pratinjau suara multi-bahasa real-time siap diuji.',
+      en: 'Welcome to the AI video studio. This real-time multilingual voice preview sounds crisp and natural.',
+      ar: 'مرحباً بكم في استوديو الفيديو الذكي. هذه معاينة مباشرة للصوت بجودة واضحة.',
+      ja: 'AIビデオスタジオへようこそ。リアルタイム音声プレビューで自然な発音を確認できます。',
+      ko: 'AI 비디오 스튜디오에 오신 것을 환영합니다. 실시간 음성 미리듣기로 톤을 바로 확인해 보세요.',
+      zh: '欢迎来到智能视频工作室。通过实时语音试听，您可以立即确认清晰自然的旁白效果。',
+      es: 'Bienvenido al estudio de video con IA. Esta vista previa en tiempo real muestra la claridad de la voz.',
+    };
+
+    function populateStaticWebVoices() {
+      if (!('speechSynthesis' in window) || !$('select-voice')) return;
+      const list = window.speechSynthesis.getVoices() || [];
+      state.voices = list;
+      const sel = $('select-voice');
+      sel.innerHTML = list.length
+        ? list.map(function (v) {
+            return '<option value="' + escapeHtml(v.voiceURI) + '">' + escapeHtml(v.name + ' (' + v.lang + ')') + '</option>';
+          }).join('')
+        : '<option value="">Suara default sistem</option>';
+      if (!state.voiceURI && list[0]) state.voiceURI = list[0].voiceURI;
+      if (state.voiceURI) sel.value = state.voiceURI;
+    }
+
+    function stopStaticPreview() {
+      if (state.previewAudio) {
+        try { state.previewAudio.pause(); } catch {}
+        state.previewAudio = null;
+      }
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      if ($('btn-stop-speech')) $('btn-stop-speech').classList.add('hidden');
+      if ($('preview-voice-status')) $('preview-voice-status').textContent = 'Pratinjau dihentikan.';
+    }
+
+    populateStaticWebVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = populateStaticWebVoices;
+    }
+    if ($('select-gemini-voice')) {
+      $('select-gemini-voice').value = state.geminiVoice;
+      $('select-gemini-voice').onchange = function (e) { state.geminiVoice = e.target.value || 'Kore'; };
+    }
+    if ($('select-eleven-voice')) {
+      $('select-eleven-voice').value = state.elevenLabsVoiceId;
+      $('select-eleven-voice').onchange = function (e) { state.elevenLabsVoiceId = e.target.value; };
+    }
+    if ($('select-voice')) {
+      $('select-voice').onchange = function (e) { state.voiceURI = e.target.value; };
+    }
+    if ($('range-rate')) {
+      $('range-rate').oninput = function (e) {
+        state.rate = Number(e.target.value) || 1;
+        if ($('label-rate')) $('label-rate').textContent = state.rate.toFixed(2) + 'x';
+      };
+    }
+    if ($('preview-voice-text') && !$('preview-voice-text').value) {
+      $('preview-voice-text').value = STATIC_VOICE_SAMPLES.id;
+    }
+    document.querySelectorAll('[data-voice-sample]').forEach(function (btn) {
+      btn.onclick = function () {
+        const code = btn.getAttribute('data-voice-sample') || 'id';
+        if ($('preview-voice-text')) $('preview-voice-text').value = STATIC_VOICE_SAMPLES[code] || STATIC_VOICE_SAMPLES.id;
+      };
+    });
+    if ($('btn-preview-voice-realtime')) {
+      $('btn-preview-voice-realtime').onclick = async function () {
+        stopStaticPreview();
+        const txt = (($('preview-voice-text') && $('preview-voice-text').value) || '').trim();
+        if (!txt) return showNotice('warning', 'Masukkan teks pratinjau suara terlebih dahulu.');
+        const statusEl = $('preview-voice-status');
+        if ($('btn-stop-speech')) $('btn-stop-speech').classList.remove('hidden');
+        try {
+          let blob = null;
+          let label = '';
+          if (state.config.ttsProvider === 'elevenlabs' && state.config.elevenLabsApiKey) {
+            if (statusEl) statusEl.textContent = 'Menyiapkan pratinjau ElevenLabs...';
+            blob = await tryElevenLabsTtsStatic(txt.slice(0, 240), state.elevenLabsVoiceId);
+            label = 'ElevenLabs Studio';
+          } else if (state.config.geminiApiKey) {
+            if (statusEl) statusEl.textContent = 'Menyiapkan pratinjau Gemini AI (' + state.geminiVoice + ')...';
+            blob = await tryFreeGeminiTts(txt.slice(0, 240), state.geminiVoice);
+            label = 'Gemini AI (' + state.geminiVoice + ')';
+          }
+          if (blob) {
+            const url = URL.createObjectURL(blob);
+            const aud = new Audio(url);
+            state.previewAudio = aud;
+            aud.onended = function () {
+              URL.revokeObjectURL(url);
+              if (statusEl) statusEl.textContent = 'Pratinjau selesai (' + label + ').';
+              if ($('btn-stop-speech')) $('btn-stop-speech').classList.add('hidden');
+            };
+            if (statusEl) statusEl.textContent = 'Memutar real-time: ' + label;
+            await aud.play();
+            return;
+          }
+          if ('speechSynthesis' in window) {
+            const u = new SpeechSynthesisUtterance(txt);
+            const match = state.voices.find(function (v) { return v.voiceURI === state.voiceURI; });
+            if (match) u.voice = match;
+            u.rate = state.rate || 1;
+            u.onend = function () {
+              if (statusEl) statusEl.textContent = 'Pratinjau selesai (Web Speech).';
+              if ($('btn-stop-speech')) $('btn-stop-speech').classList.add('hidden');
+            };
+            if (statusEl) statusEl.textContent = 'Memutar real-time: Web Speech Browser';
+            window.speechSynthesis.speak(u);
+          }
+        } catch {
+          if (statusEl) statusEl.textContent = 'Gagal memutar pratinjau suara.';
+        }
+      };
+    }
+    if ($('btn-preview-all-speech')) {
+      $('btn-preview-all-speech').onclick = function () {
+        stopStaticPreview();
+        if (!('speechSynthesis' in window) || !state.project.scenes.length) return;
+        if ($('btn-stop-speech')) $('btn-stop-speech').classList.remove('hidden');
+        state.project.scenes.forEach(function (sc) {
+          if (!sc.narration || !sc.narration.trim()) return;
+          const u = new SpeechSynthesisUtterance(sc.narration);
+          const match = state.voices.find(function (v) { return v.voiceURI === state.voiceURI; });
+          if (match) u.voice = match;
+          u.rate = state.rate || 1;
+          window.speechSynthesis.speak(u);
+        });
+      };
+    }
+    if ($('btn-stop-speech')) {
+      $('btn-stop-speech').onclick = stopStaticPreview;
+    }
 
     renderAuthGate();
     updateHeaderYouTubeStatus();

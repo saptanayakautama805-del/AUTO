@@ -39,14 +39,14 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
     fps: 30,
     resolution: '720p',
     enableKenBurns: true,
-    enableCrossfade: (project.transitionStyle || 'fade') !== 'none',
-    transitionStyle: project.transitionStyle || 'fade',
+    enableCrossfade: (project.transitionStyle || 'auto') !== 'none',
+    transitionStyle: project.transitionStyle || 'auto',
     transitionDurationSec: project.transitionDurationSec ?? 0.6,
     showSubtitles: true,
     subtitlePosition: project.aspectRatio === '9:16' ? 'center' : 'bottom',
     subtitleFontSize: project.aspectRatio === '9:16' ? 'lg' : 'md',
     subtitleStyle: project.subtitleStyle || 'karaoke-pill',
-    colorGrade: project.colorGrade || 'natural',
+    colorGrade: project.colorGrade || 'vivid-shorts',
     channelWatermark: project.channelWatermark || '',
     showChapterIntro: true,
     showHookBanner: true,
@@ -57,7 +57,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
   });
 
   useEffect(() => {
-    const style = project.transitionStyle || 'fade';
+    const style = project.transitionStyle || 'auto';
     const dur = project.transitionDurationSec ?? 0.6;
     setOptions((prev) => ({
       ...prev,
@@ -65,7 +65,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
       transitionDurationSec: dur,
       enableCrossfade: style !== 'none',
       subtitleStyle: project.subtitleStyle || prev.subtitleStyle || 'karaoke-pill',
-      colorGrade: project.colorGrade || prev.colorGrade || 'natural',
+      colorGrade: project.colorGrade || prev.colorGrade || 'vivid-shorts',
       channelWatermark: project.channelWatermark ?? prev.channelWatermark ?? '',
     }));
   }, [
@@ -164,6 +164,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               index: targetIdx,
               language: project.language,
               geminiApiKey: config.geminiApiKey,
+              geminiVoice: voiceSettings?.geminiVoice,
               ttsProvider: config.ttsProvider,
               externalTtsApiKey: config.externalTtsApiKey,
               elevenLabsApiKey: config.elevenLabsApiKey,
@@ -175,6 +176,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               elevenLabsStyle: voiceSettings?.elevenLabsStyle,
               rate: voiceSettings?.rate,
               pitch: voiceSettings?.pitch,
+              requireBakeableAudio: true,
             });
           } catch {
             // Keep silent fallback if network unavailable
@@ -217,10 +219,17 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
         URL.revokeObjectURL(renderResult.url);
       }
       onSetRenderResult(result);
-      onNotify(
-        'success',
-        `Render selesai (${Math.round(result.durationSec)}s · ${(result.sizeBytes / (1024 * 1024)).toFixed(2)} MB).`
-      );
+      if (result.hasBakedVoice === false) {
+        onNotify(
+          'warning',
+          `Render selesai (${Math.round(result.durationSec)}s), tetapi file video belum berisi suara narator (hanya BGM + subtitle). Aktifkan suara di Tahap 2 atau isi Gemini/ElevenLabs Key agar file unduhan bersuara.`
+        );
+      } else {
+        onNotify(
+          'success',
+          `Render selesai (${Math.round(result.durationSec)}s · ${(result.sizeBytes / (1024 * 1024)).toFixed(2)} MB) dengan suara narasi & efek visual tertanam.`
+        );
+      }
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Proses render gagal.');
     } finally {
@@ -574,38 +583,45 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
           </div>
 
           {!isRendering && renderResult && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
-              <span className="text-[#9AA4B2]">
-                {hasBakedVoice
-                  ? speakerEnabled
-                    ? 'Audio narasi & BGM tertanam langsung di dalam video.'
-                    : 'Video sedang di-mute.'
-                  : isSpeaking
-                  ? 'Speaker browser sedang membacakan narasi...'
-                  : speakerEnabled
-                  ? 'Speaker narasi sinkron aktif otomatis saat video diputar.'
-                  : 'Speaker narasi dibisukan.'}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={playWithSpeaker}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#E5484D] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  Putar + Speaker
-                </button>
-                {(hasBakedVoice || speechSupported) && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
+                <span className="text-[#9AA4B2]">
+                  {(renderResult.hasBakedVoice ?? hasBakedVoice)
+                    ? speakerEnabled
+                      ? 'Audio narasi & BGM tertanam langsung di dalam file video.'
+                      : 'Video sedang di-mute.'
+                    : isSpeaking
+                    ? 'Speaker browser sedang membacakan narasi...'
+                    : speakerEnabled
+                    ? 'Speaker narasi browser aktif saat pratinjau (file unduhan belum berisi suara orang).'
+                    : 'Speaker narasi dibisukan.'}
+                </span>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={toggleSpeaker}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                    onClick={playWithSpeaker}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#E5484D] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap"
                   >
-                    {speakerEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> : <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />}
-                    {speakerEnabled ? 'Speaker Aktif' : 'Aktifkan Speaker'}
+                    <Play className="h-3.5 w-3.5" />
+                    Putar + Speaker
                   </button>
-                )}
+                  {((renderResult.hasBakedVoice ?? hasBakedVoice) || speechSupported) && (
+                    <button
+                      type="button"
+                      onClick={toggleSpeaker}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                    >
+                      {speakerEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> : <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />}
+                      {speakerEnabled ? 'Speaker Aktif' : 'Aktifkan Speaker'}
+                    </button>
+                  )}
+                </div>
               </div>
+              {renderResult.hasBakedVoice === false && (
+                <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-[11px] text-amber-200">
+                  Catatan unduhan: video ini belum memiliki trek suara narator tertanam. Pastikan segmen memiliki audio AI / rekaman mic di Tahap 2 lalu render ulang agar suara berbicara ikut terunduh.
+                </p>
+              )}
             </div>
           )}
 

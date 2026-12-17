@@ -18,16 +18,21 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-react';
-import { tryGeminiFreeTts } from '../services/geminiClient';
+import {
+  GEMINI_TTS_VOICES,
+  tryGeminiFreeTts,
+} from '../services/geminiClient';
 import {
   defaultEdgeVoiceForLanguage,
   EDGE_TTS_VOICES,
   ELEVENLABS_MODELS,
   ELEVENLABS_VOICES,
   fetchElevenLabsAccountInfo,
+  MULTILINGUAL_PREVIEW_SAMPLES,
   synthesizeWithEdgeTts,
   synthesizeWithElevenLabs,
   TtsVoiceOption,
+  VoiceLanguageGroup,
 } from '../services/ttsClient';
 import { createVoiceMasteringChain } from '../services/videoRenderer';
 import {
@@ -63,6 +68,69 @@ const AUDIO_SOURCE_LABELS: Record<NonNullable<SceneSegment['audioSource']>, stri
   uploaded: 'Upload Audio',
 };
 
+type WebSpeechLangGroup = 'all' | 'id' | 'en' | 'ar' | 'asia' | 'other';
+
+const EDGE_LANG_FILTERS: Array<{ id: VoiceLanguageGroup; label: string }> = [
+  { id: 'all', label: 'Semua Bahasa' },
+  { id: 'id', label: 'Indonesia' },
+  { id: 'en', label: 'English' },
+  { id: 'ar', label: 'Arab' },
+  { id: 'asia', label: 'Asia (MY/JP/KR/ZH)' },
+  { id: 'eu', label: 'Eropa & Global' },
+];
+
+const WEBSPEECH_LANG_FILTERS: Array<{ id: WebSpeechLangGroup; label: string }> = [
+  { id: 'all', label: 'Semua' },
+  { id: 'id', label: 'Indonesia' },
+  { id: 'en', label: 'English' },
+  { id: 'ar', label: 'Arab' },
+  { id: 'asia', label: 'Asia' },
+  { id: 'other', label: 'Lainnya' },
+];
+
+function classifyWebSpeechLang(lang: string): Exclude<WebSpeechLangGroup, 'all'> {
+  const l = lang.toLowerCase();
+  if (l.startsWith('id')) return 'id';
+  if (l.startsWith('en')) return 'en';
+  if (l.startsWith('ar')) return 'ar';
+  if (
+    l.startsWith('ms') ||
+    l.startsWith('ja') ||
+    l.startsWith('ko') ||
+    l.startsWith('zh') ||
+    l.startsWith('th') ||
+    l.startsWith('hi') ||
+    l.startsWith('vi')
+  ) {
+    return 'asia';
+  }
+  return 'other';
+}
+
+function findEdgeVoiceForSampleCode(code: string): string | undefined {
+  const map: Record<string, string> = {
+    id: 'id-ID-GadisNeural',
+    en: 'en-US-AvaMultilingualNeural',
+    ar: 'ar-SA-ZariyahNeural',
+    ms: 'ms-MY-YasminNeural',
+    ja: 'ja-JP-NanamiNeural',
+    ko: 'ko-KR-SunHiNeural',
+    zh: 'zh-CN-XiaoxiaoNeural',
+    es: 'es-ES-ElviraNeural',
+    fr: 'fr-FR-DeniseNeural',
+    de: 'de-DE-KatjaNeural',
+  };
+  return map[code];
+}
+
+function sampleForEdgeVoice(voiceId: string): (typeof MULTILINGUAL_PREVIEW_SAMPLES)[number] {
+  const prefix = voiceId.split('-')[0]?.toLowerCase() || 'id';
+  return (
+    MULTILINGUAL_PREVIEW_SAMPLES.find((s) => s.code === prefix) ||
+    MULTILINGUAL_PREVIEW_SAMPLES[0]
+  );
+}
+
 export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
   project,
   config,
@@ -92,32 +160,62 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
   const [activeEngine, setActiveEngine] = useState<VoiceEngineTab>(initialTab);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [edgeLangFilter, setEdgeLangFilter] = useState<VoiceLanguageGroup>('all');
+  const [webSpeechLangFilter, setWebSpeechLangFilter] = useState<WebSpeechLangGroup>('all');
   const [elevenVoices, setElevenVoices] = useState<TtsVoiceOption[]>(ELEVENLABS_VOICES);
   const [elevenQuotaInfo, setElevenQuotaInfo] = useState<string>('');
   const [isSyncingEleven, setIsSyncingEleven] = useState(false);
-  const [isTestingElevenSample, setIsTestingElevenSample] = useState(false);
   const [showElevenKey, setShowElevenKey] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [speakingSceneId, setSpeakingSceneId] = useState<string | null>(null);
   const [isPreviewingAll, setIsPreviewingAll] = useState(false);
   const [recordingSceneId, setRecordingSceneId] = useState<string | null>(null);
   const [synthesizingSceneId, setSynthesizingSceneId] = useState<string | null>(null);
+  const [previewingSceneId, setPreviewingSceneId] = useState<string | null>(null);
   const [isGeneratingAllVoice, setIsGeneratingAllVoice] = useState(false);
   const [batchProgressText, setBatchProgressText] = useState('');
   const [isPreviewingFx, setIsPreviewingFx] = useState(false);
 
+  // Real-time multilingual audition studio state
+  const [previewText, setPreviewText] = useState<string>(() => {
+    const firstScene = project.scenes[0]?.narration?.trim();
+    if (firstScene) return firstScene.slice(0, 180);
+    return project.language === 'English'
+      ? MULTILINGUAL_PREVIEW_SAMPLES[1].text
+      : MULTILINGUAL_PREVIEW_SAMPLES[0].text;
+  });
+  const [applyFxInPreview, setApplyFxInPreview] = useState(true);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const [isPlayingPreview, setIsPlayingPreview] = useState(false);
+  const [previewStatusLabel, setPreviewStatusLabel] = useState<string>('');
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
   const previewAllAbortRef = useRef(false);
-  const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
   const fxAudioCtxRef = useRef<AudioContext | null>(null);
+  const previewAudioCtxRef = useRef<AudioContext | null>(null);
+  const previewSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const previewRafRef = useRef<number | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewAbortControllerRef = useRef<AbortController | null>(null);
 
+  const selectedGeminiVoice = voiceSettings.geminiVoice || GEMINI_TTS_VOICES[0].id;
   const selectedEdgeVoice = voiceSettings.edgeVoice || defaultEdgeVoiceForLanguage(project.language);
   const selectedElevenVoice = voiceSettings.elevenLabsVoiceId || elevenVoices[0]?.id || ELEVENLABS_VOICES[0].id;
   const effectiveElevenKey = (config.elevenLabsApiKey || (config.ttsProvider === 'elevenlabs' ? config.externalTtsApiKey : '')).trim();
   const elevenStability = voiceSettings.elevenLabsStability ?? 0.45;
   const elevenSimilarity = voiceSettings.elevenLabsSimilarity ?? 0.78;
   const elevenStyle = voiceSettings.elevenLabsStyle ?? 0.32;
+
+  const filteredEdgeVoices =
+    edgeLangFilter === 'all'
+      ? EDGE_TTS_VOICES
+      : EDGE_TTS_VOICES.filter((v) => v.langGroup === edgeLangFilter);
+
+  const filteredWebSpeechVoices =
+    webSpeechLangFilter === 'all'
+      ? voices
+      : voices.filter((v) => classifyWebSpeechLang(v.lang) === webSpeechLangFilter);
 
   const reverbPreset: ReverbPreset = voiceSettings.reverbPreset || 'none';
   const reverbMix = voiceSettings.reverbMix ?? (reverbPreset === 'none' ? 0 : 0.22);
@@ -147,6 +245,13 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     return () => {
       window.speechSynthesis.onvoiceschanged = null;
       window.speechSynthesis.cancel();
+      if (previewRafRef.current !== null) {
+        cancelAnimationFrame(previewRafRef.current);
+      }
+      previewAbortControllerRef.current?.abort();
+      if (previewAudioCtxRef.current && previewAudioCtxRef.current.state !== 'closed') {
+        void previewAudioCtxRef.current.close().catch(() => undefined);
+      }
       if (fxAudioCtxRef.current && fxAudioCtxRef.current.state !== 'closed') {
         void fxAudioCtxRef.current.close().catch(() => undefined);
       }
@@ -211,7 +316,277 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
     }
   };
 
+  const drawIdleSpectrum = () => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const { width, height } = canvas;
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    const bars = 42;
+    const gap = width / bars;
+    for (let i = 0; i < bars; i++) {
+      ctx.fillRect(i * gap + 1, height / 2 - 1, Math.max(2, gap - 3), 2);
+    }
+  };
+
+  useEffect(() => {
+    if (!isPlayingPreview) {
+      drawIdleSpectrum();
+    }
+  }, [isPlayingPreview, activeEngine]);
+
+  const stopRealtimePreview = () => {
+    previewAbortControllerRef.current?.abort();
+    previewAbortControllerRef.current = null;
+    if (previewRafRef.current !== null) {
+      cancelAnimationFrame(previewRafRef.current);
+      previewRafRef.current = null;
+    }
+    try {
+      previewSourceRef.current?.stop();
+    } catch {
+      // Ignore already stopped
+    }
+    previewSourceRef.current = null;
+    if (previewAudioCtxRef.current && previewAudioCtxRef.current.state !== 'closed') {
+      void previewAudioCtxRef.current.close().catch(() => undefined);
+    }
+    previewAudioCtxRef.current = null;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsLoadingPreview(false);
+    setIsPlayingPreview(false);
+    setPreviewingSceneId(null);
+    setSpeakingSceneId(null);
+    drawIdleSpectrum();
+  };
+
+  const playBlobWithLiveSpectrum = async (blob: Blob, statusText: string) => {
+    const ctx = new AudioContext();
+    previewAudioCtxRef.current = ctx;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const arr = await blob.arrayBuffer();
+    const audioBuffer = await ctx.decodeAudioData(arr);
+
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.78;
+    analyser.connect(ctx.destination);
+
+    const src = ctx.createBufferSource();
+    src.buffer = audioBuffer;
+    previewSourceRef.current = src;
+
+    let chainDisconnect: (() => void) | null = null;
+    if (applyFxInPreview) {
+      const chain = createVoiceMasteringChain(ctx, analyser, {
+        voiceEqPreset,
+        reverbPreset,
+        reverbMix,
+        outputGain: 1.15,
+      });
+      chainDisconnect = chain.disconnect;
+      src.connect(chain.input);
+    } else {
+      src.connect(analyser);
+    }
+
+    setIsPlayingPreview(true);
+    setPreviewStatusLabel(statusText);
+
+    const freqData = new Uint8Array(analyser.frequencyBinCount);
+    const renderMeter = () => {
+      const canvas = previewCanvasRef.current;
+      if (canvas && previewAudioCtxRef.current === ctx) {
+        const c2d = canvas.getContext('2d');
+        if (c2d) {
+          analyser.getByteFrequencyData(freqData);
+          const { width, height } = canvas;
+          c2d.clearRect(0, 0, width, height);
+          const bars = 42;
+          const step = Math.max(1, Math.floor(freqData.length / bars));
+          const gap = width / bars;
+          for (let i = 0; i < bars; i++) {
+            const val = freqData[Math.min(freqData.length - 1, i * step)] / 255;
+            const barH = Math.max(3, val * (height - 6));
+            c2d.fillStyle = val > 0.55 ? '#F2555A' : val > 0.2 ? '#E5484D' : 'rgba(229, 72, 77, 0.45)';
+            c2d.fillRect(i * gap + 1, (height - barH) / 2, Math.max(2, gap - 3), barH);
+          }
+        }
+      }
+      if (previewAudioCtxRef.current === ctx) {
+        previewRafRef.current = requestAnimationFrame(renderMeter);
+      }
+    };
+    previewRafRef.current = requestAnimationFrame(renderMeter);
+
+    src.onended = () => {
+      chainDisconnect?.();
+      if (previewRafRef.current !== null) {
+        cancelAnimationFrame(previewRafRef.current);
+        previewRafRef.current = null;
+      }
+      if (previewAudioCtxRef.current === ctx) {
+        previewAudioCtxRef.current = null;
+        void ctx.close().catch(() => undefined);
+        setIsPlayingPreview(false);
+        setPreviewingSceneId(null);
+        drawIdleSpectrum();
+      }
+    };
+
+    src.start();
+  };
+
+  const playRealtimePreview = async (
+    customText?: string,
+    targetSceneId?: string,
+    existingAudioUrl?: string
+  ) => {
+    if (isPlayingPreview || isLoadingPreview) {
+      stopRealtimePreview();
+      if (!targetSceneId || previewingSceneId === targetSceneId) return;
+    }
+
+    const textToSpeak = (customText ?? previewText).trim();
+    if (!textToSpeak && !existingAudioUrl) {
+      onNotify('warning', 'Masukkan teks pratinjau suara terlebih dahulu.');
+      return;
+    }
+
+    if (targetSceneId) setPreviewingSceneId(targetSceneId);
+
+    // If previewing a scene that already has generated/uploaded audio, play it directly through live FX + spectrum
+    if (existingAudioUrl && existingAudioUrl !== 'clip-baked-audio') {
+      setIsLoadingPreview(true);
+      try {
+        const res = await fetch(existingAudioUrl);
+        const blob = await res.blob();
+        setIsLoadingPreview(false);
+        await playBlobWithLiveSpectrum(
+          blob,
+          `Audio Terpasang${applyFxInPreview ? ' · EQ & Reverb Aktif' : ' · Suara Asli'}`
+        );
+      } catch {
+        setIsLoadingPreview(false);
+        setPreviewingSceneId(null);
+        onNotify('warning', 'Gagal memutar pratinjau audio adegan.');
+      }
+      return;
+    }
+
+    if (activeEngine === 'webspeech') {
+      if (!('speechSynthesis' in window)) {
+        onNotify('warning', 'Browser tidak mendukung Web Speech API.');
+        setPreviewingSceneId(null);
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(textToSpeak);
+      const chosen = voices.find((v) => v.voiceURI === voiceSettings.voiceURI);
+      if (chosen) u.voice = chosen;
+      u.rate = voiceSettings.rate;
+      u.pitch = voiceSettings.pitch;
+      setIsPlayingPreview(true);
+      setPreviewStatusLabel(`Web Speech · ${chosen ? `${chosen.name} (${chosen.lang})` : 'Sistem Default'}`);
+
+      let phase = 0;
+      const animateWebSpeechWave = () => {
+        const canvas = previewCanvasRef.current;
+        if (canvas) {
+          const c2d = canvas.getContext('2d');
+          if (c2d) {
+            const { width, height } = canvas;
+            c2d.clearRect(0, 0, width, height);
+            const bars = 42;
+            const gap = width / bars;
+            phase += 0.22;
+            for (let i = 0; i < bars; i++) {
+              const wave = Math.abs(Math.sin(phase + i * 0.42)) * Math.abs(Math.cos(phase * 0.5 + i * 0.15));
+              const barH = Math.max(4, wave * (height - 8));
+              c2d.fillStyle = '#E5484D';
+              c2d.fillRect(i * gap + 1, (height - barH) / 2, Math.max(2, gap - 3), barH);
+            }
+          }
+        }
+        previewRafRef.current = requestAnimationFrame(animateWebSpeechWave);
+      };
+      previewRafRef.current = requestAnimationFrame(animateWebSpeechWave);
+
+      u.onend = () => stopRealtimePreview();
+      u.onerror = () => stopRealtimePreview();
+      window.speechSynthesis.speak(u);
+      return;
+    }
+
+    const abortController = new AbortController();
+    previewAbortControllerRef.current = abortController;
+    setIsLoadingPreview(true);
+    try {
+      let blob: Blob | null = null;
+      let label = '';
+
+      if (activeEngine === 'gemini-tts') {
+        if (!config.geminiApiKey.trim()) {
+          throw new Error('Masukkan Gemini API Key terlebih dahulu untuk pratinjau suara Gemini AI TTS.');
+        }
+        blob = await tryGeminiFreeTts({
+          apiKey: config.geminiApiKey,
+          text: textToSpeak.slice(0, 260),
+          voiceName: selectedGeminiVoice,
+        });
+        if (!blob) {
+          throw new Error('Gemini TTS sedang sibuk atau limit kuota tercapai.');
+        }
+        label = `Gemini AI (${selectedGeminiVoice})${applyFxInPreview ? ' · FX Studio' : ''}`;
+      } else if (activeEngine === 'elevenlabs') {
+        if (!effectiveElevenKey) {
+          throw new Error('Masukkan ElevenLabs API Key terlebih dahulu untuk pratinjau suara.');
+        }
+        const res = await synthesizeWithElevenLabs({
+          text: textToSpeak.slice(0, 260),
+          voiceId: selectedElevenVoice,
+          apiKey: effectiveElevenKey,
+          modelId: config.elevenLabsModel,
+          stability: elevenStability,
+          similarityBoost: elevenSimilarity,
+          style: elevenStyle,
+        });
+        blob = res.blob;
+        const vName = elevenVoices.find((v) => v.id === selectedElevenVoice)?.label.split('—')[0]?.trim() || 'ElevenLabs';
+        label = `ElevenLabs (${vName})${applyFxInPreview ? ' · FX Studio' : ''}`;
+      } else {
+        const res = await synthesizeWithEdgeTts({
+          text: textToSpeak.slice(0, 260),
+          language: project.language,
+          voice: selectedEdgeVoice,
+          rate: voiceSettings.rate,
+          pitch: voiceSettings.pitch,
+        });
+        blob = res.blob;
+        const vObj = EDGE_TTS_VOICES.find((v) => v.id === selectedEdgeVoice);
+        label = `${vObj ? vObj.label.split('(')[0].trim() : selectedEdgeVoice}${applyFxInPreview ? ' · FX Studio' : ''}`;
+      }
+
+      if (abortController.signal.aborted) return;
+      setIsLoadingPreview(false);
+      await playBlobWithLiveSpectrum(blob, label);
+    } catch (err) {
+      setIsLoadingPreview(false);
+      setPreviewingSceneId(null);
+      if (!abortController.signal.aborted) {
+        onNotify('error', err instanceof Error ? err.message : 'Gagal memutar pratinjau suara.');
+      }
+    }
+  };
+
   const handleSelectEngineTab = (tab: VoiceEngineTab) => {
+    stopRealtimePreview();
     setActiveEngine(tab);
     onUpdateConfig?.((prev) => ({
       ...prev,
@@ -221,33 +596,9 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
   const stopSpeech = () => {
     previewAllAbortRef.current = true;
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopRealtimePreview();
     setSpeakingSceneId(null);
     setIsPreviewingAll(false);
-  };
-
-  const speakSingleScene = (scene: SceneSegment) => {
-    if (!('speechSynthesis' in window)) {
-      onNotify('warning', 'Browser tidak mendukung Web Speech API. Gunakan Edge TTS, ElevenLabs, atau Rekam Mic.');
-      return;
-    }
-    if (!scene.narration.trim()) {
-      onNotify('warning', 'Narasi segmen ini masih kosong.');
-      return;
-    }
-
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(scene.narration);
-    const chosen = voices.find((v) => v.voiceURI === voiceSettings.voiceURI);
-    if (chosen) utterance.voice = chosen;
-    utterance.rate = voiceSettings.rate;
-    utterance.pitch = voiceSettings.pitch;
-    utterance.onstart = () => setSpeakingSceneId(scene.id);
-    utterance.onend = () => setSpeakingSceneId(null);
-    utterance.onerror = () => setSpeakingSceneId(null);
-    window.speechSynthesis.speak(utterance);
   };
 
   const handlePreviewAll = async () => {
@@ -386,6 +737,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       const wavBlob = await tryGeminiFreeTts({
         apiKey: config.geminiApiKey,
         text: scene.narration,
+        voiceName: selectedGeminiVoice,
       });
       if (!wavBlob) {
         throw new Error('Gemini TTS sedang sibuk atau kuota Free Tier sementara tercapai.');
@@ -395,7 +747,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       return {
         ...scene,
         audioDataUrl: dataUrl,
-        audioFileName: `narasi-${idx + 1}-gemini.wav`,
+        audioFileName: `narasi-${idx + 1}-gemini-${selectedGeminiVoice.toLowerCase()}.wav`,
         audioDurationSec: dur,
         durationSec: Math.max(2, Math.ceil(dur)),
         audioSource: 'gemini-tts',
@@ -465,43 +817,6 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       onNotify('error', err instanceof Error ? err.message : 'Gagal memuat suara ElevenLabs.');
     } finally {
       setIsSyncingEleven(false);
-    }
-  };
-
-  const handleTestElevenSample = async () => {
-    if (!effectiveElevenKey) {
-      onNotify('warning', 'Masukkan ElevenLabs API Key terlebih dahulu.');
-      return;
-    }
-    setIsTestingElevenSample(true);
-    try {
-      const sampleText =
-        project.scenes[0]?.narration?.trim().slice(0, 140) ||
-        (project.language === 'English'
-          ? 'This is a live studio preview of ElevenLabs ultra-natural narration.'
-          : 'Ini adalah contoh suara narasi studio ElevenLabs yang jernih dan natural.');
-      const res = await synthesizeWithElevenLabs({
-        text: sampleText,
-        voiceId: selectedElevenVoice,
-        apiKey: effectiveElevenKey,
-        modelId: config.elevenLabsModel,
-        stability: elevenStability,
-        similarityBoost: elevenSimilarity,
-        style: elevenStyle,
-      });
-      const url = URL.createObjectURL(res.blob);
-      if (sampleAudioRef.current) {
-        sampleAudioRef.current.pause();
-      }
-      const audio = new Audio(url);
-      sampleAudioRef.current = audio;
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
-      onNotify('success', 'Memutar pratinjau suara ElevenLabs Studio.');
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal mengetes suara ElevenLabs.');
-    } finally {
-      setIsTestingElevenSample(false);
     }
   };
 
@@ -600,6 +915,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         const blob = await tryGeminiFreeTts({
           apiKey: config.geminiApiKey,
           text: scene.narration,
+          voiceName: selectedGeminiVoice,
         });
         if (!blob) {
           throw new Error('Gemini TTS sedang sibuk/kuota tercapai.');
@@ -814,9 +1130,29 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         {activeEngine === 'gemini-tts' && (
           <div className="space-y-4">
             <p className="text-xs text-[#9AA4B2] leading-relaxed">
-              Gemini AI TTS (<code className="font-mono-tabular">gemini-2.5-flash-preview-tts</code>) berjalan 100% langsung di browser maupun GitHub Pages menggunakan Gemini API Key gratis dari Google AI Studio — menghasilkan audio WAV jernih yang langsung tertanam ke file video tanpa server backend.
+              Gemini AI TTS (<code className="font-mono-tabular">gemini-2.5-flash-preview-tts</code>) mendukung 24+ bahasa (Indonesia, Inggris, Arab, Jepang, Korea, Mandarin, Eropa) dan berjalan 100% langsung di browser maupun GitHub Pages.
             </p>
             <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="gemini-voice-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
+                  Karakter Suara Gemini AI ({GEMINI_TTS_VOICES.length} Persona Multi-Bahasa)
+                </label>
+                <select
+                  id="gemini-voice-select"
+                  value={selectedGeminiVoice}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({ ...voiceSettings, geminiVoice: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
+                >
+                  {GEMINI_TTS_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label} · {v.tone}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label htmlFor="stage2-gemini-key" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
                   Gemini API Key (Gratis dari aistudio.google.com)
@@ -847,19 +1183,6 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   </button>
                 </div>
               </div>
-              <div className="flex items-end">
-                <div className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs text-[#9AA4B2]">
-                  {config.geminiApiKey.trim() ? (
-                    <span className="text-emerald-300 font-medium">
-                      Siap dipakai di GitHub Pages &amp; browser: audio narasi akan otomatis tertanam ke file video.
-                    </span>
-                  ) : (
-                    <span>
-                      Belum punya key? Masukkan API key gratis dari Google AI Studio di kolom samping atau gunakan tab ElevenLabs / Rekam Mic.
-                    </span>
-                  )}
-                </div>
-              </div>
             </div>
           </div>
         )}
@@ -867,7 +1190,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
         {activeEngine === 'edge-tts' && (
           <div className="space-y-4">
             <p className="text-xs text-[#9AA4B2]">
-              Microsoft Edge Neural TTS menghasilkan intonasi manusia yang ekspresif dalam Bahasa Indonesia &amp; Inggris tanpa perlu API key saat berjalan di server Node.js lokal.
+              Microsoft Edge Neural TTS menyediakan {EDGE_TTS_VOICES.length} suara manusia natural dalam Bahasa Indonesia, Inggris, Arab, Melayu, Jepang, Korea, Mandarin, Spanyol, Prancis, Jerman &amp; lainnya tanpa API key saat memakai server Node.js.
             </p>
             {isStaticHost && (
               <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">
@@ -890,20 +1213,58 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                 , Rekam Mic, atau Upload Audio.
               </div>
             )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs font-medium text-[#9AA4B2]">Filter Bahasa:</span>
+              {EDGE_LANG_FILTERS.map((grp) => (
+                <button
+                  key={grp.id}
+                  type="button"
+                  onClick={() => {
+                    setEdgeLangFilter(grp.id);
+                    if (grp.id !== 'all') {
+                      const matches = EDGE_TTS_VOICES.filter((v) => v.langGroup === grp.id);
+                      if (matches.length > 0 && !matches.some((v) => v.id === selectedEdgeVoice)) {
+                        onUpdateVoiceSettings({ ...voiceSettings, edgeVoice: matches[0].id });
+                        const matchedSample = sampleForEdgeVoice(matches[0].id);
+                        setPreviewText(matchedSample.text);
+                      }
+                    }
+                  }}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    edgeLangFilter === grp.id
+                      ? 'bg-[#E5484D]/20 text-white border border-[#E5484D]/50'
+                      : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                  }`}
+                >
+                  {grp.label}
+                </button>
+              ))}
+            </div>
+
             <div className="grid gap-4 md:grid-cols-3">
               <div>
                 <label htmlFor="edge-voice-select" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                  Karakter Suara Edge Neural
+                  Karakter Suara Edge Neural ({filteredEdgeVoices.length} suara)
                 </label>
                 <select
                   id="edge-voice-select"
-                  value={selectedEdgeVoice}
-                  onChange={(e) =>
-                    onUpdateVoiceSettings({ ...voiceSettings, edgeVoice: e.target.value })
+                  value={
+                    filteredEdgeVoices.some((v) => v.id === selectedEdgeVoice)
+                      ? selectedEdgeVoice
+                      : filteredEdgeVoices[0]?.id || selectedEdgeVoice
                   }
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    onUpdateVoiceSettings({ ...voiceSettings, edgeVoice: nextId });
+                    const nativeSample = sampleForEdgeVoice(nextId);
+                    if (nativeSample) {
+                      setPreviewText(nativeSample.text);
+                    }
+                  }}
                   className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
                 >
-                  {EDGE_TTS_VOICES.map((v) => (
+                  {filteredEdgeVoices.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.label}
                     </option>
@@ -956,36 +1317,21 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-[#9AA4B2] max-w-2xl">
-                ElevenLabs Multilingual v2 menghasilkan kualitas studio ultra-natural untuk Bahasa Indonesia &amp; Inggris. Key Anda tersimpan lokal di browser dan terpisah dari provider lain.
+                ElevenLabs Multilingual v2 mendukung 29 bahasa dengan kualitas studio ultra-natural (Indonesia, Inggris, Arab, Jepang, Korea, Mandarin, Eropa). Key tersimpan lokal di browser.
               </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isSyncingEleven || !effectiveElevenKey}
-                  onClick={handleSyncElevenLabsVoices}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap"
-                >
-                  {isSyncingEleven ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
-                  )}
-                  Sinkron Suara &amp; Kuota
-                </button>
-                <button
-                  type="button"
-                  disabled={isTestingElevenSample || !effectiveElevenKey}
-                  onClick={handleTestElevenSample}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/40 bg-[#E5484D]/15 px-3 py-1.5 text-xs font-medium text-white hover:bg-[#E5484D]/25 disabled:opacity-50 whitespace-nowrap"
-                >
-                  {isTestingElevenSample ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Volume2 className="h-3.5 w-3.5 text-[#E5484D]" />
-                  )}
-                  Tes Suara Studio
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={isSyncingEleven || !effectiveElevenKey}
+                onClick={handleSyncElevenLabsVoices}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {isSyncingEleven ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+                )}
+                Sinkron Suara &amp; Kuota
+              </button>
             </div>
 
             {elevenQuotaInfo && (
@@ -1136,7 +1482,7 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <p className="text-xs text-[#9AA4B2] max-w-2xl">
-                Gunakan Web Speech bawaan browser untuk preview cepat tanpa file audio. Untuk hasil suara yang ikut terekam ke file unduhan &amp; YouTube, gunakan Edge TTS Neural, ElevenLabs, Rekaman Mic, atau Upload Audio.
+                Gunakan Web Speech bawaan browser untuk pratinjau cepat multi-bahasa tanpa file audio. Untuk suara yang ikut terekam ke file unduhan &amp; YouTube, gunakan Gemini TTS, ElevenLabs, Edge Neural, atau Rekam Mic.
               </p>
               {isPreviewingAll || speakingSceneId ? (
                 <button
@@ -1160,10 +1506,36 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
               )}
             </div>
 
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs font-medium text-[#9AA4B2]">Filter Bahasa Sistem:</span>
+              {WEBSPEECH_LANG_FILTERS.map((grp) => (
+                <button
+                  key={grp.id}
+                  type="button"
+                  onClick={() => {
+                    setWebSpeechLangFilter(grp.id);
+                    if (grp.id !== 'all') {
+                      const matches = voices.filter((v) => classifyWebSpeechLang(v.lang) === grp.id);
+                      if (matches.length > 0 && !matches.some((v) => v.voiceURI === voiceSettings.voiceURI)) {
+                        onUpdateVoiceSettings({ ...voiceSettings, voiceURI: matches[0].voiceURI });
+                      }
+                    }
+                  }}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    webSpeechLangFilter === grp.id
+                      ? 'bg-[#E5484D]/20 text-white border border-[#E5484D]/50'
+                      : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                  }`}
+                >
+                  {grp.label}
+                </button>
+              ))}
+            </div>
+
             <div className="grid gap-4 md:grid-cols-3">
               <div>
                 <label htmlFor="speech-voice" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                  Pilih Suara Browser ({voices.length} tersedia)
+                  Pilih Suara Browser ({filteredWebSpeechVoices.length} tersedia)
                 </label>
                 <select
                   id="speech-voice"
@@ -1173,8 +1545,8 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
                   }
                   className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white focus:border-[#E5484D] focus:outline-none"
                 >
-                  {voices.length === 0 && <option value="">Suara default sistem</option>}
-                  {voices.map((v) => (
+                  {filteredWebSpeechVoices.length === 0 && <option value="">Suara default sistem</option>}
+                  {filteredWebSpeechVoices.map((v) => (
                     <option key={v.voiceURI} value={v.voiceURI}>
                       {v.name} ({v.lang})
                     </option>
@@ -1222,6 +1594,130 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
             </div>
           </div>
         )}
+
+        {/* Unified Real-Time Multilingual Voice Audition & Spectrum Bar */}
+        <div className="border-t border-white/10 pt-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                Pratinjau Suara Multi-Bahasa Real-Time
+              </h3>
+              <p className="text-xs text-[#9AA4B2]">
+                Uji pelafalan, intonasi, dan efek mastering langsung pada mesin suara aktif sebelum membuat semua adegan.
+              </p>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs text-[#E6E9EF] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={applyFxInPreview}
+                onChange={(e) => setApplyFxInPreview(e.target.checked)}
+                className="h-4 w-4 accent-[#E5484D]"
+              />
+              <span>Terapkan EQ &amp; Reverb Studio</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-xs font-medium text-[#9AA4B2]">Contoh Bahasa:</span>
+            {project.scenes[0]?.narration?.trim() && (
+              <button
+                type="button"
+                onClick={() => setPreviewText(project.scenes[0].narration.trim().slice(0, 220))}
+                className="rounded-md border border-[#E5484D]/40 bg-[#E5484D]/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-[#E5484D]/20 whitespace-nowrap shrink-0"
+              >
+                Naskah Scene 1
+              </button>
+            )}
+            {MULTILINGUAL_PREVIEW_SAMPLES.map((sample) => (
+              <button
+                key={sample.code}
+                type="button"
+                onClick={() => {
+                  setPreviewText(sample.text);
+                  if (activeEngine === 'edge-tts') {
+                    const matchedVoice = findEdgeVoiceForSampleCode(sample.code);
+                    if (matchedVoice) {
+                      onUpdateVoiceSettings({ ...voiceSettings, edgeVoice: matchedVoice });
+                      setEdgeLangFilter(sample.langGroup);
+                    }
+                  }
+                }}
+                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  previewText.trim() === sample.text
+                    ? 'border-[#E5484D]/60 bg-[#E5484D]/20 text-white'
+                    : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
+                }`}
+              >
+                {sample.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-[1fr_auto] items-stretch">
+            <textarea
+              aria-label="Teks Pratinjau Suara Multi-Bahasa"
+              rows={2}
+              value={previewText}
+              onChange={(e) => setPreviewText(e.target.value)}
+              placeholder="Ketik kalimat dalam bahasa apa saja untuk dicoba langsung..."
+              className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none resize-none"
+            />
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isPlayingPreview || isLoadingPreview) {
+                  stopRealtimePreview();
+                } else {
+                  void playRealtimePreview();
+                }
+              }}
+              className={`inline-flex items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                isPlayingPreview || isLoadingPreview
+                  ? 'border border-red-500/40 bg-red-500/20 text-red-100 hover:bg-red-500/30'
+                  : 'bg-[#E5484D] text-white hover:bg-[#F2555A]'
+              }`}
+            >
+              {isLoadingPreview ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Menyiapkan Suara...
+                </>
+              ) : isPlayingPreview ? (
+                <>
+                  <Square className="h-4 w-4" />
+                  Stop Pratinjau
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4" />
+                  Putar Pratinjau Real-Time
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2">
+            <canvas
+              ref={previewCanvasRef}
+              width={420}
+              height={34}
+              className="h-8 flex-1 min-w-[200px]"
+            />
+            <span className="text-xs font-mono-tabular text-[#9AA4B2]">
+              {isPlayingPreview && previewStatusLabel
+                ? previewStatusLabel
+                : activeEngine === 'gemini-tts'
+                ? `Gemini AI · ${selectedGeminiVoice}`
+                : activeEngine === 'elevenlabs'
+                ? `ElevenLabs · ${elevenVoices.find((v) => v.id === selectedElevenVoice)?.label.split('—')[0]?.trim() || 'Studio'}`
+                : activeEngine === 'edge-tts'
+                ? `Edge Neural · ${selectedEdgeVoice}`
+                : 'Web Speech Browser'}
+            </span>
+          </div>
+        </div>
       </section>
 
       {/* Studio Audio FX & Mastering Panel (Reverb, Auto-Ducking BGM, Voice EQ) */}
@@ -1406,7 +1902,8 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
       {/* Per-scene audio list */}
       <section className="space-y-3">
         {project.scenes.map((scene, idx) => {
-          const isSpeaking = speakingSceneId === scene.id;
+          const isSpeaking = speakingSceneId === scene.id || (isPlayingPreview && previewingSceneId === scene.id);
+          const isLoadingScenePreview = isLoadingPreview && previewingSceneId === scene.id;
           const isRecording = recordingSceneId === scene.id;
           const isSynth = synthesizingSceneId === scene.id;
 
@@ -1450,11 +1947,32 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => (isSpeaking ? stopSpeech() : speakSingleScene(scene))}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+                    disabled={isLoadingScenePreview}
+                    onClick={() => {
+                      if (isSpeaking) {
+                        stopSpeech();
+                      } else {
+                        void playRealtimePreview(
+                          scene.narration,
+                          scene.id,
+                          scene.audioDataUrl
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
-                    {isSpeaking ? <Square className="h-3.5 w-3.5 text-[#E5484D]" /> : <Play className="h-3.5 w-3.5 text-[#E5484D]" />}
-                    {isSpeaking ? 'Stop' : 'Preview Web Speech'}
+                    {isLoadingScenePreview ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5484D]" />
+                    ) : isSpeaking ? (
+                      <Square className="h-3.5 w-3.5 text-[#E5484D]" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5 text-[#E5484D]" />
+                    )}
+                    {isSpeaking
+                      ? 'Stop'
+                      : scene.audioDataUrl && scene.audioDataUrl !== 'clip-baked-audio'
+                      ? 'Putar + FX'
+                      : 'Pratinjau AI'}
                   </button>
 
                   <button

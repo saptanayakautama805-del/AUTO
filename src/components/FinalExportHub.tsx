@@ -85,6 +85,8 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
     isVideoMounted: Boolean(renderResult),
   });
 
+  const effectiveBakedVoice = renderResult?.hasBakedVoice ?? hasBakedVoice;
+
   const fypAudit = useMemo(() => analyzeFypReadiness(project, seo), [project, seo]);
 
   const handleOptimizeFyp = () => {
@@ -369,42 +371,53 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
             </div>
 
             {renderResult && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
-                <span className="text-[#9AA4B2]">
-                  {hasBakedVoice
-                    ? speakerEnabled
-                      ? 'Audio suara narator & BGM tertanam langsung di video.'
-                      : 'Audio video sedang dibisukan (mute).'
-                    : isSpeaking
-                    ? 'Speaker browser sedang membacakan narasi...'
-                    : speakerEnabled
-                    ? 'Speaker narasi otomatis berbunyi saat video diputar.'
-                    : 'Speaker narasi dibisukan.'}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={playWithSpeaker}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#E5484D] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    Putar + Speaker
-                  </button>
-                  {(hasBakedVoice || speechSupported) && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs">
+                  <span className="text-[#9AA4B2]">
+                    {effectiveBakedVoice
+                      ? speakerEnabled
+                        ? 'Audio suara narator & BGM tertanam langsung di file video.'
+                        : 'Audio video sedang dibisukan (mute).'
+                      : isSpeaking
+                      ? 'Speaker browser sedang membacakan narasi...'
+                      : speakerEnabled
+                      ? 'Speaker pratinjau aktif (file unduhan belum berisi suara narasi).'
+                      : 'Speaker narasi dibisukan.'}
+                  </span>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={toggleSpeaker}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                      onClick={playWithSpeaker}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#E5484D] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap"
                     >
-                      {speakerEnabled ? (
-                        <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />
-                      )}
-                      {speakerEnabled ? 'Speaker Aktif' : 'Nyalakan Speaker'}
+                      <Play className="h-3.5 w-3.5" />
+                      Putar + Speaker
                     </button>
-                  )}
+                    {(effectiveBakedVoice || speechSupported) && (
+                      <button
+                        type="button"
+                        onClick={toggleSpeaker}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#181E2C] px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap"
+                      >
+                        {speakerEnabled ? (
+                          <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <VolumeX className="h-3.5 w-3.5 text-[#9AA4B2]" />
+                        )}
+                        {speakerEnabled ? 'Speaker Aktif' : 'Nyalakan Speaker'}
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {!effectiveBakedVoice && (
+                  <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-[11px] text-amber-200">
+                    Perhatian sebelum unduh: file video ini baru berisi musik latar &amp; subtitle tanpa trek suara berbicara. Buka{' '}
+                    <button type="button" onClick={onOpenEditor} className="font-semibold underline hover:text-white">
+                      Edit Detail Segmen
+                    </button>{' '}
+                    atau isi Gemini/ElevenLabs Key di Settings lalu render ulang agar suara narator ikut terekam di file unduhan.
+                  </p>
+                )}
               </div>
             )}
           </div>

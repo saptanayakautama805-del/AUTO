@@ -71,11 +71,11 @@ function smootherstep(t: number): number {
 function trimAudioBufferSilence(
   audioCtx: AudioContext,
   buffer: AudioBuffer,
-  thresholdRms = 0.012,
-  padSec = 0.03
+  thresholdRms = 0.006,
+  padSec = 0.025
 ): AudioBuffer {
   const { sampleRate, length, numberOfChannels } = buffer;
-  const winSize = Math.max(64, Math.floor(sampleRate * 0.012));
+  const winSize = Math.max(64, Math.floor(sampleRate * 0.01));
   const numWins = Math.floor(length / winSize);
   if (numWins < 4) return buffer;
 
@@ -124,7 +124,7 @@ function trimAudioBufferSilence(
 }
 
 function computeAudioEnvelope(buffer: AudioBuffer | null, binsPerSec = 25): number[] {
-  if (!buffer) return [];
+  if (!buffer || buffer.numberOfChannels === 0 || buffer.length === 0) return [];
   const totalBins = Math.max(8, Math.ceil(buffer.duration * binsPerSec));
   const data = buffer.getChannelData(0);
   const step = Math.max(1, Math.floor(data.length / totalBins));
@@ -152,25 +152,39 @@ export interface WordTiming {
 function countIndonesianEnglishSyllables(word: string): number {
   const clean = word.toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]/g, '');
   if (!clean) return 1;
-  if (/^\d+$/.test(clean)) return Math.max(1, clean.length * 1.4);
-  const vowelGroups = clean.match(/[aeiouy\u00C0-\u024F]+/g);
+  if (/^\d+$/.test(clean)) return Math.max(1, clean.length * 1.35);
+  // Treat common Indonesian/English diphthongs as one syllable nucleus
+  const normalized = clean.replace(/(ai|au|oi|ei|ou)/g, 'a');
+  const vowelGroups = normalized.match(/[aeiouy\u00C0-\u024F]+/g);
   return Math.max(1, vowelGroups ? vowelGroups.length : Math.ceil(clean.length / 3));
 }
 
-function estimateWordSpeechSpan(word: string): { speakWeight: number; pauseWeight: number } {
+function estimateWordSpeechSpan(word: string): {
+  speakWeight: number;
+  pauseWeight: number;
+  clauseBreak: boolean;
+} {
   const syllables = countIndonesianEnglishSyllables(word);
   const letters = word.replace(/[^a-zA-Z0-9\u00C0-\u024F]/g, '').length;
-  const speakWeight = Math.max(0.85, syllables * 0.88 + letters * 0.14);
+  const speakWeight = Math.max(0.8, syllables * 0.9 + letters * 0.13);
   let pauseWeight = 0;
-  if (/[,;:]$/.test(word)) pauseWeight = 0.75;
-  else if (/[.!?]$/.test(word)) pauseWeight = 1.45;
-  else if (/[-–—]$/.test(word)) pauseWeight = 0.45;
-  return { speakWeight, pauseWeight };
+  let clauseBreak = false;
+  if (/[,;:]$/.test(word)) {
+    pauseWeight = 0.85;
+    clauseBreak = true;
+  } else if (/[.!?]$/.test(word)) {
+    pauseWeight = 1.55;
+    clauseBreak = true;
+  } else if (/[-–—]$/.test(word)) {
+    pauseWeight = 0.5;
+    clauseBreak = true;
+  }
+  return { speakWeight, pauseWeight, clauseBreak };
 }
 
 /**
- * Aligns spoken words strictly to voiced energy islands at 10ms resolution (100 bins/sec)
- * so subtitle highlight locks onto actual speech onset/offset and pauses during silence gaps.
+ * Aligns spoken words precisely to 200Hz (5ms) smoothed voiced energy + syllable onset flux,
+ * and locks punctuation-delimited clauses onto corresponding voiced speech islands so breath pauses never drift.
  */
 function computeWordTimingsFromAudio(
   narration: string,
@@ -184,80 +198,153 @@ function computeWordTimingsFromAudio(
   const spans = words.map(estimateWordSpeechSpan);
 
   if (audioBuffer && audioBuffer.duration > 0.25) {
-    const binsPerSec = 100;
-    const env = computeAudioEnvelope(audioBuffer, binsPerSec);
-    if (env.length >= 10) {
-      const sorted = [...env].sort((a, b) => a - b);
-      const peak = sorted[Math.floor(sorted.length * 0.93)] || 0.22;
-      const noiseFloor = sorted[Math.floor(sorted.length * 0.12)] || 0.012;
-      const speechThreshold = Math.max(0.028, noiseFloor + (peak - noiseFloor) * 0.12);
+    const binsPerSec = 200;
+    const rawEnv = computeAudioEnvelope(audioBuffer, binsPerSec);
+    if (rawEnv.length >= 16) {
+      // Zero-phase 3-tap smoothing to preserve exact speech onset timing while suppressing micro-jitter
+      const smoothEnv = rawEnv.map((val, i) => {
+        const prev = i > 0 ? rawEnv[i - 1] : val;
+        const next = i < rawEnv.length - 1 ? rawEnv[i + 1] : val;
+        return prev * 0.25 + val * 0.5 + next * 0.25;
+      });
 
-      // Find true first and last voiced speech bins
-      let firstSpeechBin = 0;
-      let lastSpeechBin = env.length - 1;
-      for (let i = 0; i < env.length; i++) {
-        if (env[i] >= speechThreshold) {
-          firstSpeechBin = Math.max(0, i - 1);
-          break;
+      const sorted = [...smoothEnv].sort((a, b) => a - b);
+      const peak = sorted[Math.floor(sorted.length * 0.94)] || 0.2;
+      const noiseFloor = sorted[Math.floor(sorted.length * 0.1)] || 0.01;
+      const speechThreshold = Math.max(0.022, noiseFloor + (peak - noiseFloor) * 0.1);
+
+      // Segment voiced speech islands & bridge micro-plosives (< 75ms = 15 bins)
+      const isVoiced = smoothEnv.map((v) => v >= speechThreshold);
+      const minGapBins = Math.round(0.075 * binsPerSec);
+      let gapStart = -1;
+      for (let i = 0; i < isVoiced.length; i++) {
+        if (!isVoiced[i] && gapStart === -1) {
+          gapStart = i;
+        } else if (isVoiced[i] && gapStart !== -1) {
+          if (i - gapStart < minGapBins && gapStart > 0) {
+            for (let k = gapStart; k < i; k++) isVoiced[k] = true;
+          }
+          gapStart = -1;
         }
       }
-      for (let i = env.length - 1; i >= 0; i--) {
-        if (env[i] >= speechThreshold) {
-          lastSpeechBin = Math.min(env.length - 1, i + 1);
-          break;
+
+      const islands: Array<{ startBin: number; endBin: number; energySum: number }> = [];
+      let curStart = -1;
+      for (let i = 0; i < isVoiced.length; i++) {
+        if (isVoiced[i] && curStart === -1) {
+          curStart = i;
+        } else if ((!isVoiced[i] || i === isVoiced.length - 1) && curStart !== -1) {
+          const endBin = isVoiced[i] ? i : i - 1;
+          if (endBin - curStart >= 7) {
+            let energySum = 0;
+            for (let b = curStart; b <= endBin; b++) energySum += smoothEnv[b];
+            islands.push({ startBin: Math.max(0, curStart - 2), endBin: Math.min(smoothEnv.length - 1, endBin + 2), energySum });
+          }
+          curStart = -1;
         }
       }
 
-      if (lastSpeechBin > firstSpeechBin + 4) {
-        const binWeights = env.map((rms, idx) => {
-          if (idx < firstSpeechBin || idx > lastSpeechBin) return 0;
-          if (rms < speechThreshold) return 0.004;
-          return 0.22 + Math.pow(Math.min(1, rms / Math.max(0.08, peak)), 0.72) * 0.78;
-        });
+      if (islands.length === 0) {
+        islands.push({ startBin: 0, endBin: smoothEnv.length - 1, energySum: 1 });
+      }
 
+      const binDur = safeDur / smoothEnv.length;
+      const mapSliceRange = (
+        wordIndices: number[],
+        startBin: number,
+        endBin: number
+      ): WordTiming[] => {
+        const len = Math.max(2, endBin - startBin + 1);
+        const weights: number[] = [];
         const cdf: number[] = [0];
         let acc = 0;
-        for (let i = 0; i < binWeights.length; i++) {
-          acc += binWeights[i];
+
+        for (let b = startBin; b <= endBin; b++) {
+          const rms = smoothEnv[b];
+          const onset = b > startBin + 2 ? Math.max(0, smoothEnv[b] - smoothEnv[b - 3]) : 0;
+          const w =
+            rms < speechThreshold
+              ? 0.002
+              : 0.2 + Math.pow(Math.min(1, rms / Math.max(0.08, peak)), 0.7) * 0.65 + onset * 1.35;
+          weights.push(w);
+          acc += w;
           cdf.push(acc);
         }
 
-        if (acc > 0) {
-          const normCdf = cdf.map((v) => v / acc);
-          const binDur = safeDur / binWeights.length;
-
-          const mapRatioToSec = (ratio: number): number => {
-            const r = Math.max(0, Math.min(1, ratio));
-            if (r <= 0) return firstSpeechBin * binDur;
-            if (r >= 1) return (lastSpeechBin + 1) * binDur;
-            let lo = 0;
-            let hi = normCdf.length - 1;
-            while (lo < hi - 1) {
-              const mid = (lo + hi) >> 1;
-              if (normCdf[mid] <= r) lo = mid;
-              else hi = mid;
-            }
-            const span = Math.max(1e-6, normCdf[hi] - normCdf[lo]);
-            const frac = Math.max(0, Math.min(1, (r - normCdf[lo]) / span));
-            return (lo + frac) * binDur;
-          };
-
-          const totalWeight =
-            spans.reduce((sum, s) => sum + s.speakWeight + s.pauseWeight * 0.15, 0) || words.length;
-
-          let cursor = 0;
-          return words.map((word, idx) => {
-            const s = spans[idx];
-            const startRatio = cursor / totalWeight;
-            cursor += s.speakWeight;
-            const endRatio = cursor / totalWeight;
-            cursor += s.pauseWeight * 0.15;
-            const startSec = mapRatioToSec(startRatio);
-            const endSec = Math.max(startSec + 0.07, mapRatioToSec(endRatio));
-            return { word, startSec, endSec };
+        if (acc <= 0 || len < 2) {
+          const spanSec = Math.max(0.15, (endBin - startBin + 1) * binDur);
+          const totalW =
+            wordIndices.reduce((sum, wi) => sum + spans[wi].speakWeight, 0) || wordIndices.length;
+          let c = 0;
+          return wordIndices.map((wi) => {
+            const st = startBin * binDur + (c / totalW) * spanSec;
+            c += spans[wi].speakWeight;
+            const en = Math.max(st + 0.07, startBin * binDur + (c / totalW) * spanSec);
+            return { word: words[wi], startSec: st, endSec: en };
           });
         }
+
+        const normCdf = cdf.map((v) => v / acc);
+        const mapRatioToSec = (ratio: number): number => {
+          const r = Math.max(0, Math.min(1, ratio));
+          if (r <= 0) return startBin * binDur;
+          if (r >= 1) return (endBin + 1) * binDur;
+          let lo = 0;
+          let hi = normCdf.length - 1;
+          while (lo < hi - 1) {
+            const mid = (lo + hi) >> 1;
+            if (normCdf[mid] <= r) lo = mid;
+            else hi = mid;
+          }
+          const span = Math.max(1e-6, normCdf[hi] - normCdf[lo]);
+          const frac = Math.max(0, Math.min(1, (r - normCdf[lo]) / span));
+          return (startBin + lo + frac) * binDur;
+        };
+
+        const totalW =
+          wordIndices.reduce(
+            (sum, wi, pos) =>
+              sum + spans[wi].speakWeight + (pos < wordIndices.length - 1 ? spans[wi].pauseWeight * 0.12 : 0),
+            0
+          ) || wordIndices.length;
+
+        let cursor = 0;
+        return wordIndices.map((wi, pos) => {
+          const s = spans[wi];
+          const sr = cursor / totalW;
+          cursor += s.speakWeight;
+          const er = cursor / totalW;
+          if (pos < wordIndices.length - 1) cursor += s.pauseWeight * 0.12;
+          const st = mapRatioToSec(sr);
+          const en = Math.max(st + 0.07, mapRatioToSec(er));
+          return { word: words[wi], startSec: st, endSec: en };
+        });
+      };
+
+      // Group words into punctuation clauses
+      const clauses: number[][] = [[]];
+      for (let i = 0; i < words.length; i++) {
+        clauses[clauses.length - 1].push(i);
+        if (spans[i].clauseBreak && i < words.length - 1) {
+          clauses.push([]);
+        }
       }
+
+      // If clause count and voiced speech island count align, lock clauses directly onto speech islands
+      if (clauses.length >= 2 && islands.length === clauses.length) {
+        const result: WordTiming[] = [];
+        for (let c = 0; c < clauses.length; c++) {
+          result.push(...mapSliceRange(clauses[c], islands[c].startBin, islands[c].endBin));
+        }
+        return result;
+      }
+
+      // Otherwise align across the full voiced range [firstIsland.startBin .. lastIsland.endBin]
+      return mapSliceRange(
+        words.map((_, i) => i),
+        islands[0].startBin,
+        islands[islands.length - 1].endBin
+      );
     }
   }
 
@@ -545,16 +632,18 @@ function drawCoverDrawable(
     const motionStyle = scene ? inferNarrativeMotionStyle(scene, sceneIndex) : (['push-dynamic', 'pull-reveal', 'pan-right', 'pan-up'][sceneIndex % 4] as NarrativeMotionStyle);
     const beatPulse = voiceEnergy * 0.014;
 
+    const entryPunch = p < 0.13 ? (1 - smootherstep(p / 0.13)) * 0.055 : 0;
+
     if (motionStyle === 'push-dynamic') {
-      scale = 1.02 + easeP * 0.095 + beatPulse;
+      scale = 1.02 + easeP * 0.095 + beatPulse + entryPunch;
     } else if (motionStyle === 'pull-reveal') {
-      scale = Math.max(1.01, 1.125 - easeP * 0.09 + beatPulse);
+      scale = Math.max(1.01, 1.125 - easeP * 0.09 + beatPulse + entryPunch * 0.6);
     } else if (motionStyle === 'pan-right') {
-      scale = 1.09 + beatPulse * 0.7;
+      scale = 1.09 + beatPulse * 0.7 + entryPunch;
       const maxOx = Math.max(0, (baseW * scale - width) / 2);
       offsetX = Math.max(-maxOx, Math.min(maxOx, (easeP - 0.5) * width * 0.065));
     } else {
-      scale = 1.09 + beatPulse * 0.7;
+      scale = 1.09 + beatPulse * 0.7 + entryPunch;
       const maxOy = Math.max(0, (baseH * scale - height) / 2);
       offsetY = Math.max(-maxOy, Math.min(maxOy, (0.5 - easeP) * height * 0.065));
     }
@@ -1120,11 +1209,13 @@ function drawSubscribeCta(
   ctx: CanvasRenderingContext2D,
   ctaText: string,
   width: number,
-  height: number
+  height: number,
+  elapsedSec = 0
 ) {
   if (!ctaText.trim()) return;
   ctx.save();
 
+  const pulse = 1 + Math.sin(elapsedSec * 5.2) * 0.025;
   const fontSize = Math.max(16, Math.round(Math.min(width, height) * 0.029));
   ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
@@ -1137,15 +1228,47 @@ function drawSubscribeCta(
   const boxX = (width - boxW) / 2;
   const boxY = Math.round(height * 0.115);
 
+  ctx.translate(width / 2, boxY + boxH / 2);
+  ctx.scale(pulse, pulse);
+  ctx.translate(-width / 2, -(boxY + boxH / 2));
+
   ctx.fillStyle = 'rgba(11, 14, 20, 0.9)';
   drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 10);
   ctx.fill();
-  ctx.strokeStyle = '#E5484D';
+  ctx.strokeStyle = Math.sin(elapsedSec * 5.2) > 0 ? '#E5484D' : '#FBBF24';
   ctx.lineWidth = 2.5;
   ctx.stroke();
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillText(label, width / 2, boxY + boxH / 2);
+  ctx.restore();
+}
+
+function drawAudioReactiveWaveform(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  elapsedSec: number,
+  voiceEnergy: number
+) {
+  ctx.save();
+  const barCount = width < height ? 18 : 26;
+  const totalW = Math.min(width * 0.44, barCount * 10);
+  const gap = 4;
+  const barW = Math.max(2.5, (totalW - (barCount - 1) * gap) / barCount);
+  const startX = (width - totalW) / 2;
+  const baseY = Math.round(height * 0.975);
+  const maxBarH = Math.max(14, Math.round(Math.min(width, height) * 0.028));
+
+  for (let i = 0; i < barCount; i++) {
+    const centerDist = 1 - Math.abs((i / (barCount - 1)) * 2 - 1);
+    const wave = 0.35 + 0.65 * Math.abs(Math.sin(elapsedSec * 9.5 + i * 0.72));
+    const bh = Math.max(3, maxBarH * (0.18 + voiceEnergy * 0.82) * wave * (0.45 + centerDist * 0.55));
+    const bx = startX + i * (barW + gap);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(251, 191, 36, 0.72)' : 'rgba(229, 72, 77, 0.78)';
+    drawRoundedRect(ctx, bx, baseY - bh, barW, bh, 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -1170,22 +1293,36 @@ function drawSubtitles(
 
   let activeWordGlobalIdx = 0;
   let activeWordProgress = 0.5;
+  let preSpeechHold = false;
+  let gapHoldAfterSpoken = false;
 
   if (wordTimings.length > 0) {
-    let foundIdx = wordTimings.length - 1;
-    for (let i = 0; i < wordTimings.length; i++) {
-      if (sceneElapsedSec < wordTimings[i].endSec || i === wordTimings.length - 1) {
-        foundIdx = i;
-        break;
+    const leadTolerance = 0.025;
+    if (sceneElapsedSec < wordTimings[0].startSec - leadTolerance) {
+      activeWordGlobalIdx = 0;
+      activeWordProgress = 0;
+      preSpeechHold = true;
+    } else {
+      let foundIdx = wordTimings.length - 1;
+      for (let i = 0; i < wordTimings.length; i++) {
+        if (sceneElapsedSec < wordTimings[i].startSec - leadTolerance) {
+          // Pause gap between word i-1 and word i: stay on word i-1 as completed instead of jumping early
+          foundIdx = Math.max(0, i - 1);
+          gapHoldAfterSpoken = true;
+          break;
+        }
+        if (sceneElapsedSec <= wordTimings[i].endSec || i === wordTimings.length - 1) {
+          foundIdx = i;
+          break;
+        }
       }
+      activeWordGlobalIdx = foundIdx;
+      const activeTiming = wordTimings[foundIdx];
+      const wDur = Math.max(0.07, activeTiming.endSec - activeTiming.startSec);
+      activeWordProgress = gapHoldAfterSpoken
+        ? 1
+        : Math.max(0, Math.min(1, (sceneElapsedSec - activeTiming.startSec) / wDur));
     }
-    activeWordGlobalIdx = foundIdx;
-    const activeTiming = wordTimings[foundIdx];
-    const wDur = Math.max(0.07, activeTiming.endSec - activeTiming.startSec);
-    activeWordProgress = Math.max(
-      0,
-      Math.min(1, (sceneElapsedSec - activeTiming.startSec) / wDur)
-    );
   } else {
     const totalChars = allWords.reduce((sum, w) => sum + w.length + 1, 0);
     const targetChar = sceneProgress * totalChars;
@@ -1241,7 +1378,11 @@ function drawSubtitles(
       globalIdx < activeWordGlobalIdx
         ? 'spoken'
         : globalIdx === activeWordGlobalIdx
-        ? 'active'
+        ? preSpeechHold
+          ? 'upcoming'
+          : gapHoldAfterSpoken
+          ? 'spoken'
+          : 'active'
         : 'upcoming';
     const token: KaraokeWordToken = {
       word,
@@ -1726,8 +1867,10 @@ export async function renderVideoInBrowser(params: {
         const resp = await fetch(s.audioDataUrl);
         const arr = await resp.arrayBuffer();
         const decoded = await audioCtx.decodeAudioData(arr);
-        audioBuffer = trimAudioBufferSilence(audioCtx, decoded, 0.012, 0.03);
-        hasVoiceAudio = true;
+        if (decoded && decoded.numberOfChannels > 0 && decoded.length > 0) {
+          audioBuffer = trimAudioBufferSilence(audioCtx, decoded, 0.006, 0.025);
+          hasVoiceAudio = true;
+        }
       } catch {
         audioBuffer = null;
       }
@@ -1783,8 +1926,15 @@ export async function renderVideoInBrowser(params: {
     await audioCtx.resume();
   }
 
-  // Exact shared hardware audio clock origin (eliminates subtitle drift & startup offset)
-  const audioStartOrigin = audioCtx.currentTime + 0.06;
+  // Keepalive silent carrier guarantees Chrome's MediaStreamAudioDestination stays hot from frame 0
+  const keepAliveOsc = audioCtx.createOscillator();
+  const keepAliveGain = audioCtx.createGain();
+  keepAliveOsc.frequency.value = 180;
+  keepAliveGain.gain.value = 0.00001;
+  keepAliveOsc.connect(keepAliveGain);
+  keepAliveGain.connect(audioDest);
+  keepAliveOsc.start();
+
   const scheduledSources: AudioBufferSourceNode[] = [];
   const audioFx = params.options.audioFx;
   const masteringChain = createVoiceMasteringChain(audioCtx, audioDest, {
@@ -1799,12 +1949,6 @@ export async function renderVideoInBrowser(params: {
 
   for (const item of prepared) {
     if (item.audioBuffer) {
-      const source = audioCtx.createBufferSource();
-      source.buffer = item.audioBuffer;
-      source.connect(masteringChain.input);
-      source.start(audioStartOrigin + item.startSec);
-      scheduledSources.push(source);
-
       const startBin = Math.floor(item.startSec * envelopeBinsPerSec);
       for (let b = 0; b < item.envelope.length; b++) {
         const targetBin = startBin + b;
@@ -1814,22 +1958,6 @@ export async function renderVideoInBrowser(params: {
       }
     }
   }
-
-  scheduleBackgroundMusicBed({
-    audioCtx,
-    audioDest,
-    mood: params.options.musicMood || 'ambient',
-    totalDurationSec,
-    hasVoiceAudio,
-    sceneStartsSec: prepared.map((p) => p.startSec),
-    voiceTimelineBins,
-    binsPerSec: envelopeBinsPerSec,
-    audioStartOrigin,
-    autoDucking: audioFx?.autoDucking ?? true,
-    duckingDepth: audioFx?.duckingDepth ?? 0.65,
-    bgmVolume: audioFx?.bgmVolume ?? 1.0,
-    transitionSfx: audioFx?.transitionSfx ?? true,
-  });
 
   let activePlayingVideoIdx = -1;
   let outgoingVideoIdx = -1;
@@ -1930,6 +2058,13 @@ export async function renderVideoInBrowser(params: {
 
     const cleanup = () => {
       if (rafId) cancelAnimationFrame(rafId);
+      try {
+        keepAliveOsc.stop();
+        keepAliveOsc.disconnect();
+        keepAliveGain.disconnect();
+      } catch {
+        // Ignore
+      }
       scheduledSources.forEach((src) => {
         try {
           src.stop();
@@ -1996,10 +2131,39 @@ export async function renderVideoInBrowser(params: {
         durationSec: totalDurationSec,
         sizeBytes: blob.size,
         createdAt: new Date().toISOString(),
+        hasBakedVoice: hasVoiceAudio,
       });
     };
 
+    // Start MediaRecorder FIRST so Opus muxer is live before scheduling voice & BGM at audioStartOrigin
     recorder.start(250);
+    const audioStartOrigin = audioCtx.currentTime + 0.18;
+
+    for (const item of prepared) {
+      if (item.audioBuffer) {
+        const source = audioCtx.createBufferSource();
+        source.buffer = item.audioBuffer;
+        source.connect(masteringChain.input);
+        source.start(audioStartOrigin + item.startSec);
+        scheduledSources.push(source);
+      }
+    }
+
+    scheduleBackgroundMusicBed({
+      audioCtx,
+      audioDest,
+      mood: params.options.musicMood || 'ambient',
+      totalDurationSec,
+      hasVoiceAudio,
+      sceneStartsSec: prepared.map((p) => p.startSec),
+      voiceTimelineBins,
+      binsPerSec: envelopeBinsPerSec,
+      audioStartOrigin,
+      autoDucking: audioFx?.autoDucking ?? true,
+      duckingDepth: audioFx?.duckingDepth ?? 0.65,
+      bgmVolume: audioFx?.bgmVolume ?? 1.0,
+      transitionSfx: audioFx?.transitionSfx ?? true,
+    });
 
     const tick = () => {
       if (finished) return;
@@ -2206,6 +2370,17 @@ export async function renderVideoInBrowser(params: {
           }
           ctx.restore();
         }
+
+        // Anamorphic light-sweep flare across transition
+        ctx.save();
+        const sweepX = width * (-0.15 + ease * 1.3);
+        const flare = ctx.createLinearGradient(sweepX - width * 0.14, 0, sweepX + width * 0.14, height * 0.35);
+        flare.addColorStop(0, 'rgba(229, 72, 77, 0)');
+        flare.addColorStop(0.5, `rgba(251, 191, 36, ${(0.26 * Math.sin(rawT * Math.PI)).toFixed(3)})`);
+        flare.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = flare;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
       } else {
         drawSingleScene(ctx, current, sceneProgress, smoothedEnergy);
       }
@@ -2239,8 +2414,10 @@ export async function renderVideoInBrowser(params: {
 
       const isFinalScene = activeIdx === prepared.length - 1 || current.scene.role === 'cta';
       if (params.options.showSubscribeCta && isFinalScene) {
-        drawSubscribeCta(ctx, params.options.ctaText, width, height);
+        drawSubscribeCta(ctx, params.options.ctaText, width, height, elapsedSec);
       }
+
+      drawAudioReactiveWaveform(ctx, width, height, elapsedSec, smoothedEnergy);
 
       drawSubtitles(
         ctx,

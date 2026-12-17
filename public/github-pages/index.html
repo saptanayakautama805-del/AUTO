@@ -558,18 +558,64 @@
         </div>
 
         <div id="editor-stage-2" class="editor-stage-panel hidden space-y-4">
-          <div class="rounded-xl border border-white/10 bg-[#121722] p-5 grid gap-4 md:grid-cols-3">
-            <div>
-              <label for="select-voice" class="mb-1 block text-xs text-[#9AA4B2]">Suara Browser (Web Speech)</label>
-              <select id="select-voice" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white"></select>
+          <div class="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
+            <div class="grid gap-4 md:grid-cols-4">
+              <div>
+                <label for="select-gemini-voice" class="mb-1 block text-xs text-[#9AA4B2]">Suara Gemini AI (24+ Bahasa)</label>
+                <select id="select-gemini-voice" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white">
+                  <option value="Kore">Kore — Wanita Tegas (Multilingual)</option>
+                  <option value="Puck">Puck — Pria Energik (Multilingual)</option>
+                  <option value="Aoede">Aoede — Wanita Hangat (Multilingual)</option>
+                  <option value="Charon">Charon — Pria Berwibawa (Multilingual)</option>
+                  <option value="Fenrir">Fenrir — Pria Ekspresif (Multilingual)</option>
+                  <option value="Zephyr">Zephyr — Wanita Cerah (Multilingual)</option>
+                  <option value="Leda">Leda — Wanita Natural (Multilingual)</option>
+                  <option value="Orus">Orus — Pria Informatif (Multilingual)</option>
+                </select>
+              </div>
+              <div>
+                <label for="select-eleven-voice" class="mb-1 block text-xs text-[#9AA4B2]">Suara ElevenLabs (29 Bahasa)</label>
+                <select id="select-eleven-voice" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white">
+                  <option value="21m00Tcm4TlvDq8ikWAM">Rachel — Hangat (Multilingual)</option>
+                  <option value="pNInz6obpgDQGcFmaJgB">Adam — Narator Viral (Multilingual)</option>
+                  <option value="EXAVITQu4vr4xnSDxMaL">Bella — Ekspresif (Multilingual)</option>
+                  <option value="ErXwobaYiN019PkySvjV">Antoni — Jelas (Multilingual)</option>
+                  <option value="TX3LPaxmHKxFdv7VOQHJ">Liam — Dinamis Shorts (Multilingual)</option>
+                  <option value="VR6AewLTigWG4xSOukaG">Arnold — Dokumenter (Multilingual)</option>
+                </select>
+              </div>
+              <div>
+                <label for="select-voice" class="mb-1 block text-xs text-[#9AA4B2]">Suara Browser (Web Speech)</label>
+                <select id="select-voice" class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-sm text-white"></select>
+              </div>
+              <div>
+                <label for="range-rate" class="mb-1 flex justify-between text-xs text-[#9AA4B2]"><span>Kecepatan</span><span id="label-rate">1.00x</span></label>
+                <input id="range-rate" type="range" min="0.6" max="1.5" step="0.05" value="1" class="w-full accent-[#E5484D]" />
+              </div>
             </div>
-            <div>
-              <label for="range-rate" class="mb-1 flex justify-between text-xs text-[#9AA4B2]"><span>Kecepatan</span><span id="label-rate">1.00x</span></label>
-              <input id="range-rate" type="range" min="0.6" max="1.5" step="0.05" value="1" class="w-full accent-[#E5484D]" />
-            </div>
-            <div class="flex items-end gap-2">
-              <button type="button" id="btn-preview-all-speech" class="rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2 text-xs font-medium text-white">Preview Semua</button>
-              <button type="button" id="btn-stop-speech" class="hidden rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-200">Stop</button>
+
+            <div class="border-t border-white/10 pt-4 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-white">Pratinjau Suara Multi-Bahasa Real-Time</span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" data-voice-sample="id" class="rounded-md border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#9AA4B2] hover:text-white">Indonesia</button>
+                  <button type="button" data-voice-sample="en" class="rounded-md border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#9AA4B2] hover:text-white">English</button>
+                  <button type="button" data-voice-sample="ar" class="rounded-md border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#9AA4B2] hover:text-white">Arab</button>
+                  <button type="button" data-voice-sample="ja" class="rounded-md border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#9AA4B2] hover:text-white">Jepang</button>
+                  <button type="button" data-voice-sample="ko" class="rounded-md border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#9AA4B2] hover:text-white">Korea</button>
+                  <button type="button" data-voice-sample="zh" class="rounded-md border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#9AA4B2] hover:text-white">Mandarin</button>
+                  <button type="button" data-voice-sample="es" class="rounded-md border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#9AA4B2] hover:text-white">Spanyol</button>
+                </div>
+              </div>
+              <div class="grid gap-3 md:grid-cols-[1fr_auto] items-stretch">
+                <textarea id="preview-voice-text" rows="2" placeholder="Ketik kalimat dalam bahasa apa saja untuk dicoba langsung..." class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white placeholder-[#6C7687] resize-none"></textarea>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="btn-preview-voice-realtime" class="rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap">Putar Pratinjau Real-Time</button>
+                  <button type="button" id="btn-preview-all-speech" class="rounded-lg border border-white/10 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap">Preview Semua</button>
+                  <button type="button" id="btn-stop-speech" class="hidden rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-200 whitespace-nowrap">Stop</button>
+                </div>
+              </div>
+              <p id="preview-voice-status" class="text-[11px] font-mono text-[#9AA4B2]">Siap untuk pratinjau suara real-time.</p>
             </div>
           </div>
           <div id="scene-list-editor2" class="space-y-3"></div>

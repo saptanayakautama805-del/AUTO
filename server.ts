@@ -47,7 +47,7 @@ function resolveSafeEdgeVoice(requestedVoice: unknown, language: string): string
     : 'id-ID-GadisNeural';
   if (typeof requestedVoice !== 'string') return fallback;
   const trimmed = requestedVoice.trim();
-  if (/^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9-]+Neural$/.test(trimmed)) {
+  if (/^[a-z]{2,3}(-[A-Za-z]{2,4})?-[A-Z]{2}-[A-Za-z0-9-]+Neural$/.test(trimmed)) {
     return trimmed;
   }
   return fallback;

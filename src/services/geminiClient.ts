@@ -589,6 +589,23 @@ function pcmBase64ToWavBlob(base64Pcm: string, sampleRate = 24000): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+export interface GeminiTtsVoicePreset {
+  id: string;
+  label: string;
+  tone: string;
+}
+
+export const GEMINI_TTS_VOICES: GeminiTtsVoicePreset[] = [
+  { id: 'Kore', label: 'Kore — Wanita Tegas & Jernih (Multilingual)', tone: 'Jelas · Edukatif' },
+  { id: 'Puck', label: 'Puck — Pria Energik & Dinamis (Multilingual)', tone: 'Cepat · Shorts/FYP' },
+  { id: 'Aoede', label: 'Aoede — Wanita Hangat & Storytelling (Multilingual)', tone: 'Lembut · Narasi' },
+  { id: 'Charon', label: 'Charon — Pria Berwibawa & Dalam (Multilingual)', tone: 'Dokumenter · Podcast' },
+  { id: 'Fenrir', label: 'Fenrir — Pria Ekspresif & Kuat (Multilingual)', tone: 'Trailer · Hook' },
+  { id: 'Zephyr', label: 'Zephyr — Wanita Cerah & Ramah (Multilingual)', tone: 'Vlog · Tutorial' },
+  { id: 'Leda', label: 'Leda — Wanita Muda & Natural (Multilingual)', tone: 'Kasual · Review' },
+  { id: 'Orus', label: 'Orus — Pria Stabil & Informatif (Multilingual)', tone: 'Berita · Bisnis' },
+];
+
 export async function tryGeminiFreeTts(params: {
   apiKey: string;
   text: string;

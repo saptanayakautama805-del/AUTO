@@ -362,6 +362,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           index: i,
           language: workingProject.language,
           geminiApiKey: config.geminiApiKey,
+          geminiVoice: voiceSettings?.geminiVoice,
           ttsProvider: config.ttsProvider,
           elevenLabsApiKey: config.elevenLabsApiKey,
           elevenLabsModel: config.elevenLabsModel,
@@ -373,6 +374,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           elevenLabsStyle: voiceSettings?.elevenLabsStyle,
           rate: voiceSettings?.rate,
           pitch: voiceSettings?.pitch,
+          requireBakeableAudio: true,
         });
         voicedScenes.push(nextScene);
       }
@@ -527,7 +529,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           subtitlePosition: workingProject.aspectRatio === '9:16' ? 'center' : 'bottom',
           subtitleFontSize: workingProject.aspectRatio === '9:16' ? 'lg' : 'md',
           subtitleStyle: workingProject.subtitleStyle || 'karaoke-pill',
-          colorGrade: workingProject.colorGrade || 'natural',
+          colorGrade: workingProject.colorGrade || 'vivid-shorts',
           channelWatermark: workingProject.channelWatermark || '',
           showChapterIntro: true,
           showHookBanner: true,
@@ -557,10 +559,17 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
       onSetRenderResult(rendered);
       setStepStatus({ research: 'done', script: 'done', voice: 'done', visual: 'done', render: 'done' });
-      onNotify(
-        'success',
-        'Semua tahap selesai! Video & Thumbnail siap disimpan ke perangkat atau langsung di-push ke YouTube.'
-      );
+      if (rendered.hasBakedVoice === false) {
+        onNotify(
+          'warning',
+          'Video selesai dirender dengan musik latar & subtitle, tetapi suara narasi belum tertanam karena engine TTS tidak aktif di host ini. Isi Gemini/ElevenLabs API Key di Settings atau rekam/unggah suara di Tahap 2 agar file unduhan bersuara.'
+        );
+      } else {
+        onNotify(
+          'success',
+          'Semua tahap selesai! Video lengkap dengan suara narasi, efek visual & subtitle siap disimpan atau di-push ke YouTube.'
+        );
+      }
       onCompleteToExport();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Terjadi kendala saat menjalankan AI Autopilot.';
