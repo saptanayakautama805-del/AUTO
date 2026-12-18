@@ -266,12 +266,24 @@ function calibrateScenesToTargetDuration(params: {
   const minTargetWords = Math.round(plan.targetWords * 0.86);
   const englishTopic = extractEnglishVisualQuery(params.topic, params.knowledge?.englishQuery);
 
+  const hasBookIntent = /\b(buku|kitab|novel|perpustakaan|catatan|menulis|book|books|notebook|library|novel|diary|study|desk|office)\b/i.test(
+    params.topic
+  );
+  const isCleanEnglishSearch = (q: string) => {
+    if (!q || !/^[a-zA-Z0-9\s,'-]+$/.test(q)) return false;
+    const words = q.trim().split(/\s+/);
+    if (words.length < 2 || words.length > 6) return false;
+    if (!hasBookIntent && /\b(book|books|notebook|textbook|diary|journal|desk|office)\b/i.test(q)) {
+      return false;
+    }
+    return true;
+  };
+
   let working: SceneSegment[] = params.scenes.map((sc, idx) => {
     const cleanSearch = (sc.visualSearchQuery || '').trim();
-    const enSearch =
-      cleanSearch && cleanSearch.split(/\s+/).length <= 6
-        ? extractEnglishVisualQuery(cleanSearch, englishTopic)
-        : extractEnglishVisualQuery(`${sc.title} ${params.topic}`, englishTopic);
+    const enSearch = isCleanEnglishSearch(cleanSearch)
+      ? cleanSearch
+      : extractEnglishVisualQuery(`${sc.narration.slice(0, 180)} ${sc.visualHint || ''}`, englishTopic);
     const words = sc.narration.split(/\s+/).filter(Boolean).length;
     return {
       ...sc,
@@ -396,8 +408,8 @@ ${knowledgeContext}${sourcePromptNote}${seriesPromptNote}${dialoguePromptNote}
 ATURAN KRUSIAL AGAR VISUAL, DURASI & IDE 100% NYAMBUNG:
 1. Setiap kalimat WAJIB membahas langsung ide "${params.topic}" secara spesifik, praktis/faktual, dan mendalam (jangan pernah memakai kalimat template umum yang melenceng).
 2. WAJIB hasilkan tepat ${recommendedScenes} segmen dengan total kata mendekati ${plan.targetWords} kata sehingga video benar-benar berdurasi ${params.targetDurationSec} detik saat dibacakan voiceover!
-3. Setiap segmen WAJIB memiliki "visualSearchQuery": 3-5 kata benda BAHASA INGGRIS yang menggambarkan objek NYATA dari kalimat narration segmen tersebut untuk pencarian Wikimedia Commons / Wikipedia / NASA (misal topik kucing tidur -> "sleeping domestic cat", bukan kalimat abstrak).
-4. Setiap segmen WAJIB memiliki "visualPrompt": deskripsi visual detail berbahasa Inggris (20-35 kata) yang benar-benar menggambarkan narasi segmen itu.
+3. Setiap segmen WAJIB memiliki "visualSearchQuery": 2-4 kata benda BAHASA INGGRIS yang menggambarkan subjek/tempat/objek NYATA dari kalimat narration segmen tersebut agar pencarian foto/video 100% sinkron dengan ucapan (misalnya segmen wahyu di Gua Hira -> "mount hira cave mecca", segmen bacaan Al-Fatihah -> "quran arabic calligraphy", segmen sholat di masjid -> "islamic mosque prayer"). DILARANG memakai kata generik seperti "open book", "notebook", "office desk", "laptop", atau "paper" kecuali narasi segmen tersebut memang secara literal membahas buku/kantor.
+4. Setiap segmen WAJIB memiliki "visualPrompt": deskripsi visual detail berbahasa Inggris (20-35 kata) yang benar-benar menggambarkan narasi dan latar tempat/suasana segmen itu (tanpa objek buku/kantor generik yang tidak relevan).
 5. Scene 1 (role: "hook") wajib memancing rasa penasaran dalam 3 detik pertama (maks 20 kata) tanpa sapaan basi.
 6. Scene terakhir (role: "cta") ajak penonton komentar, share, dan follow/subscribe.
 
@@ -567,10 +579,15 @@ export async function generateVisualPromptsWithBestAi(params: {
       ? 'vertical portrait composition (9:16), central focal subject for TikTok/Reels/Shorts'
       : 'wide cinematic 16:9 composition, crisp rule-of-thirds documentary framing';
 
-  const prompt = `You are an elite visual director. Create concrete English visual generation prompts AND exact English stock/wiki search queries so EVERY scene's image matches the spoken narration 100%.
+  const prompt = `You are an elite visual director. Create concrete English visual generation prompts AND exact English stock/wiki search queries so EVERY scene's visual matches the exact spoken narration and topic 100%.
 Topic: "${params.topic}"
 Visual Style: "${params.visualStyle}"
 Framing: ${framingNote}
+
+STRICT PRECISION RULES:
+- Each scene's "visualSearchQuery" must be 2-4 concrete English subject nouns/places matching THAT SPECIFIC scene's narration (e.g. Mecca Kaaba, Mount Hira cave, Quran Arabic calligraphy, mosque prayer, etc.).
+- NEVER output generic filler props like "book", "open book", "notebook", "library", "office desk", "laptop", or "paper" unless that scene narration is literally about books or office stationery.
+- Each scene's "visualPrompt" must vividly depict the exact moment/place/subject spoken in that scene's narration.
 
 Scenes:
 ${JSON.stringify(scenePayload, null, 2)}
@@ -580,8 +597,8 @@ Return ONLY valid JSON:
   "prompts": [
     {
       "id": "exact-scene-id",
-      "visualSearchQuery": "3-5 concrete English nouns matching that exact scene narration",
-      "visualPrompt": "25-40 word vivid English prompt depicting exact objects in the scene narration, ${params.visualStyle}, zero embedded text"
+      "visualSearchQuery": "2-4 concrete English nouns matching that exact scene narration",
+      "visualPrompt": "25-40 word vivid English prompt depicting exact objects/places in the scene narration, ${params.visualStyle}, zero embedded text"
     }
   ]
 }`;

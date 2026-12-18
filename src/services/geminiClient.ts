@@ -265,50 +265,50 @@ const ID_EN_VISUAL_LEXICON: Record<string, string> = {
   pagi: 'morning sunrise',
   malam: 'night sky',
   kebiasaan: 'daily routine',
-  fokus: 'focus workspace',
-  kerja: 'office work',
+  fokus: 'deep focus',
+  kerja: 'work',
   kopi: 'coffee',
   susu: 'milk latte',
   teh: 'tea cup',
   minuman: 'iced drink',
-  es: 'iced beverage',
-  gula: 'caramel syrup',
+  es: 'ice glacier',
+  gula: 'sugar crystals',
   roti: 'bakery bread',
   kue: 'pastry cake',
   warung: 'street cafe',
   toko: 'retail shop',
-  jualan: 'shop customer',
-  pelanggan: 'smiling customer',
+  jualan: 'retail shop',
+  pelanggan: 'customer',
   promosi: 'digital marketing',
   omzet: 'cash register',
-  resep: 'kitchen recipe',
-  bisnis: 'business shop',
+  resep: 'kitchen cooking',
+  bisnis: 'business',
   usaha: 'small business',
-  modal: 'finance planning',
-  uang: 'money finance',
-  investasi: 'stock investment',
-  saham: 'trading chart',
+  modal: 'finance',
+  uang: 'money currency',
+  investasi: 'stock market',
+  saham: 'stock exchange',
   emas: 'gold bullion',
-  teknologi: 'modern technology',
+  teknologi: 'technology',
   ai: 'artificial intelligence',
   robot: 'robotics engineering',
   komputer: 'computer hardware',
   kuantum: 'quantum physics',
   internet: 'global network',
   hp: 'smartphone mobile',
-  media: 'content creator',
-  video: 'video camera',
+  media: 'studio microphone',
+  video: 'cinema camera',
   youtube: 'creator studio',
   makanan: 'culinary food',
   masak: 'cooking chef',
-  kesehatan: 'health wellness',
+  kesehatan: 'medical health',
   olahraga: 'fitness workout',
   diet: 'healthy meal',
   otak: 'human brain',
   jantung: 'human heart',
   stres: 'calm meditation',
-  belajar: 'study notebook',
-  bahasa: 'language study',
+  belajar: 'learning',
+  bahasa: 'linguistics',
   sejarah: 'ancient history',
   peradaban: 'ancient civilization',
   romawi: 'ancient rome',
@@ -326,21 +326,73 @@ const ID_EN_VISUAL_LEXICON: Record<string, string> = {
   hutan: 'rainforest nature',
   gunung: 'mountain peak',
   energi: 'solar energy',
-  listrik: 'power grid',
+  listrik: 'lightning electricity',
   mobil: 'electric car',
   pesawat: 'aviation airplane',
   dna: 'dna helix',
   crispr: 'genetics lab',
   sains: 'science laboratory',
-  psikologi: 'mind psychology',
-  komunikasi: 'conversation discussion',
-  sukses: 'success summit',
-  produktivitas: 'desk productivity',
-  laptop: 'laptop desk',
-  kantor: 'modern office',
-  rumah: 'modern home',
-  dapur: 'modern kitchen',
+  psikologi: 'human psychology',
+  komunikasi: 'discussion',
+  sukses: 'mountain summit',
+  produktivitas: 'productivity',
+  laptop: 'laptop',
+  kantor: 'office building',
+  rumah: 'architecture house',
+  dapur: 'kitchen',
   kamera: 'camera lens',
+  // Islamic, Quranic & historical storytelling domain
+  alfatihah: 'al-fatiha quran',
+  fatihah: 'al-fatiha quran',
+  surah: 'quran surah',
+  quran: 'quran calligraphy',
+  alquran: 'quran calligraphy',
+  ayat: 'quran calligraphy',
+  wahyu: 'mecca mount hira',
+  turun: 'revelation mecca',
+  nuzul: 'quran revelation mecca',
+  jibril: 'heavenly light cave',
+  malaikat: 'light beams sky',
+  hira: 'jabal al-nour mecca',
+  gua: 'mountain cave desert',
+  mekah: 'mecca kaaba',
+  mekkah: 'mecca kaaba',
+  makkah: 'mecca kaaba',
+  kabah: 'kaaba mecca',
+  kaabah: 'kaaba mecca',
+  madinah: 'medina mosque',
+  nabi: 'islamic mosque medina',
+  rasul: 'islamic mosque medina',
+  rasulullah: 'medina mosque',
+  muhammad: 'medina mosque calligraphy',
+  islam: 'islamic architecture mosque',
+  muslim: 'islamic mosque',
+  masjid: 'islamic mosque',
+  sholat: 'islamic prayer mosque',
+  shalat: 'islamic prayer mosque',
+  salat: 'islamic prayer mosque',
+  doa: 'islamic prayer hands',
+  ibadah: 'mosque prayer',
+  ramadhan: 'ramadan mosque lantern',
+  puasa: 'ramadan crescent moon',
+  hijrah: 'arabian desert journey',
+  ummah: 'islamic mosque',
+  umat: 'mosque congregation',
+  pahala: 'mosque light',
+  berkah: 'islamic calligraphy',
+  rahmat: 'golden sunlight mosque',
+  ampunan: 'serene mosque light',
+  kitab: 'ancient manuscript calligraphy',
+  manuskrip: 'ancient parchment manuscript',
+  kaligrafi: 'arabic calligraphy',
+  arab: 'arabian calligraphy',
+  perang: 'historical battle',
+  kerajaan: 'ancient palace architecture',
+  bencana: 'storm clouds nature',
+  gempa: 'earthquake',
+  gunungberapi: 'volcano eruption',
+  kapal: 'ocean ship',
+  astronomi: 'astronomy telescope stars',
 };
 
 const ID_EN_STOPWORDS = new Set([
@@ -353,14 +405,36 @@ const ID_EN_STOPWORDS = new Set([
   'perlu', 'sudah', 'belum', 'bukan', 'tidak', 'jangan', 'hanya', 'saja', 'juga',
   'lagi', 'kali', 'jam', 'menit', 'detik', 'hari', 'bulan', 'tahun', 'meningkat',
   'menurun', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan',
+  'kisah', 'cerita', 'tentang', 'mengenai', 'asal', 'usul', 'awal', 'mula', 'titik',
+  'balik', 'bagian', 'pembahasan', 'penjelasan', 'lengkap', 'praktis', 'menampilkan',
+  'visual', 'nyata', 'penutup', 'ajakan', 'subscribe', 'komen', 'komentar', 'bagikan',
+  'simpan', 'video', 'tonton', 'berikutnya', 'lanjutan', 'sebenarnya', 'penting',
   'the', 'and', 'for', 'with', 'about', 'why', 'how', 'what', 'that', 'this',
-  'from', 'into', 'your', 'most', 'real', 'truth', 'modern', 'detailed',
+  'from', 'into', 'your', 'most', 'real', 'truth', 'modern', 'detailed', 'story',
+  'closing', 'scene', 'hook', 'body', 'cta',
 ]);
+
+function normalizeIndonesianRoot(token: string): string {
+  let w = token.toLowerCase().trim();
+  if (w === 'al-fatihah' || w === 'alfatihah' || w === 'fatihah') return 'alfatihah';
+  if (w === 'al-quran' || w === 'alquran' || w === "qur'an") return 'quran';
+  if (w === "ka'bah" || w === 'kabah') return 'kabah';
+  w = w.replace(/(nya|kan|lah|kah|pun)$/i, '');
+  w = w.replace(/^(di|ke|se|me|mem|men|meng|meny|ber|ter|pe|per|peng|pen)/i, '');
+  return w;
+}
 
 export function extractEnglishVisualQuery(rawText: string, fallbackEnglish?: string): string {
   const base = (fallbackEnglish || '').trim();
-  const tokens = rawText
+  const normalizedRaw = rawText
     .toLowerCase()
+    .replace(/\bal[-\s]?fatihah?\b/gi, ' alfatihah ')
+    .replace(/\bal[-\s]?qur'?an\b/gi, ' quran ')
+    .replace(/\bsurat\s+(al[-\s]?[a-z]+|an[-\s]?[a-z]+|at[-\s]?[a-z]+|ar[-\s]?[a-z]+|as[-\s]?[a-z]+|yasin|kahfi|mulk|rahman|ikhlas|falaq|nas)\b/gi, ' surah $1 ')
+    .replace(/\bgua\s+hira\b/gi, ' hira ')
+    .replace(/\bka'?bah\b/gi, ' kabah ');
+
+  const tokens = normalizedRaw
     .replace(/[^a-z0-9\s-]/g, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !ID_EN_STOPWORDS.has(t));
@@ -368,24 +442,42 @@ export function extractEnglishVisualQuery(rawText: string, fallbackEnglish?: str
   const mapped: string[] = [];
   const passThrough: string[] = [];
   const indonesianMorphology = /^(mem|men|meng|meny|ber|ter|per|peng|pen)|((nya|kan|lah))$/i;
+  const hasQuranContext = /\b(alfatihah|fatihah|surah|quran|ayat|wahyu|jibril|hira|mekah|mekkah|makkah|madinah|masjid|islam|sholat|shalat|nabi)\b/.test(
+    normalizedRaw
+  );
 
   for (const t of tokens) {
+    if (t === 'surat' && hasQuranContext) {
+      mapped.push('quran', 'surah');
+      continue;
+    }
     if (ID_EN_VISUAL_LEXICON[t]) {
       mapped.push(...ID_EN_VISUAL_LEXICON[t].split(/\s+/));
-    } else if (/^[a-z0-9-]+$/.test(t) && !indonesianMorphology.test(t) && t.length >= 3) {
+      continue;
+    }
+    const root = normalizeIndonesianRoot(t);
+    if (root && ID_EN_VISUAL_LEXICON[root]) {
+      mapped.push(...ID_EN_VISUAL_LEXICON[root].split(/\s+/));
+      continue;
+    }
+    if (/^[a-z0-9-]+$/.test(t) && !indonesianMorphology.test(t) && t.length >= 3) {
       passThrough.push(t);
     }
   }
 
   const primaryPool = mapped.length > 0 ? [...mapped, ...passThrough] : passThrough;
+  const baseWords = base
+    ? base
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !ID_EN_STOPWORDS.has(w))
+    : [];
+
   const combined = Array.from(
-    new Set([
-      ...primaryPool,
-      ...(base ? base.toLowerCase().split(/\s+/).filter((w) => w.length >= 3 && !ID_EN_STOPWORDS.has(w)) : []),
-    ])
+    new Set(primaryPool.length >= 2 ? primaryPool : [...primaryPool, ...baseWords])
   ).filter(Boolean);
 
-  return combined.slice(0, 3).join(' ').trim() || base || 'documentary studio scene';
+  return combined.slice(0, 4).join(' ').trim() || base || 'cinematic documentary';
 }
 
 function cleanTopicCore(rawTopic: string): string {
@@ -467,20 +559,16 @@ export function buildViralTemplateFallback(params: {
   const isDialogue = Boolean(params.dialogueMode);
   const visualBase = extractEnglishVisualQuery(topicLabel, params.knowledge?.englishQuery);
   const visualModifiersEn = [
-    'close up',
-    'workspace desk',
-    'handcraft action',
-    'customer scene',
-    'studio lighting',
-    'wide shot',
-    'planning notebook',
-    'daily lifestyle',
-    'cinematic angle',
-    'clean architecture',
-    'portrait focus',
-    'natural daylight',
-    'analytical chart',
-    'editorial frame',
+    'cinematic lighting',
+    'dramatic close up',
+    'atmospheric wide shot',
+    'natural light',
+    'editorial photography',
+    'golden hour light',
+    'moody depth of field',
+    'authentic documentary angle',
+    'architectural detail',
+    'soft rim lighting',
   ];
 
   const padSceneWords = (text: string, targetWords: number, extensionBank: string[]): string => {
@@ -519,8 +607,8 @@ export function buildViralTemplateFallback(params: {
     narration: hookRaw,
     durationSec: Math.max(4, Math.min(9, Math.round(hookWords / wordRate + 0.5))),
     visualHint: isEnglish ? `Arresting opener directly depicting ${topicLabel}` : `Visual pembuka yang langsung menampilkan ${topicLabel}`,
-    visualSearchQuery: `${visualBase} ${visualModifiersEn[0]}`.trim(),
-    visualPrompt: `Dramatic cinematic focal shot directly depicting ${visualBase}, crisp studio lighting, high detail, zero text`,
+    visualSearchQuery: visualBase,
+    visualPrompt: `Dramatic cinematic focal shot directly depicting ${visualBase}, crisp atmospheric lighting, high detail, zero text`,
   });
 
   // 2. BODY SCENES (skala dinamis 2 s.d. 13 segmen agar durasi 30s / 45s / 60s / 90s / 180s / 300s pas)
@@ -749,8 +837,8 @@ export function buildViralTemplateFallback(params: {
 
     const words = narration.split(/\s+/).filter(Boolean).length;
     const dur = Math.max(4, Math.round(words / wordRate));
-    const sceneSpecific = extractEnglishVisualQuery(`${title} ${narration.slice(0, 120)}`, visualBase);
-    const sceneQuery = `${sceneSpecific} ${mod}`.trim().split(/\s+/).slice(0, 5).join(' ');
+    const sceneSpecific = extractEnglishVisualQuery(narration.slice(0, 180), visualBase);
+    const sceneQuery = sceneSpecific.split(/\s+/).slice(0, 4).join(' ');
 
     scenes.push({
       id: `scene-${Date.now()}-${b + 2}`,
@@ -762,7 +850,7 @@ export function buildViralTemplateFallback(params: {
       visualHint: isEnglish ? `Visualizing ${title}` : `Menampilkan visual nyata untuk: ${title}`,
       visualSearchQuery: sceneQuery,
       visualKeywordTags: sceneQuery.split(/\s+/).slice(0, 5),
-      visualPrompt: `Editorial documentary photo clearly showing ${sceneSpecific} in a ${mod} setting, crisp natural lighting, sharp focus, zero text`,
+      visualPrompt: `Editorial documentary photo clearly depicting ${sceneSpecific} (${visualBase}), ${mod}, sharp focus, zero text`,
     });
   }
 
@@ -779,8 +867,8 @@ export function buildViralTemplateFallback(params: {
     narration: ctaNarration,
     durationSec: Math.max(5, Math.round(ctaWords / wordRate + 0.6)),
     visualHint: isEnglish ? 'Clean closing scene with space for Subscribe CTA' : 'Penutup bersih dengan ruang CTA Subscribe',
-    visualSearchQuery: `${visualBase} wide shot`.trim(),
-    visualPrompt: `Minimalist dark studio closing scene subtly featuring ${visualBase}, clean negative space for subscribe CTA, zero text`,
+    visualSearchQuery: visualBase,
+    visualPrompt: `Minimalist atmospheric closing scene subtly featuring ${visualBase}, clean negative space for subscribe CTA, zero text`,
   });
 
   if (isEnglish) {

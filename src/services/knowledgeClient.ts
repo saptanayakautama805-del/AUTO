@@ -390,8 +390,26 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
   }
 
   if (urls.length < 4) {
+    const tokens = clean
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+    const hasBookIntent = /\b(book|books|novel|library|notebook|buku|perpustakaan|catatan)\b/i.test(clean);
+    const isRelevantClientHit = (titleText: string, srcUrl?: string) => {
+      const low = titleText.toLowerCase();
+      if (srcUrl && /\.(pdf|djvu)\//i.test(srcUrl)) return false;
+      if (/(flag of|coat of arms|emblem of|locator map|blank map|diagram|logo|signature)/.test(low)) {
+        return false;
+      }
+      if (!hasBookIntent && /\b(open book|notebook|textbook|library|bookshelf|office desk|paperback)\b/i.test(low)) {
+        return false;
+      }
+      return tokens.length === 0 || tokens.some((t) => new RegExp(`(?:^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(low));
+    };
+
     const endpoints = [
-      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(kw)}&page_size=6&mature=false`,
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(kw)}&page_size=12&mature=false`,
       `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
         clean
       )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
@@ -400,17 +418,19 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
       )}&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=1280&format=json&origin=*`,
       `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
         kw
-      )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=1080&format=json&origin=*`,
+      )}&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime&iiurlwidth=1080&format=json&origin=*`,
     ];
 
     for (const ep of endpoints) {
       if (ep.includes('api.openverse.org')) {
         const ovData = (await fetchJsonWithTimeout(ep, 4500)) as {
-          results?: Array<{ id?: string; thumbnail?: string }>;
+          results?: Array<{ id?: string; title?: string; thumbnail?: string }>;
         } | null;
         for (const r of ovData?.results || []) {
           const thumb = r.thumbnail || (r.id ? `https://api.openverse.org/v1/images/${r.id}/thumb/` : '');
-          if (thumb && !urls.includes(thumb)) urls.push(thumb);
+          if (thumb && r.title && isRelevantClientHit(r.title) && !urls.includes(thumb)) {
+            urls.push(thumb);
+          }
           if (urls.length >= 6) break;
         }
         if (urls.length >= 6) break;
@@ -422,6 +442,7 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
           pages?: Record<
             string,
             {
+              title?: string;
               thumbnail?: { source?: string };
               imageinfo?: Array<{ thumburl?: string; url?: string; mime?: string }>;
             }
@@ -430,15 +451,14 @@ export async function fetchTopicRealImages(topic: string): Promise<string[]> {
       } | null;
       const pages = Object.values(data?.query?.pages ?? {});
       for (const p of pages) {
-        const titleStr = String((p as { title?: string }).title || '').toLowerCase();
-        if (/(flag of|coat of arms|emblem of|locator map|blank map|diagram|logo|signature)/.test(titleStr)) {
-          continue;
-        }
+        const titleStr = String(p?.title || '');
         const src =
           p?.thumbnail?.source ||
           p?.imageinfo?.[0]?.thumburl ||
           p?.imageinfo?.[0]?.url;
-        if (src && /\.(jpe?g|png|webp)(\?|$)/i.test(src) && !urls.includes(src)) {
+        if (!src || !/\.(jpe?g|png|webp)(\?|$)/i.test(src)) continue;
+        if (!isRelevantClientHit(titleStr, src)) continue;
+        if (!urls.includes(src)) {
           urls.push(src);
         }
       }
@@ -467,7 +487,8 @@ export async function searchAccurateMediaForScene(
   query: string,
   aspectRatio: AspectRatio,
   preferVideo = true,
-  projectTopic?: string
+  projectTopic?: string,
+  sceneNarration?: string
 ): Promise<AccurateMediaItem[]> {
   const clean = normalizeQuery(query) || query.trim();
   if (!clean) return [];
@@ -479,12 +500,15 @@ export async function searchAccurateMediaForScene(
   if (!isStaticHost) {
     try {
       const topicParam = projectTopic?.trim() ? `&topic=${encodeURIComponent(projectTopic.trim().slice(0, 100))}` : '';
+      const narrationParam = sceneNarration?.trim()
+        ? `&narration=${encodeURIComponent(sceneNarration.trim().slice(0, 140))}`
+        : '';
       const data = (await fetchJsonWithTimeout(
-        `/api/media/search?q=${encodeURIComponent(clean)}&type=${preferVideo ? 'all' : 'image'}${topicParam}`,
+        `/api/media/search?q=${encodeURIComponent(clean)}&type=${preferVideo ? 'all' : 'image'}${topicParam}${narrationParam}`,
         8500
       )) as { items?: AccurateMediaItem[] } | null;
 
-      if (data?.items && data.items.length > 0) {
+      if (data?.items) {
         return [...data.items].sort((a, b) => {
           const aLandscape = (a.width || 16) >= (a.height || 9);
           const wantLandscape = aspectRatio === '16:9';
@@ -499,7 +523,7 @@ export async function searchAccurateMediaForScene(
     }
   }
 
-  // Fallback: direct Wikipedia image search for static host
+  // Fallback: direct Wikipedia/Openverse filtered image search only on static host / network error
   const imgs = await fetchTopicRealImages(clean);
   return imgs.map((dataUrl, i) => ({
     id: `fallback-img-${i + 1}`,
@@ -509,7 +533,7 @@ export async function searchAccurateMediaForScene(
     previewUrl: dataUrl,
     source: 'Wikipedia Media',
     sourcePageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(clean.replace(/\s+/g, '_'))}`,
-    score: 70 - i * 4,
+    score: 72 - i * 4,
   }));
 }
 

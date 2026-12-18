@@ -12,6 +12,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
+import { extractEnglishVisualQuery } from '../services/geminiClient';
 import { generateVisualPromptsWithBestAi } from '../services/multiAiClient';
 import {
   AccurateMediaItem,
@@ -98,10 +99,24 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     }
   };
 
+  const resolveSceneQuery = (scene: SceneSegment): string => {
+    const topicEn = extractEnglishVisualQuery(project.topic || project.selectedTitle || '');
+    return (
+      scene.visualSearchQuery ||
+      extractEnglishVisualQuery(`${scene.narration} ${scene.visualHint}`, topicEn) ||
+      topicEn ||
+      project.topic ||
+      scene.title ||
+      ''
+    ).trim();
+  };
+
   const fetchOpenImageDataUrl = async (scene: SceneSegment): Promise<string | null> => {
+    const topicEn = extractEnglishVisualQuery(project.topic || project.selectedTitle || '');
+    const sceneQueryEn = resolveSceneQuery(scene);
     const promptText =
       scene.visualPrompt.trim() ||
-      `${project.visualStyle} scene of ${scene.title}, ${scene.visualHint || scene.narration.slice(0, 120)}`;
+      `${project.visualStyle} scene clearly depicting ${sceneQueryEn}${topicEn && !sceneQueryEn.includes(topicEn) ? ` (${topicEn})` : ''}`;
     const w = project.aspectRatio === '16:9' ? 1280 : 720;
     const h = project.aspectRatio === '16:9' ? 720 : 1280;
     const seed = Math.floor(Math.random() * 100000);
@@ -118,7 +133,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5500);
+      const timeoutId = setTimeout(() => controller.abort(), 7500);
       const res = await fetch(target, { signal: controller.signal });
       clearTimeout(timeoutId);
       if (!res.ok) return null;
@@ -136,9 +151,10 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
   };
 
   const handleGenerateOpenImage = async (scene: SceneSegment) => {
+    const query = resolveSceneQuery(scene);
     const promptText =
       scene.visualPrompt.trim() ||
-      `${project.visualStyle} scene of ${scene.title}, ${scene.visualHint || scene.narration.slice(0, 120)}`;
+      `${project.visualStyle} scene clearly depicting ${query}`;
     const sceneIdx = Math.max(
       0,
       project.scenes.findIndex((s) => s.id === scene.id)
@@ -146,14 +162,6 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
     setGeneratingImageId(scene.id);
     try {
-      const query = (
-        scene.visualSearchQuery ||
-        scene.visualHint ||
-        scene.title ||
-        project.topic ||
-        ''
-      ).trim();
-
       let dataUrl: string | null = null;
       let source: SceneSegment['imageSource'] = 'uploaded';
 
@@ -161,7 +169,8 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
         query,
         project.aspectRatio,
         false,
-        project.topic || project.selectedTitle
+        project.topic || project.selectedTitle,
+        scene.narration
       ).catch(() => [] as AccurateMediaItem[]);
       if (matched.length > 0) {
         const downloaded = await downloadMediaItemForCanvas(matched[0]).catch(() => null);
@@ -176,10 +185,8 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
         if (dataUrl) source = 'pollinations';
       }
 
-      if (!dataUrl) {
-        const wikiImages = await fetchTopicRealImages(
-          scene.visualSearchQuery || project.topic || project.selectedTitle || scene.title
-        ).catch(() => [] as string[]);
+      if (!dataUrl && query) {
+        const wikiImages = await fetchTopicRealImages(query).catch(() => [] as string[]);
         if (wikiImages.length > 0) {
           dataUrl = wikiImages[sceneIdx % wikiImages.length];
         }
@@ -196,6 +203,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
           s.id === scene.id
             ? {
                 ...s,
+                visualSearchQuery: s.visualSearchQuery || query,
                 visualPrompt: s.visualPrompt || promptText,
                 imageDataUrl: dataUrl || s.imageDataUrl,
                 imageSource: source,
@@ -223,10 +231,12 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     if (project.scenes.length === 0) return;
     setIsGeneratingAllVisuals(true);
     const usedUrls = new Set<string>();
+    const usedWikiUrls = new Set<string>();
     try {
-      const wikiImages = await fetchTopicRealImages(project.topic || project.selectedTitle || 'edukasi').catch(
-        () => [] as string[]
-      );
+      const topicSeedEn = extractEnglishVisualQuery(project.topic || project.selectedTitle || '');
+      const wikiImages = topicSeedEn
+        ? await fetchTopicRealImages(topicSeedEn).catch(() => [] as string[])
+        : ([] as string[]);
 
       const nextScenes = [...project.scenes];
       for (let i = 0; i < nextScenes.length; i += 2) {
@@ -235,20 +245,15 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
           batch.map(async (idx) => {
             const sc = nextScenes[idx];
             if (sc.videoDataUrl || (sc.imageDataUrl && sc.imageSource !== 'canvas-card')) return;
-            const query = (
-              sc.visualSearchQuery ||
-              sc.visualHint ||
-              sc.title ||
-              project.topic ||
-              ''
-            ).trim();
+            const query = resolveSceneQuery(sc);
             const items = await searchAccurateMediaForScene(
               query,
               project.aspectRatio,
               true,
-              project.topic || project.selectedTitle
+              project.topic || project.selectedTitle,
+              sc.narration
             ).catch(() => [] as AccurateMediaItem[]);
-            const pick = items.find((m) => !usedUrls.has(m.url)) || items[0];
+            const pick = items.find((m) => !usedUrls.has(m.url));
             if (pick) {
               usedUrls.add(pick.url);
               const dl = await downloadMediaItemForCanvas(pick).catch(() => null);
@@ -257,27 +262,66 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   dl.mediaType === 'video'
                     ? {
                         ...sc,
+                        visualSearchQuery: sc.visualSearchQuery || query,
                         videoDataUrl: dl.dataUrl,
                         videoBlob: dl.blob,
                         videoFileName: `${pick.source}: ${pick.title}`,
                         imageSource: 'uploaded',
                       }
-                    : { ...sc, imageDataUrl: dl.dataUrl, imageSource: 'uploaded' };
+                    : {
+                        ...sc,
+                        visualSearchQuery: sc.visualSearchQuery || query,
+                        imageDataUrl: dl.dataUrl,
+                        imageSource: 'uploaded',
+                      };
                 return;
               }
             }
             const openUrl = await fetchOpenImageDataUrl(sc);
             if (openUrl) {
-              nextScenes[idx] = { ...sc, imageDataUrl: openUrl, imageSource: 'pollinations' };
-            } else if (wikiImages.length > 0) {
               nextScenes[idx] = {
                 ...sc,
-                imageDataUrl: wikiImages[idx % wikiImages.length],
+                visualSearchQuery: sc.visualSearchQuery || query,
+                imageDataUrl: openUrl,
+                imageSource: 'pollinations',
+              };
+              return;
+            }
+            if (items[0]) {
+              const dl = await downloadMediaItemForCanvas(items[0]).catch(() => null);
+              if (dl?.dataUrl) {
+                nextScenes[idx] =
+                  dl.mediaType === 'video'
+                    ? {
+                        ...sc,
+                        visualSearchQuery: sc.visualSearchQuery || query,
+                        videoDataUrl: dl.dataUrl,
+                        videoBlob: dl.blob,
+                        videoFileName: `${items[0].source}: ${items[0].title}`,
+                        imageSource: 'uploaded',
+                      }
+                    : {
+                        ...sc,
+                        visualSearchQuery: sc.visualSearchQuery || query,
+                        imageDataUrl: dl.dataUrl,
+                        imageSource: 'uploaded',
+                      };
+                return;
+              }
+            }
+            const unusedWiki = wikiImages.find((u) => !usedWikiUrls.has(u));
+            if (unusedWiki) {
+              usedWikiUrls.add(unusedWiki);
+              nextScenes[idx] = {
+                ...sc,
+                visualSearchQuery: sc.visualSearchQuery || query,
+                imageDataUrl: unusedWiki,
                 imageSource: 'pollinations',
               };
             } else {
               nextScenes[idx] = {
                 ...sc,
+                visualSearchQuery: sc.visualSearchQuery || query,
                 imageDataUrl: generateOfflineCanvasCard(sc, idx, project.aspectRatio),
                 imageSource: 'canvas-card',
               };
@@ -326,13 +370,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
   };
 
   const handleMatchAccurateMediaForScene = async (scene: SceneSegment) => {
-    const query = (
-      scene.visualSearchQuery ||
-      scene.visualHint ||
-      scene.title ||
-      project.topic ||
-      ''
-    ).trim();
+    const query = resolveSceneQuery(scene);
     if (!query) return;
     setMatchingSceneId(scene.id);
     try {
@@ -340,11 +378,12 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
         query,
         project.aspectRatio,
         true,
-        project.topic || project.selectedTitle
+        project.topic || project.selectedTitle,
+        scene.narration
       );
       setMatchedCandidates((prev) => ({ ...prev, [scene.id]: items }));
       if (items.length === 0) {
-        onNotify('info', `Belum ada foto/footage NASA atau Wikimedia yang cocok untuk "${query}".`);
+        onNotify('info', `Belum ada foto/footage yang benar-benar relevan untuk "${query}".`);
         return;
       }
       const best = items[0];
@@ -368,18 +407,13 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     try {
       for (let i = 0; i < project.scenes.length; i++) {
         const sc = project.scenes[i];
-        const query = (
-          sc.visualSearchQuery ||
-          sc.visualHint ||
-          sc.title ||
-          project.topic ||
-          ''
-        ).trim();
+        const query = resolveSceneQuery(sc);
         const items = await searchAccurateMediaForScene(
           query,
           project.aspectRatio,
           true,
-          project.topic || project.selectedTitle
+          project.topic || project.selectedTitle,
+          sc.narration
         );
         if (items.length > 0) {
           setMatchedCandidates((prev) => ({ ...prev, [sc.id]: items }));
@@ -397,7 +431,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
         appliedCount > 0 ? 'success' : 'info',
         appliedCount > 0
           ? `${appliedCount}/${project.scenes.length} adegan berhasil dicocokkan dengan media unik & akurat per adegan.`
-          : 'Tidak ada media stok eksternal yang lolos unduh — gunakan tombol Generate Semua Visual Adegan.'
+          : 'Tidak ada media stok eksternal yang lolos filter akurasi — gunakan tombol Generate Semua Visual Adegan.'
       );
     } finally {
       setIsMatchingAllMedia(false);

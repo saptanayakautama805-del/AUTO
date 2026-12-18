@@ -85,7 +85,8 @@ function splitScriptIntoSyncBeats(rawText: string, topicHint: string): Array<{
   return chunks.map((text, idx) => {
     const words = text.split(/\s+/).filter(Boolean).length;
     const dur = Math.max(3, Math.round((words / 2.5 + 0.5) * 10) / 10);
-    const visualQ = extractEnglishVisualQuery(`${text} ${topicHint}`, baseEn);
+    const beatEn = extractEnglishVisualQuery(text, baseEn);
+    const visualQ = beatEn || baseEn;
     const labelPreview = text.split(/\s+/).slice(0, 4).join(' ');
     return {
       title: `Beat ${idx + 1}: ${labelPreview}${words > 4 ? '...' : ''}`,
@@ -94,6 +95,41 @@ function splitScriptIntoSyncBeats(rawText: string, topicHint: string): Array<{
       visualSearchQuery: visualQ,
     };
   });
+}
+
+async function fetchBeatOpenImageDataUrl(
+  prompt: string,
+  aspectRatio: ScriptProject['aspectRatio'],
+  visualStyle: ScriptProject['visualStyle']
+): Promise<string | null> {
+  const w = aspectRatio === '16:9' ? 1280 : 720;
+  const h = aspectRatio === '16:9' ? 720 : 1280;
+  const seed = Math.floor(Math.random() * 100000);
+  const encodedPrompt = encodeURIComponent(
+    `${prompt.trim().slice(0, 200)}, ${visualStyle}, high quality, no text`
+  );
+  const rawUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
+  const isStaticHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.github.io') || window.location.protocol === 'file:');
+  const target = isStaticHost ? rawUrl : `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7500);
+    const res = await fetch(target, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/') || blob.size < 1200) return null;
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Gagal memproses gambar.'));
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
 }
 
 function formatClock(sec: number): string {
@@ -282,15 +318,17 @@ export const CapCutSyncStudio: React.FC<CapCutSyncStudioProps> = ({
         title: b.title,
         narration: b.narration,
         durationSec: b.durationSec,
-        visualHint: prev?.visualHint || b.title,
+        visualHint: sameNarration ? prev?.visualHint || b.title : b.title,
         visualSearchQuery: b.visualSearchQuery,
         visualKeywordTags: b.visualSearchQuery.split(/\s+/).slice(0, 5),
-        visualPrompt: prev?.visualPrompt || `${project.visualStyle} scene clearly depicting ${b.visualSearchQuery}, crisp lighting, zero text`,
-        imageDataUrl: prev?.imageDataUrl,
-        imageSource: prev?.imageSource,
-        videoDataUrl: prev?.videoDataUrl,
-        videoBlob: prev?.videoBlob,
-        videoFileName: prev?.videoFileName,
+        visualPrompt:
+          (sameNarration ? prev?.visualPrompt : '') ||
+          `${project.visualStyle} scene clearly depicting ${b.visualSearchQuery}, crisp lighting, zero text`,
+        imageDataUrl: sameNarration ? prev?.imageDataUrl : undefined,
+        imageSource: sameNarration ? prev?.imageSource : undefined,
+        videoDataUrl: sameNarration ? prev?.videoDataUrl : undefined,
+        videoBlob: sameNarration ? prev?.videoBlob : undefined,
+        videoFileName: sameNarration ? prev?.videoFileName : undefined,
         audioDataUrl: sameNarration ? prev.audioDataUrl : undefined,
         audioDurationSec: sameNarration ? prev.audioDurationSec : undefined,
         audioSource: sameNarration ? prev.audioSource : undefined,
@@ -361,14 +399,16 @@ export const CapCutSyncStudio: React.FC<CapCutSyncStudioProps> = ({
         }
 
         if (!sc.videoDataUrl && (!sc.imageDataUrl || sc.imageSource === 'canvas-card')) {
-          const q = (sc.visualSearchQuery || extractEnglishVisualQuery(sc.narration, topicSeed)).trim();
+          const topicEn = extractEnglishVisualQuery(topicSeed);
+          const q = (sc.visualSearchQuery || extractEnglishVisualQuery(sc.narration, topicEn)).trim();
           const items = await searchAccurateMediaForScene(
             q,
             project.aspectRatio,
             true,
-            topicSeed
+            topicSeed,
+            sc.narration
           ).catch(() => [] as AccurateMediaItem[]);
-          const pick = items.find((m) => !usedUrls.has(m.url)) || items[0];
+          const pick = items.find((m) => !usedUrls.has(m.url));
           let applied = false;
           if (pick) {
             usedUrls.add(pick.url);
@@ -393,9 +433,52 @@ export const CapCutSyncStudio: React.FC<CapCutSyncStudioProps> = ({
                     };
             }
           }
+          if (!applied) {
+            const promptText =
+              sc.visualPrompt?.trim() ||
+              `${project.visualStyle} scene clearly depicting ${q}${topicEn && !q.includes(topicEn) ? ` for ${topicEn}` : ''}`;
+            const openImg = await fetchBeatOpenImageDataUrl(
+              promptText,
+              project.aspectRatio,
+              project.visualStyle
+            );
+            if (openImg) {
+              applied = true;
+              sc = {
+                ...sc,
+                visualSearchQuery: q,
+                visualPrompt: promptText,
+                imageDataUrl: openImg,
+                imageSource: 'pollinations',
+              };
+            }
+          }
+          if (!applied && items[0]) {
+            const dl = await downloadMediaItemForCanvas(items[0]).catch(() => null);
+            if (dl?.dataUrl) {
+              applied = true;
+              sc =
+                dl.mediaType === 'video'
+                  ? {
+                      ...sc,
+                      visualSearchQuery: q,
+                      videoDataUrl: dl.dataUrl,
+                      videoBlob: dl.blob,
+                      videoFileName: `${items[0].source}: ${items[0].title}`,
+                      imageSource: 'uploaded',
+                    }
+                  : {
+                      ...sc,
+                      visualSearchQuery: q,
+                      imageDataUrl: dl.dataUrl,
+                      imageSource: 'uploaded',
+                    };
+            }
+          }
           if (!applied && !sc.imageDataUrl) {
             sc = {
               ...sc,
+              visualSearchQuery: q,
               imageDataUrl: generateOfflineCanvasCard(sc, i, project.aspectRatio),
               imageSource: 'canvas-card',
             };
@@ -470,9 +553,10 @@ export const CapCutSyncStudio: React.FC<CapCutSyncStudioProps> = ({
 
   const handleSearchBeatMedia = async () => {
     if (!selectedScene) return;
+    const topicEn = extractEnglishVisualQuery(project.topic || project.selectedTitle || '');
     const q = (
       selectedScene.visualSearchQuery ||
-      extractEnglishVisualQuery(selectedScene.narration, project.topic)
+      extractEnglishVisualQuery(selectedScene.narration, topicEn)
     ).trim();
     if (!q) return;
     setIsSearchingBeatMedia(true);
@@ -481,11 +565,12 @@ export const CapCutSyncStudio: React.FC<CapCutSyncStudioProps> = ({
         q,
         project.aspectRatio,
         true,
-        project.topic || project.selectedTitle
+        project.topic || project.selectedTitle,
+        selectedScene.narration
       );
       setBeatMediaHits(items.slice(0, 6));
       if (items.length === 0) {
-        onNotify('info', `Belum ditemukan media untuk "${q}". Coba kata kunci bahasa Inggris lebih singkat.`);
+        onNotify('info', `Belum ditemukan media yang akurat untuk "${q}". Coba kata kunci bahasa Inggris lebih spesifik.`);
       }
     } finally {
       setIsSearchingBeatMedia(false);

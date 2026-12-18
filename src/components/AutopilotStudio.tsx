@@ -25,6 +25,7 @@ import { convertVideoBlobToMp4Best } from '../services/browserFfmpeg';
 import {
   buildLocalVisualPromptsFallback,
   buildViralTemplateFallback,
+  extractEnglishVisualQuery,
 } from '../services/geminiClient';
 import {
   AI_PROVIDER_OPTIONS,
@@ -297,7 +298,7 @@ async function fetchFreeOpenImage(prompt: string, aspectRatio: AspectRatio, styl
       : `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 7500);
     const res = await fetch(target, { signal: controller.signal });
     clearTimeout(timer);
     if (target.startsWith('/api/image-proxy')) {
@@ -539,6 +540,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     unlockedAudioCtx?: AudioContext;
   }): Promise<{ project: ScriptProject; render: RenderResult; seo: SeoPackage }> => {
     const { baseProject, controller, unlockedAudioCtx } = params;
+    pollinationsTimedOutCount = 0;
     let workingProject: ScriptProject = { ...baseProject };
     let cleanTopic = workingProject.topic.trim();
 
@@ -756,9 +758,11 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     const visualScenes: SceneSegment[] = [...workingProject.scenes];
     const usedMediaUrls = new Set<string>();
     const usedWikiUrls = new Set<string>();
+    const topicEnglish = extractEnglishVisualQuery(cleanTopic);
     const wikiQuery = (
       knowledge?.englishQuery ||
       visualScenes[0]?.visualSearchQuery ||
+      topicEnglish ||
       cleanTopic
     ).trim();
     const fallbackWikiImagesPromise = fetchTopicRealImages(wikiQuery).catch(() => [] as string[]);
@@ -772,8 +776,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
       const sceneSearchQuery = (
         sc.visualSearchQuery ||
-        sc.visualHint ||
-        sc.title ||
+        extractEnglishVisualQuery(`${sc.narration} ${sc.visualHint}`, topicEnglish) ||
         wikiQuery
       ).trim();
       const promptText =
@@ -805,10 +808,10 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
         sceneSearchQuery,
         workingProject.aspectRatio,
         true,
-        cleanTopic
+        cleanTopic,
+        sc.narration
       ).catch(() => []);
-      const freshCandidate =
-        sceneMatches.find((m) => !usedMediaUrls.has(m.url)) || sceneMatches[0];
+      const freshCandidate = sceneMatches.find((m) => !usedMediaUrls.has(m.url));
       if (freshCandidate) {
         usedMediaUrls.add(freshCandidate.url);
         const downloaded = await downloadMediaItemForCanvas(freshCandidate).catch(() => null);
@@ -850,6 +853,33 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             imageDataUrl: openImg,
             imageSource: 'pollinations',
           };
+          continue;
+        }
+      }
+
+      const repeatCandidate = sceneMatches[0];
+      if (repeatCandidate) {
+        const downloaded = await downloadMediaItemForCanvas(repeatCandidate).catch(() => null);
+        if (downloaded?.dataUrl) {
+          if (downloaded.mediaType === 'video') {
+            visualScenes[i] = {
+              ...sc,
+              visualPrompt: promptText,
+              visualSearchQuery: sceneSearchQuery,
+              videoDataUrl: downloaded.dataUrl,
+              videoBlob: downloaded.blob,
+              videoFileName: `${repeatCandidate.source}: ${repeatCandidate.title}`,
+              imageSource: 'uploaded',
+            };
+          } else {
+            visualScenes[i] = {
+              ...sc,
+              visualPrompt: promptText,
+              visualSearchQuery: sceneSearchQuery,
+              imageDataUrl: downloaded.dataUrl,
+              imageSource: 'uploaded',
+            };
+          }
           continue;
         }
       }

@@ -851,6 +851,18 @@ async function searchAcademicGlobal(query: string): Promise<{
   return { facts: facts.slice(0, 4), items: items.slice(0, 5) };
 }
 
+function normalizeIndoVisualInput(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\bal[-\s]?fatihah?\b/gi, ' alfatihah ')
+    .replace(/\bal[-\s]?qur'?an\b/gi, ' quran ')
+    .replace(/\bsurat\s+(al[-\s]?[a-z]+|an[-\s]?[a-z]+|at[-\s]?[a-z]+|ar[-\s]?[a-z]+|as[-\s]?[a-z]+|yasin|kahfi|mulk|rahman|ikhlas|falaq|nas)\b/gi, ' surah $1 ')
+    .replace(/\bgua\s+hira\b/gi, ' hira ')
+    .replace(/\bka'?bah\b/gi, ' kabah ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function buildLocalEnglishVisualFallback(rawQuery: string): string {
   const idToEn: Record<string, string> = {
     kucing: 'cat',
@@ -878,7 +890,7 @@ function buildLocalEnglishVisualFallback(rawQuery: string): string {
     teknologi: 'futuristic technology',
     robot: 'robotics artificial intelligence',
     uang: 'finance money currency',
-    bisnis: 'business office',
+    bisnis: 'business',
     saham: 'stock market trading',
     emas: 'gold bullion',
     kesehatan: 'medical health science',
@@ -901,7 +913,40 @@ function buildLocalEnglishVisualFallback(rawQuery: string): string {
     korea: 'seoul korea',
     amerika: 'united states',
     islam: 'islamic architecture mosque',
+    muslim: 'islamic mosque',
     masjid: 'grand mosque',
+    alfatihah: 'al-fatiha quran',
+    fatihah: 'al-fatiha quran',
+    surah: 'quran surah',
+    quran: 'quran calligraphy',
+    ayat: 'quran calligraphy',
+    wahyu: 'revelation mecca',
+    turun: 'revelation mecca',
+    turunnya: 'revelation mecca',
+    diturunkan: 'revelation mecca',
+    nuzul: 'quran revelation mecca',
+    hira: 'jabal al-nour mecca',
+    gua: 'mountain cave desert',
+    jibril: 'heavenly light',
+    malaikat: 'light beams sky',
+    mekah: 'mecca kaaba',
+    mekkah: 'mecca kaaba',
+    makkah: 'mecca kaaba',
+    kabah: 'kaaba mecca',
+    madinah: 'medina mosque',
+    nabi: 'medina mosque',
+    rasul: 'medina mosque',
+    rasulullah: 'medina mosque',
+    muhammad: 'medina mosque',
+    sholat: 'islamic prayer mosque',
+    shalat: 'islamic prayer mosque',
+    salat: 'islamic prayer mosque',
+    doa: 'islamic prayer',
+    ibadah: 'mosque prayer',
+    ramadhan: 'ramadan mosque',
+    puasa: 'ramadan crescent',
+    kaligrafi: 'arabic calligraphy',
+    manuskrip: 'ancient manuscript calligraphy',
     sains: 'science laboratory',
     fisika: 'physics quantum',
     kimia: 'chemistry lab',
@@ -914,28 +959,28 @@ function buildLocalEnglishVisualFallback(rawQuery: string): string {
     bencana: 'natural disaster storm',
     gempa: 'earthquake damage',
     tsunami: 'ocean wave tsunami',
-    fokus: 'deep focus desk',
-    kerja: 'modern office workspace',
+    fokus: 'deep focus',
+    kerja: 'workspace',
     kebiasaan: 'morning routine habit',
-    modal: 'startup finance planning',
-    usaha: 'small business cafe',
-    jualan: 'retail shop marketing',
+    modal: 'startup finance',
+    usaha: 'small business',
+    jualan: 'retail shop',
     investasi: 'stock market finance',
-    belajar: 'study books learning',
+    belajar: 'learning education',
     tidurberkualitas: 'restful sleep bedroom',
     olahraga: 'fitness workout gym',
-    kesuksesan: 'business achievement mountain',
-    sukses: 'success mountain summit',
+    kesuksesan: 'mountain summit',
+    sukses: 'mountain summit',
     kafe: 'coffee shop barista',
-    resep: 'cooking kitchen recipe',
-    coding: 'software programming laptop',
+    resep: 'cooking kitchen',
+    coding: 'software programming',
     kreatif: 'creative design studio',
     peradaban: 'ancient civilization architecture',
     romawi: 'ancient rome colosseum',
     alam: 'scenic nature landscape',
-    keluarga: 'family warm lifestyle',
-    anak: 'education children learning',
-    buku: 'library books reading',
+    keluarga: 'family lifestyle',
+    anak: 'children learning',
+    buku: 'library books',
     meditasi: 'calm mindfulness meditation',
     stres: 'mental relaxation calm',
   };
@@ -945,14 +990,31 @@ function buildLocalEnglishVisualFallback(rawQuery: string): string {
     'dalam', 'secara', 'paling', 'sangat', 'bisa', 'dapat', 'akan', 'tidak',
     'bukan', 'suka', 'sering', 'selalu', 'ternyata', 'viral', 'terbaru',
     'cara', 'tips', 'ide', 'langkah', 'kesalahan', 'kecil', 'diam', 'bikin', 'drastis',
-    'the', 'and', 'for', 'with', 'about', 'why', 'how', 'what', 'fact', 'facts',
+    'kisah', 'cerita', 'asal', 'usul', 'mengenai', 'surat',
+    'the', 'and', 'for', 'with', 'about', 'why', 'how', 'what', 'fact', 'facts', 'story',
   ]);
-  const tokens = rawQuery
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
+  const normalized = normalizeIndoVisualInput(rawQuery);
+  const hasQuranMarkers = /\b(alfatihah|fatihah|surah|quran|ayat|wahyu|hira|mekah|mekkah|makkah|madinah|masjid|islam|sholat|shalat|nabi)\b/.test(
+    normalized
+  );
+  const tokens = normalized
+    .replace(/[^a-z0-9\s-]/g, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !stop.has(t));
-  const mapped = tokens.map((t) => idToEn[t] || t);
+  const mapped: string[] = [];
+  for (const t of tokens) {
+    if (t === 'surat' && hasQuranMarkers) {
+      mapped.push('quran surah');
+      continue;
+    }
+    const cleanRoot = t.replace(/(nya|kan|lah)$/i, '');
+    const hit = idToEn[t] || idToEn[cleanRoot];
+    if (hit) {
+      mapped.push(...hit.split(/\s+/));
+    } else {
+      mapped.push(t);
+    }
+  }
   return Array.from(new Set(mapped)).slice(0, 5).join(' ') || rawQuery;
 }
 
@@ -965,13 +1027,31 @@ async function translateQueryToEnglishServer(rawQuery: string): Promise<string> 
   const cached = visualQueryTranslationCache.get(cacheKey);
   if (cached) return cached;
 
-  const hasIndonMarkers =
-    /\b(kenapa|mengapa|bagaimana|fakta|rahasia|dibalik|sejarah|cara|kucing|anjing|tidur|bumi|laut|teknologi|manusia|otak|uang|bisnis|hutan|gunung|indonesia|misteri|penyakit|olahraga|makanan|luar\s+angkasa|dunia|hewan|tumbuhan)\b/i.test(
-      clean
+  const normalized = normalizeIndoVisualInput(clean);
+  const localMapped = buildLocalEnglishVisualFallback(clean);
+  const hasDomainIndoMarkers =
+    /\b(alfatihah|fatihah|quran|surah|wahyu|turunnya|diturunkan|nuzul|jibril|hira|mekah|mekkah|makkah|madinah|kabah|masjid|sholat|shalat|nabi|rasul)\b/i.test(
+      normalized
     );
 
-  // Use fast zero-key translation + English noun/keyword extraction (keeps LLM quota free for script generation)
-  if (hasIndonMarkers || clean.split(/\s+/).length > 2) {
+  // For domain-specific Indonesian phrases (e.g. Quranic/Islamic history), deterministic lexicon mapping
+  // prevents machine translators from mistranslating "surat" as "letter"/"book" or truncating "quran".
+  if (hasDomainIndoMarkers) {
+    if (visualQueryTranslationCache.size > 200) {
+      const firstKey = visualQueryTranslationCache.keys().next().value;
+      if (firstKey) visualQueryTranslationCache.delete(firstKey);
+    }
+    visualQueryTranslationCache.set(cacheKey, localMapped);
+    return localMapped;
+  }
+
+  const hasIndonMarkers =
+    /\b(kenapa|mengapa|bagaimana|fakta|rahasia|dibalik|sejarah|cara|kisah|cerita|kucing|anjing|tidur|bumi|laut|teknologi|manusia|otak|uang|bisnis|hutan|gunung|indonesia|misteri|penyakit|olahraga|makanan|luar\s+angkasa|dunia|hewan|tumbuhan|yang|dan|untuk|dengan|dari)\b/i.test(
+      normalized
+    );
+
+  // Only call MyMemory when Indonesian markers are genuinely present (never mangle already-English queries)
+  if (hasIndonMarkers) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3200);
     try {
@@ -989,7 +1069,7 @@ async function translateQueryToEnglishServer(rawQuery: string): Promise<string> 
             'why', 'how', 'what', 'when', 'where', 'who', 'which', 'do', 'does', 'did',
             'is', 'are', 'was', 'were', 'be', 'been', 'the', 'a', 'an', 'and', 'or',
             'for', 'of', 'in', 'on', 'at', 'to', 'from', 'with', 'about', 'into',
-            'fact', 'facts', 'secret', 'secrets', 'truth', 'reason', 'reasons',
+            'fact', 'facts', 'secret', 'secrets', 'truth', 'reason', 'reasons', 'story',
             'can', 'could', 'would', 'should', 'that', 'this', 'these', 'those',
             'hours', 'hour', 'minutes', 'seconds', 'day', 'days', 'many', 'most', 'really', 'your',
             'small', 'little', 'big', 'huge', 'secretly', 'silently', 'mistake', 'mistakes',
@@ -1019,13 +1099,12 @@ async function translateQueryToEnglishServer(rawQuery: string): Promise<string> 
     }
   }
 
-  const fallback = buildLocalEnglishVisualFallback(clean);
   if (visualQueryTranslationCache.size > 200) {
     const firstKey = visualQueryTranslationCache.keys().next().value;
     if (firstKey) visualQueryTranslationCache.delete(firstKey);
   }
-  visualQueryTranslationCache.set(cacheKey, fallback);
-  return fallback;
+  visualQueryTranslationCache.set(cacheKey, localMapped);
+  return localMapped;
 }
 
 async function searchWikidataEntities(query: string): Promise<{
@@ -2365,16 +2444,20 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
     try {
       const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
       const rawTopic = typeof req.query.topic === 'string' ? req.query.topic.trim() : '';
+      const rawNarration = typeof req.query.narration === 'string' ? req.query.narration.trim() : '';
       const mediaType = typeof req.query.type === 'string' ? req.query.type : 'all';
       if (!rawQuery || rawQuery.length < 2) {
         res.status(400).json({ error: 'Parameter q wajib diisi minimal 2 karakter.' });
         return;
       }
       const query = rawQuery.slice(0, 140);
-      const [translatedQuery, translatedTopic] = await Promise.all([
+      const [translatedQuery, translatedTopic, translatedNarration] = await Promise.all([
         translateQueryToEnglishServer(query),
         rawTopic && rawTopic.toLowerCase() !== query.toLowerCase()
           ? translateQueryToEnglishServer(rawTopic)
+          : Promise.resolve(''),
+        rawNarration && rawNarration.length >= 6
+          ? translateQueryToEnglishServer(rawNarration.slice(0, 140))
           : Promise.resolve(''),
       ]);
       const searchEn = translatedQuery || query;
@@ -2398,17 +2481,71 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
       }
 
       const candidates: MediaCandidate[] = [];
+      const GENERIC_MEDIA_STOP = new Set([
+        'the', 'and', 'for', 'with', 'about', 'from', 'into', 'your', 'this', 'that',
+        'story', 'history', 'fact', 'facts', 'secret', 'secrets', 'close', 'shot', 'wide',
+        'cinematic', 'lighting', 'light', 'photo', 'image', 'video', 'scene', 'view',
+        'surah', 'chapter', 'list', 'first', 'part', 'how', 'why', 'what',
+      ]);
       const tokenize = (s: string) =>
         s
           .toLowerCase()
           .replace(/[^a-z0-9\s]/g, ' ')
           .split(/\s+/)
-          .filter((w) => w.length >= 3);
+          .filter((w) => w.length >= 3 && !GENERIC_MEDIA_STOP.has(w));
+
+      const expandTokenVariants = (tok: string): string[] => {
+        if (tok === 'fatiha' || tok === 'fatihah' || tok === 'alfatihah') {
+          return ['fatiha', 'fatihah', 'alfatihah'];
+        }
+        if (tok === 'quran' || tok === 'koran') {
+          return ['quran', 'koran', 'quranic'];
+        }
+        if (tok === 'mecca' || tok === 'makkah' || tok === 'mekkah' || tok === 'mekah') {
+          return ['mecca', 'makkah', 'mekkah'];
+        }
+        if (tok === 'medina' || tok === 'madinah') {
+          return ['medina', 'madinah'];
+        }
+        if (tok === 'kaaba' || tok === 'kaba' || tok === 'kabah') {
+          return ['kaaba', 'kaba', 'kaabah'];
+        }
+        if (tok === 'islamic' || tok === 'islam' || tok === 'muslim') {
+          return ['islam', 'islamic', 'muslim', 'mosque'];
+        }
+        return [tok];
+      };
+
+      const hasWholeTokenMatch = (haystackLower: string, tok: string): boolean => {
+        const variants = expandTokenVariants(tok);
+        return variants.some((v) => {
+          const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const re = v.length >= 5
+            ? new RegExp(`(?:^|[^a-z0-9])${esc}`, 'i')
+            : new RegExp(`(?:^|[^a-z0-9])${esc}(?:s|es)?(?:$|[^a-z0-9])`, 'i');
+          return re.test(haystackLower);
+        });
+      };
 
       const allQueryTokens = Array.from(
-        new Set([...tokenize(query), ...tokenize(searchEn), ...tokenize(rawTopic), ...tokenize(translatedTopic)])
+        new Set([
+          ...tokenize(searchEn),
+          ...tokenize(query),
+          ...tokenize(translatedTopic),
+          ...tokenize(rawTopic),
+          ...tokenize(translatedNarration),
+        ])
       );
       const coreTokens = Array.from(new Set([...tokenize(searchEn), ...tokenize(query)]));
+      const primaryAnchorTokens = Array.from(
+        new Set([...tokenize(searchEn), ...tokenize(translatedTopic)])
+      ).slice(0, 4);
+
+      const combinedUserIntent = `${rawQuery} ${rawTopic} ${rawNarration} ${searchEn} ${translatedTopic}`.toLowerCase();
+      const hasBookIntent = /\b(book|books|novel|library|bookshelf|notebook|textbook|diary|journal|stationery|buku|perpustakaan|catatan|menulis)\b/i.test(
+        combinedUserIntent
+      );
+      const hasDocumentScanIntent = /\b(pdf|scan|manuscript|page|halaman|dokumen)\b/i.test(combinedUserIntent);
 
       const isNoisyWikimediaAsset = (title: string) => {
         const low = title.toLowerCase();
@@ -2418,16 +2555,60 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         return false;
       };
 
-      const scoreMatch = (title: string, base: number, exactMatchBonus = 0): number | null => {
+      const isGenericBookOrOfficeTrap = (haystackLower: string): boolean => {
+        if (hasBookIntent) return false;
+        const looksLikeBookOrOffice = /\b(open book|bookshelf|library|textbook|notebook|paperback|hardcover|bookstore|diary|journal|stationery|office desk|study desk|laptop|planner|book cover|reading a book|flipping pages|stack of books|school book|novel|encyclopedia)\b/i.test(
+          haystackLower
+        ) || (/^book\b|\bbooks?\b/i.test(haystackLower) && !/\b(quran|koran|fatiha|calligraphy|mosque|mecca|kaaba|arab|islamic)\b/i.test(haystackLower));
+        if (!looksLikeBookOrOffice) return false;
+        const hasSpecificNonBookAnchor = primaryAnchorTokens.some(
+          (tok) => tok !== 'book' && tok !== 'books' && hasWholeTokenMatch(haystackLower, tok)
+        );
+        return !hasSpecificNonBookAnchor;
+      };
+
+      const isWrongNamedSurah = (titleLower: string): boolean => {
+        const asksFatiha = /\b(fatiha|fatihah|alfatihah)\b/i.test(combinedUserIntent);
+        if (!asksFatiha) return false;
+        if (/\bsurah\b|\bsura\b/i.test(titleLower) && !/\b(fatiha|fatihah|quran|chapters in the quran)\b/i.test(titleLower)) {
+          return true;
+        }
+        return /\b(saba \(surah\)|al-an'am|al-baqarah|al-fajr|al-kahf|yasin)\b/i.test(titleLower);
+      };
+
+      const scoreMatch = (
+        title: string,
+        base: number,
+        exactMatchBonus = 0,
+        extraContext = '',
+        requireStrongMultiMatch = false
+      ): number | null => {
         if (isNoisyWikimediaAsset(title)) return null;
-        const lower = title.toLowerCase();
-        const coreHits = coreTokens.filter((t) => lower.includes(t)).length;
-        const topicHits = allQueryTokens.filter((t) => lower.includes(t)).length;
-        if (coreHits === 0 && topicHits === 0 && exactMatchBonus === 0) {
+        const titleLower = title.toLowerCase();
+        if (isWrongNamedSurah(titleLower)) return null;
+
+        const haystack = `${titleLower} ${extraContext.toLowerCase()}`.trim();
+        if (isGenericBookOrOfficeTrap(haystack)) return null;
+
+        const coreHits = coreTokens.filter((t) => hasWholeTokenMatch(haystack, t)).length;
+        const topicHits = allQueryTokens.filter((t) => hasWholeTokenMatch(haystack, t)).length;
+        const titleOnlyHits = allQueryTokens.filter((t) => hasWholeTokenMatch(titleLower, t)).length;
+
+        if (coreHits === 0 && topicHits === 0) {
           return null;
         }
+        if (requireStrongMultiMatch && topicHits < 2 && coreHits < 2) {
+          return null;
+        }
+        if (coreTokens.length >= 2 && coreHits === 0 && titleOnlyHits === 0) {
+          return null;
+        }
+
         const ratio = coreTokens.length > 0 ? coreHits / coreTokens.length : 0;
-        const computed = Math.round(base + coreHits * 11 + topicHits * 4 + ratio * 18 + exactMatchBonus);
+        const titleBonus = titleOnlyHits >= 2 ? 8 : titleOnlyHits === 1 ? 3 : 0;
+        const computed = Math.round(
+          base + coreHits * 11 + topicHits * 4 + ratio * 16 + titleBonus + exactMatchBonus
+        );
         return Math.min(99, computed);
       };
 
@@ -2435,13 +2616,13 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         fetchTextSafe(
           `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
             compactSearchEn
-          )}&page_size=12&mature=false`,
+          )}&page_size=20&mature=false`,
           5200
         ),
         fetchTextSafe(
           `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
             compactSearchEn
-          )}&gsrlimit=10&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`,
+          )}&gsrlimit=12&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`,
           5200
         ),
         fetchTextSafe(
@@ -2469,12 +2650,12 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
           : fetchTextSafe(
               `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
                 `${compactSearchEn} AND mediatype:movies`
-              )}&fl[]=identifier,title&rows=4&output=json`,
+              )}&fl[]=identifier,title,description,subject&rows=6&output=json`,
               4500
             ),
       ]);
 
-      // 0. Openverse Creative Commons High-Quality Photography (20,000/day free, fast HTTPS proxy on api.openverse.org)
+      // 0. Openverse Creative Commons High-Quality Photography (strict keyword & anti-trap filtering)
       if (openverseRaw) {
         try {
           const ovData = JSON.parse(openverseRaw) as {
@@ -2487,13 +2668,19 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
               width?: number;
               height?: number;
               source?: string;
+              tags?: Array<{ name?: string }>;
             }>;
           };
           for (const [idx, item] of (ovData.results || []).entries()) {
             const thumb = item.thumbnail || (item.id ? `https://api.openverse.org/v1/images/${item.id}/thumb/` : '');
             if (!thumb || !thumb.startsWith('https://api.openverse.org/')) continue;
-            const cleanTitle = (item.title || compactSearchEn).trim();
-            const sc = scoreMatch(cleanTitle, 72, idx < 3 ? 8 : 2) ?? (idx < 4 ? 70 - idx * 3 : null);
+            const cleanTitle = (item.title || '').trim();
+            if (!cleanTitle) continue;
+            const tagsText = (item.tags || [])
+              .map((t) => t.name || '')
+              .filter(Boolean)
+              .join(' ');
+            const sc = scoreMatch(cleanTitle, 70, idx < 3 ? 6 : 0, tagsText);
             if (sc === null) continue;
             candidates.push({
               id: `openverse-${item.id || idx + 1}`,
@@ -2513,7 +2700,7 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         }
       }
 
-      // 1. Wikimedia Commons high-resolution real photographs
+      // 1. Wikimedia Commons high-resolution real photographs (skip PDF/DJVU page scans)
       if (commonsRaw) {
         try {
           const data = JSON.parse(commonsRaw) as {
@@ -2539,9 +2726,11 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
             const info = p.imageinfo?.[0];
             const src = info?.thumburl || info?.url;
             if (!src || !/\.(jpe?g|png|webp)(\?|$)/i.test(src)) continue;
+            if (!hasDocumentScanIntent && /\.(pdf|djvu)\//i.test(src)) continue;
             if (info?.mime && !/^image\/(jpeg|png|webp)/i.test(info.mime)) continue;
-            const cleanTitle = (p.title || searchEn).replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '');
-            const sc = scoreMatch(cleanTitle, 64, p.index === 1 ? 10 : 0);
+            const cleanTitle = (p.title || '').replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '').trim();
+            if (!cleanTitle) continue;
+            const sc = scoreMatch(cleanTitle, 64, p.index === 1 ? 8 : 0);
             if (sc === null) continue;
             candidates.push({
               id: `commons-${candidates.length + 1}`,
@@ -2575,8 +2764,10 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
           for (const p of Object.values(data?.query?.pages || {})) {
             const src = p.thumbnail?.source;
             if (!src || !/\.(jpe?g|png|webp)(\?|$)/i.test(src)) continue;
-            const title = p.title || searchEn;
-            const sc = scoreMatch(title, 62, p.index === 1 ? 12 : 0);
+            if (!hasDocumentScanIntent && /\.(pdf|djvu)\//i.test(src)) continue;
+            const title = (p.title || '').trim();
+            if (!title) continue;
+            const sc = scoreMatch(title, 62, p.index === 1 ? 10 : 0);
             if (sc === null) continue;
             candidates.push({
               id: `wiki-${lang}-${candidates.length + 1}`,
@@ -2630,7 +2821,7 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
                       httpsAssets.find((u) => /~small\.mp4$/i.test(u)) ||
                       httpsAssets.find((u) => /~medium\.mp4$/i.test(u));
                     if (mp4Url) {
-                      const sc = scoreMatch(meta.title, 70);
+                      const sc = scoreMatch(meta.title, 70, 0, '', coreTokens.length >= 2);
                       if (sc !== null) {
                         candidates.push({
                           id: `nasa-vid-${idx + 1}`,
@@ -2654,7 +2845,7 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
               }
               if (thumb && /\.(jpe?g|png|webp)(\?|$)/i.test(thumb)) {
                 const httpsThumb = thumb.replace(/^http:/, 'https:');
-                const sc = scoreMatch(meta.title, 60);
+                const sc = scoreMatch(meta.title, 60, 0, '', coreTokens.length >= 2);
                 if (sc !== null) {
                   candidates.push({
                     id: `nasa-img-${idx + 1}`,
@@ -2677,17 +2868,37 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         }
       }
 
-      // Internet Archive Open Video Clips
+      // Internet Archive Open Video Clips (ultra-selective: reject book scans, audiobooks, unrelated films)
       if (archiveRaw && mediaType !== 'image') {
         try {
           const arc = JSON.parse(archiveRaw) as {
-            response?: { docs?: Array<{ identifier?: string; title?: string }> };
+            response?: {
+              docs?: Array<{
+                identifier?: string;
+                title?: string;
+                description?: string | string[];
+                subject?: string | string[];
+              }>;
+            };
           };
-          const docs = (arc.response?.docs || []).slice(0, 3);
+          const docs = (arc.response?.docs || []).slice(0, 4);
           await Promise.all(
             docs.map(async (doc, idx) => {
               if (!doc.identifier || !doc.title) return;
-              const sc = scoreMatch(doc.title, 66);
+              const desc = Array.isArray(doc.description)
+                ? doc.description.join(' ')
+                : doc.description || '';
+              const subj = Array.isArray(doc.subject) ? doc.subject.join(' ') : doc.subject || '';
+              const archiveMetaText = `${doc.title} ${subj} ${desc}`.slice(0, 600);
+              if (
+                !hasBookIntent &&
+                /\b(audiobook|ebook|scanned\s+book|book\s+review|textbook|librivox|reading\s+of\s+the\s+book|page\s+turn)\b/i.test(
+                  archiveMetaText
+                )
+              ) {
+                return;
+              }
+              const sc = scoreMatch(doc.title, 64, 0, `${subj} ${desc.slice(0, 220)}`, true);
               if (sc === null) return;
               const metaRaw = await fetchTextSafe(
                 `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}/files`,
@@ -2730,12 +2941,12 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         }
       }
 
-      // Secondary Openverse query using broader topic keyword if strict pass returned fewer than 2 items
+      // Secondary Openverse query using broader topic keyword ONLY if still strictly verified by scoreMatch
       if (candidates.length < 2 && fallbackSearchEn && fallbackSearchEn !== compactSearchEn) {
         const fbRaw = await fetchTextSafe(
           `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
             fallbackSearchEn
-          )}&page_size=8&mature=false`,
+          )}&page_size=12&mature=false`,
           4200
         );
         if (fbRaw) {
@@ -2750,14 +2961,23 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
                 width?: number;
                 height?: number;
                 source?: string;
+                tags?: Array<{ name?: string }>;
               }>;
             };
-            for (const [idx, item] of (ovFb.results || []).slice(0, 5).entries()) {
+            for (const [idx, item] of (ovFb.results || []).slice(0, 8).entries()) {
               const thumb = item.thumbnail || (item.id ? `https://api.openverse.org/v1/images/${item.id}/thumb/` : '');
               if (!thumb || !thumb.startsWith('https://api.openverse.org/')) continue;
+              const cleanTitle = (item.title || '').trim();
+              if (!cleanTitle) continue;
+              const tagsText = (item.tags || [])
+                .map((t) => t.name || '')
+                .filter(Boolean)
+                .join(' ');
+              const sc = scoreMatch(cleanTitle, 64, 0, tagsText);
+              if (sc === null) continue;
               candidates.push({
                 id: `openverse-fb-${item.id || idx + 1}`,
-                title: (item.title || fallbackSearchEn).trim(),
+                title: cleanTitle,
                 mediaType: 'image',
                 url: item.url || thumb,
                 previewUrl: `/api/image-proxy?url=${encodeURIComponent(thumb)}`,
@@ -2765,7 +2985,7 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
                 sourcePageUrl: item.foreign_landing_url || thumb,
                 width: item.width,
                 height: item.height,
-                score: 60 - idx * 2,
+                score: sc,
               });
             }
           } catch {
@@ -2776,6 +2996,7 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
 
       const uniqueByUrl = new Map<string, MediaCandidate>();
       for (const c of candidates) {
+        if (c.score < 70) continue;
         if (!uniqueByUrl.has(c.url)) uniqueByUrl.set(c.url, c);
       }
 
