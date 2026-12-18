@@ -392,19 +392,33 @@ export async function generateScriptWithBestAi(params: {
         .slice(0, 6)
         .map(
           (r, i) =>
-            `[S${i + 1}] (${r.source}${r.authorityTier === 'tier1' ? ' · Tier-1' : ''}) ${r.title}${
+            `[${r.citationLabel || `S${i + 1}`}] (${r.source}${r.authorityTier === 'tier1' ? ' · Tier-1' : ''}) ${r.title}${
               r.snippet ? ` — ${r.snippet.slice(0, 140)}` : ''
             }`
         )
         .join('\n')}`
     : '';
 
-  const knowledgeContext = params.knowledge?.keyFacts?.length
-    ? `\nFAKTA TERVERIFIKASI MULTI-SEARCH (WAJIB DIPAKAI & JANGAN MENGARANG DI LUAR FAKTA):\n- Kata Kunci Jangkar Topik: ${anchorTermsList.join(', ')}\n${params.knowledge.keyFacts
-        .slice(0, 8)
-        .map((f, idx) => `${idx + 1}. ${f}`)
-        .join('\n')}${citationBlock}`
-    : '';
+  const verifiedFactsList = params.knowledge?.observation?.verifiedFacts;
+  const formattedFacts =
+    verifiedFactsList && verifiedFactsList.length > 0
+      ? verifiedFactsList
+          .slice(0, 8)
+          .map((vf, idx) => {
+            const tags = vf.citationTags.length > 0 ? ` [${vf.citationTags.join(',')}]` : '';
+            const levelTag = vf.consensusLevel === 'high' ? ' (Konsensus Kuat)' : '';
+            return `${idx + 1}.${tags}${levelTag} ${vf.text}`;
+          })
+          .join('\n')
+      : (params.knowledge?.keyFacts || [])
+          .slice(0, 8)
+          .map((f, idx) => `${idx + 1}. ${f}`)
+          .join('\n');
+
+  const knowledgeContext =
+    params.knowledge?.keyFacts?.length || (verifiedFactsList && verifiedFactsList.length > 0)
+      ? `\nFAKTA TERVERIFIKASI MULTI-SEARCH (WAJIB DIPAKAI & JANGAN MENGARANG DI LUAR FAKTA):\n- Kata Kunci Jangkar Topik: ${anchorTermsList.join(', ')}\n${formattedFacts}${citationBlock}`
+      : '';
 
   const sourcePromptNote = params.sourceContent?.text?.trim()
     ? `\nSUMBER ARTIKEL / DOKUMEN UTAMA:\n- Judul: ${params.sourceContent.title || params.topic}\n- Ringkasan Isi:\n"""\n${params.sourceContent.text.slice(0, 7000)}\n"""`
@@ -486,11 +500,32 @@ Kembalikan HANYA JSON valid:
       throw new Error('JSON tidak berisi daftar segmen.');
     }
 
-    // Topic & Fact Anchor Guard: reject wildly off-topic AI outputs before scene mapping
+    // Topic & Verified-Fact Consensus Guard: reject off-topic or ungrounded AI outputs
     const combinedNarration = scenesRaw.map((s) => String(s.narration || '')).join(' ').toLowerCase();
     const anchorHits = anchorTermsList.filter((tok) => combinedNarration.includes(tok)).length;
     if (anchorTermsList.length >= 2 && anchorHits === 0) {
       throw new Error('Hasil naskah AI tidak sinkron dengan jangkar fakta topik.');
+    }
+    const highConsensusFacts =
+      params.knowledge?.observation?.verifiedFacts?.filter((vf) => vf.consensusLevel === 'high') || [];
+    if (highConsensusFacts.length >= 2) {
+      const factTokens = Array.from(
+        new Set(
+          highConsensusFacts
+            .slice(0, 4)
+            .flatMap((vf) =>
+              vf.text
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .split(/\s+/)
+                .filter((w) => w.length >= 5)
+            )
+        )
+      ).slice(0, 14);
+      const matchedFactTokens = factTokens.filter((w) => combinedNarration.includes(w)).length;
+      if (factTokens.length >= 4 && matchedFactTokens < 2) {
+        throw new Error('Naskah AI belum menyerap klaim konsensus terverifikasi.');
+      }
     }
 
     const mappedScenes: SceneSegment[] = scenesRaw.map((item, idx) => {

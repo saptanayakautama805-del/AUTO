@@ -150,6 +150,16 @@ export interface KnowledgeReference {
   citationCount?: number;
   authorityTier?: 'tier1' | 'tier2' | 'tier3';
   isVerifiedConsensus?: boolean;
+  corroboratedDomains?: number;
+  citationLabel?: string;
+}
+
+export interface VerifiedConsensusFact {
+  text: string;
+  citationTags: string[];
+  corroboratedBy: string[];
+  authorityTier: 'tier1' | 'tier2' | 'tier3';
+  consensusLevel: 'high' | 'medium' | 'single';
 }
 
 export interface ResearchObservation {
@@ -159,6 +169,10 @@ export interface ResearchObservation {
   academicCount: number;
   newsCount: number;
   keyFacts?: string[];
+  verifiedFacts?: VerifiedConsensusFact[];
+  corroboratedFactCount?: number;
+  consensusModels?: string[];
+  consensusStandardsPassed?: string[];
   aiConsensusProvider?: string;
   strictSyncScore?: number;
   tier1Count?: number;

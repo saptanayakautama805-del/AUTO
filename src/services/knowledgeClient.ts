@@ -1,4 +1,9 @@
-import { AspectRatio, KnowledgeReference, ResearchObservation } from '../types/studio';
+import {
+  AspectRatio,
+  KnowledgeReference,
+  ResearchObservation,
+  VerifiedConsensusFact,
+} from '../types/studio';
 
 export interface KnowledgeBrief {
   query: string;
@@ -127,12 +132,90 @@ async function queryWikipedia(lang: 'id' | 'en', query: string): Promise<{
     references.push({
       title,
       url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`,
-      source: lang === 'id' ? 'Wikipedia Indonesia' : 'Wikipedia English',
+      source: lang === 'id' ? 'Wikipedia ID' : 'Wikipedia EN',
+      engine: lang === 'id' ? 'Wikipedia ID' : 'Wikipedia EN',
+      domain: `${lang}.wikipedia.org`,
       snippet: sentences[0] || extract.slice(0, 160),
     });
   }
 
   return { facts: facts.slice(0, 8), summary, references };
+}
+
+async function queryWikidataBrowser(query: string): Promise<{
+  facts: string[];
+  references: KnowledgeReference[];
+}> {
+  const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
+    query
+  )}&language=en&limit=3&format=json&origin=*`;
+  const data = (await fetchJsonWithTimeout(url, 4500)) as {
+    search?: Array<{ id?: string; label?: string; description?: string; concepturi?: string }>;
+  } | null;
+  const facts: string[] = [];
+  const references: KnowledgeReference[] = [];
+  for (const item of data?.search || []) {
+    if (!item.id || !item.label) continue;
+    const desc = cleanText(item.description || '');
+    if (desc.length >= 16) {
+      facts.push(`${item.label}: ${desc}.`);
+    }
+    references.push({
+      title: item.label,
+      url: item.concepturi || `https://www.wikidata.org/wiki/${encodeURIComponent(item.id)}`,
+      source: 'Wikidata Knowledge Graph',
+      engine: 'Wikidata',
+      domain: 'wikidata.org',
+      snippet: desc || undefined,
+    });
+  }
+  return { facts, references };
+}
+
+async function queryOpenAlexBrowser(query: string): Promise<{
+  facts: string[];
+  references: KnowledgeReference[];
+}> {
+  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&sort=cited_by_count:desc&per-page=3`;
+  const data = (await fetchJsonWithTimeout(url, 5000)) as {
+    results?: Array<{
+      title?: string;
+      doi?: string;
+      id?: string;
+      publication_year?: number;
+      cited_by_count?: number;
+      primary_location?: { source?: { display_name?: string } };
+    }>;
+  } | null;
+  const facts: string[] = [];
+  const references: KnowledgeReference[] = [];
+  for (const w of data?.results || []) {
+    const link = w.doi || w.id;
+    if (!w.title || !link) continue;
+    const cites = typeof w.cited_by_count === 'number' ? w.cited_by_count : undefined;
+    const yr = w.publication_year ? ` (${w.publication_year})` : '';
+    const journal = w.primary_location?.source?.display_name;
+    let domain = 'openalex.org';
+    try {
+      domain = new URL(link).hostname.replace(/^www\./, '');
+    } catch {
+      // Keep default domain
+    }
+    references.push({
+      title: `${w.title}${yr}`.slice(0, 160),
+      url: link,
+      source: 'OpenAlex Academic',
+      engine: 'OpenAlex',
+      domain,
+      citationCount: cites,
+      publishedAt: w.publication_year ? String(w.publication_year) : undefined,
+      snippet: [journal, cites ? `${cites.toLocaleString('en-US')} sitasi` : ''].filter(Boolean).join(' · ') || undefined,
+    });
+    if (cites && cites >= 10) {
+      facts.push(`Riset "${w.title.slice(0, 110)}"${yr} dikutip ${cites.toLocaleString('en-US')} kali.`);
+    }
+  }
+  return { facts, references };
 }
 
 async function queryDuckDuckGo(query: string): Promise<{
@@ -173,6 +256,14 @@ async function queryDuckDuckGo(query: string): Promise<{
           title: data.Heading,
           url: data.AbstractURL,
           source: data.AbstractSource ? `DuckDuckGo · ${data.AbstractSource}` : 'DuckDuckGo Knowledge',
+          engine: 'DuckDuckGo',
+          domain: (() => {
+            try {
+              return new URL(data.AbstractURL).hostname.replace(/^www\./, '');
+            } catch {
+              return 'duckduckgo.com';
+            }
+          })(),
           snippet: facts[0] || cleanText(data.AbstractText || '').slice(0, 160),
         }
       : undefined;
@@ -200,20 +291,25 @@ function extractClientAnchorTokens(raw: string): string[] {
   return Array.from(new Set(cleaned.split(/[\s-]+/).filter((w) => w.length >= 3))).slice(0, 6);
 }
 
+function clientTokenJaccard(a: string, b: string): number {
+  const setA = new Set(extractClientAnchorTokens(a));
+  const setB = new Set(extractClientAnchorTokens(b));
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let hits = 0;
+  for (const t of setA) {
+    if (setB.has(t)) hits += 1;
+  }
+  return hits / (setA.size + setB.size - hits);
+}
+
 function isClientEvidenceRelevant(anchors: string[], title: string, body: string): boolean {
   if (anchors.length === 0) return true;
-  const tLow = title.toLowerCase();
-  const bLow = body.toLowerCase();
-  let titleHits = 0;
-  let bodyHits = 0;
-  for (const a of anchors) {
-    if (tLow.includes(a)) titleHits += 1;
-    else if (bLow.includes(a)) bodyHits += 1;
-  }
+  const combined = `${title} ${body}`.toLowerCase();
+  const distinctHits = anchors.filter((a) => combined.includes(a)).length;
   if (anchors.length >= 2) {
-    return (titleHits >= 1 && titleHits + bodyHits >= 2) || bodyHits >= 2;
+    return distinctHits >= 2;
   }
-  return titleHits >= 1 || bodyHits >= 2;
+  return distinctHits >= 1;
 }
 
 export async function researchTopicKnowledge(
@@ -239,7 +335,7 @@ export async function researchTopicKnowledge(
   if (!isStaticHost) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 11000);
+      const timer = setTimeout(() => controller.abort(), 14500);
       const res = await fetch('/api/search/multi', {
         method: 'POST',
         signal: controller.signal,
@@ -262,6 +358,10 @@ export async function researchTopicKnowledge(
           englishQuery?: string;
           summary?: string;
           keyFacts?: string[];
+          verifiedFacts?: VerifiedConsensusFact[];
+          corroboratedFactCount?: number;
+          consensusModels?: string[];
+          consensusStandardsPassed?: string[];
           relatedTopics?: string[];
           references?: KnowledgeReference[];
           enginesQueried?: string[];
@@ -292,6 +392,13 @@ export async function researchTopicKnowledge(
               academicCount: data.academicCount || 0,
               newsCount: data.newsCount || 0,
               keyFacts: data.keyFacts || [],
+              verifiedFacts: Array.isArray(data.verifiedFacts) ? data.verifiedFacts : undefined,
+              corroboratedFactCount:
+                typeof data.corroboratedFactCount === 'number' ? data.corroboratedFactCount : undefined,
+              consensusModels: Array.isArray(data.consensusModels) ? data.consensusModels : undefined,
+              consensusStandardsPassed: Array.isArray(data.consensusStandardsPassed)
+                ? data.consensusStandardsPassed
+                : undefined,
               aiConsensusProvider: data.aiConsensusProvider,
               strictSyncScore: typeof data.strictSyncScore === 'number' ? data.strictSyncScore : undefined,
               tier1Count: typeof data.tier1Count === 'number' ? data.tier1Count : undefined,
@@ -305,7 +412,7 @@ export async function researchTopicKnowledge(
         }
       }
     } catch {
-      // Fall back to direct browser Wikipedia + DuckDuckGo research below
+      // Fall back to direct multi-source browser consensus research below
     }
   }
 
@@ -314,58 +421,108 @@ export async function researchTopicKnowledge(
   const secondaryQuery = queries[1] || primaryQuery;
   const anchorTokens = extractClientAnchorTokens(`${rawTopic} ${normalized}`);
 
-  const [wikiId, wikiEn, ddg] = await Promise.all([
+  const [wikiId, wikiEn, wikidata, openAlex, ddg] = await Promise.all([
     queryWikipedia('id', secondaryQuery),
     queryWikipedia('en', secondaryQuery),
+    queryWikidataBrowser(secondaryQuery),
+    queryOpenAlexBrowser(secondaryQuery),
     queryDuckDuckGo(secondaryQuery),
   ]);
 
   let rejectedOffTopicCount = 0;
-  const filterPool = (facts: string[], refTitle: string) =>
-    facts.filter((f) => {
-      const ok = isClientEvidenceRelevant(anchorTokens, refTitle, f);
-      if (!ok) rejectedOffTopicCount += 1;
-      return ok;
-    });
-
-  const wikiIdFacts = filterPool(wikiId.facts, wikiId.references[0]?.title || primaryQuery);
-  const wikiEnFacts = filterPool(wikiEn.facts, wikiEn.references[0]?.title || primaryQuery);
-  const ddgFacts = filterPool(ddg.facts, ddg.reference?.title || primaryQuery);
-
-  const orderedFacts: string[] = [];
   const preferEnglish = language === 'English';
-  const pools = preferEnglish
-    ? [wikiEnFacts, ddgFacts, wikiIdFacts, ddg.related]
-    : [wikiIdFacts, wikiEnFacts, ddgFacts, ddg.related];
 
-  for (const pool of pools) {
-    for (const f of pool) {
-      if (orderedFacts.length >= 8) break;
-      if (!isClientEvidenceRelevant(anchorTokens, f.slice(0, 80), f)) {
+  const taggedCandidates: Array<{
+    text: string;
+    engine: string;
+    domain: string;
+    tier: 'tier1' | 'tier2' | 'tier3';
+  }> = [];
+
+  const pushTagged = (
+    list: string[],
+    engine: string,
+    domain: string,
+    tier: 'tier1' | 'tier2' | 'tier3',
+    refTitle: string
+  ) => {
+    for (const f of list) {
+      if (!isClientEvidenceRelevant(anchorTokens, refTitle, f)) {
         rejectedOffTopicCount += 1;
         continue;
       }
-      if (!orderedFacts.includes(f)) orderedFacts.push(f);
+      taggedCandidates.push({ text: f, engine, domain, tier });
     }
+  };
+
+  if (preferEnglish) {
+    pushTagged(wikiEn.facts, 'Wikipedia EN', 'en.wikipedia.org', 'tier1', wikiEn.references[0]?.title || primaryQuery);
+    pushTagged(openAlex.facts, 'OpenAlex', 'openalex.org', 'tier1', openAlex.references[0]?.title || primaryQuery);
+    pushTagged(ddg.facts, 'DuckDuckGo', 'duckduckgo.com', 'tier2', ddg.reference?.title || primaryQuery);
+    pushTagged(wikidata.facts, 'Wikidata', 'wikidata.org', 'tier1', wikidata.references[0]?.title || primaryQuery);
+    pushTagged(wikiId.facts, 'Wikipedia ID', 'id.wikipedia.org', 'tier1', wikiId.references[0]?.title || primaryQuery);
+  } else {
+    pushTagged(wikiId.facts, 'Wikipedia ID', 'id.wikipedia.org', 'tier1', wikiId.references[0]?.title || primaryQuery);
+    pushTagged(wikiEn.facts, 'Wikipedia EN', 'en.wikipedia.org', 'tier1', wikiEn.references[0]?.title || primaryQuery);
+    pushTagged(openAlex.facts, 'OpenAlex', 'openalex.org', 'tier1', openAlex.references[0]?.title || primaryQuery);
+    pushTagged(wikidata.facts, 'Wikidata', 'wikidata.org', 'tier1', wikidata.references[0]?.title || primaryQuery);
+    pushTagged(ddg.facts, 'DuckDuckGo', 'duckduckgo.com', 'tier2', ddg.reference?.title || primaryQuery);
   }
 
   const rawRefs: KnowledgeReference[] = [
     ...(preferEnglish ? wikiEn.references : wikiId.references),
     ...(preferEnglish ? wikiId.references : wikiEn.references),
+    ...wikidata.references,
+    ...openAlex.references,
     ...(ddg.reference ? [ddg.reference] : []),
   ];
-  const references = rawRefs
+
+  const references: KnowledgeReference[] = rawRefs
     .filter((ref) => {
       const ok = isClientEvidenceRelevant(anchorTokens, ref.title, ref.snippet || '');
       if (!ok) rejectedOffTopicCount += 1;
       return ok;
     })
-    .map((ref) => ({
-      ...ref,
-      authorityTier: /wikipedia\.org/i.test(ref.url) ? ('tier1' as const) : ('tier2' as const),
-      isVerifiedConsensus: /wikipedia\.org/i.test(ref.url),
-    }))
-    .slice(0, 6);
+    .map((ref, idx) => {
+      const isTier1 = /(wikipedia\.org|wikidata\.org|openalex\.org|doi\.org)/i.test(ref.url);
+      return {
+        ...ref,
+        authorityTier: isTier1 ? ('tier1' as const) : ('tier2' as const),
+        isVerifiedConsensus: isTier1,
+        citationLabel: `S${idx + 1}`,
+      };
+    })
+    .slice(0, 8);
+
+  const verifiedFacts: VerifiedConsensusFact[] = [];
+  for (const cand of taggedCandidates) {
+    if (verifiedFacts.some((vf) => vf.text === cand.text || clientTokenJaccard(vf.text, cand.text) >= 0.45)) {
+      continue;
+    }
+    const corroboratedEngines = new Set<string>([cand.engine]);
+    const matchingCitations: string[] = [];
+    for (const ref of references) {
+      if (clientTokenJaccard(cand.text, `${ref.title} ${ref.snippet || ''}`) >= 0.16) {
+        if (ref.engine) corroboratedEngines.add(ref.engine);
+        if (ref.citationLabel) matchingCitations.push(ref.citationLabel);
+      }
+    }
+    verifiedFacts.push({
+      text: cand.text,
+      citationTags: Array.from(new Set(matchingCitations)).slice(0, 3),
+      corroboratedBy: Array.from(corroboratedEngines).slice(0, 4),
+      authorityTier: cand.tier,
+      consensusLevel:
+        corroboratedEngines.size >= 2
+          ? 'high'
+          : cand.tier === 'tier1'
+            ? 'medium'
+            : 'single',
+    });
+    if (verifiedFacts.length >= 8) break;
+  }
+
+  const orderedFacts = verifiedFacts.map((vf) => vf.text);
 
   const wikiIdSumOk = isClientEvidenceRelevant(
     anchorTokens,
@@ -390,14 +547,38 @@ export async function researchTopicKnowledge(
   const enginesResponded = Array.from(
     new Set(references.map((r) => r.engine || r.source).filter(Boolean))
   );
+  const uniqueDomains = Array.from(
+    new Set(
+      references
+        .map((r) => r.domain || '')
+        .filter(Boolean)
+    )
+  );
   const tier1Count = references.filter((r) => r.authorityTier === 'tier1').length;
+  const corroboratedFactCount = verifiedFacts.filter(
+    (f) => f.consensusLevel === 'high' || f.corroboratedBy.length >= 2
+  ).length;
   const combinedEvidence = `${summary} ${references.map((r) => `${r.title} ${r.snippet || ''}`).join(' ')}`.toLowerCase();
   const anchorHitCount = anchorTokens.filter((t) => combinedEvidence.includes(t)).length;
+  const anchorRatio = anchorTokens.length ? anchorHitCount / anchorTokens.length : 1;
+
+  const consensusStandardsPassed: string[] = [];
+  if (tier1Count >= 1 && anchorRatio >= 0.45) {
+    consensusStandardsPassed.push('Standar Gemini Grounding (Tier-1 + URL)');
+  }
+  if (uniqueDomains.length >= 2 && enginesResponded.length >= 2) {
+    consensusStandardsPassed.push('Standar ChatGPT Search (Lintas Domain)');
+  }
+  if (verifiedFacts.some((f) => f.citationTags.length > 0) && corroboratedFactCount >= 1) {
+    consensusStandardsPassed.push('Standar Claude Citations (Klaim Terindeks)');
+  }
+
   const strictSyncScore = Math.min(
     100,
-    Math.round((anchorTokens.length ? anchorHitCount / anchorTokens.length : 1) * 50) +
-      tier1Count * 15 +
-      Math.min(20, orderedFacts.length * 4)
+    Math.round(anchorRatio * 35) +
+      Math.min(25, tier1Count * 6) +
+      Math.min(25, corroboratedFactCount * 6 + verifiedFacts.length * 2) +
+      consensusStandardsPassed.length * 5
   );
 
   return {
@@ -407,29 +588,21 @@ export async function researchTopicKnowledge(
     relatedTopics: ddg.related,
     references,
     observation: {
-      enginesQueried: ['Wikipedia ID', 'Wikipedia EN', 'DuckDuckGo'],
+      enginesQueried: ['Wikipedia ID', 'Wikipedia EN', 'Wikidata', 'OpenAlex', 'DuckDuckGo'],
       enginesResponded,
-      uniqueDomains: Array.from(
-        new Set(
-          references
-            .map((r) => {
-              try {
-                return new URL(r.url).hostname.replace(/^www\./, '');
-              } catch {
-                return '';
-              }
-            })
-            .filter(Boolean)
-        )
-      ),
-      academicCount: 0,
+      uniqueDomains,
+      academicCount: openAlex.references.length,
       newsCount: 0,
       keyFacts: orderedFacts,
+      verifiedFacts,
+      corroboratedFactCount,
+      consensusModels: ['Browser Multi-Source Consensus Verifier'],
+      consensusStandardsPassed,
       strictSyncScore,
       tier1Count,
       rejectedOffTopicCount,
       anchorTerms: anchorTokens,
-      researchStandard: 'Multi-Search Consensus · Standar Verifikasi Gemini, ChatGPT & Claude',
+      researchStandard: `Konsensus Ketat (${consensusStandardsPassed.length}/3 Standar: Gemini · ChatGPT · Claude)`,
       researchedAt: new Date().toISOString(),
     },
   };

@@ -2835,14 +2835,22 @@
             const badge = $('static-fact-score-badge');
             const list = $('static-fact-list');
             if (box) box.classList.remove('hidden');
-            if (badge) badge.textContent = 'Sinkron ' + (data.strictSyncScore || 0) + '%';
-            if (list && Array.isArray(data.keyFacts)) {
+            if (badge) {
+              const stdCount = Array.isArray(data.consensusStandardsPassed) ? data.consensusStandardsPassed.length : 0;
+              badge.textContent = 'Sinkron ' + (data.strictSyncScore || 0) + '% · ' + stdCount + '/3 Standar';
+            }
+            if (list && Array.isArray(data.verifiedFacts) && data.verifiedFacts.length > 0) {
+              list.innerHTML = data.verifiedFacts.slice(0, 3).map(function (vf) {
+                const tags = vf.citationTags && vf.citationTags.length ? ' [' + vf.citationTags.join(', ') + ']' : '';
+                return '<li class="leading-relaxed">• ' + escapeHtml(vf.text + tags) + '</li>';
+              }).join('');
+            } else if (list && Array.isArray(data.keyFacts)) {
               list.innerHTML = data.keyFacts.slice(0, 3).map(function (f) {
                 return '<li class="leading-relaxed">• ' + escapeHtml(f) + '</li>';
               }).join('');
             }
             if (logEl) {
-              logEl.textContent = 'Fakta sinkron (' + (data.strictSyncScore || 0) + '%): ' + ((data.keyFacts && data.keyFacts.length) || 0) + ' fakta terverifikasi.';
+              logEl.textContent = 'Fakta sinkron (' + (data.strictSyncScore || 0) + '% · ' + (data.corroboratedFactCount || 0) + ' terkoroborasi): ' + ((data.keyFacts && data.keyFacts.length) || 0) + ' fakta terverifikasi.';
             }
           }
         } catch {

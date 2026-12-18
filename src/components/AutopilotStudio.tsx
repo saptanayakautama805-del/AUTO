@@ -2380,26 +2380,55 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
               </div>
 
               {project.researchObservation && (
-                <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono-tabular text-[11px] text-[#94A0B2]">
-                  <span>{project.researchObservation.enginesResponded.length} mesin aktif</span>
-                  {typeof project.researchObservation.tier1Count === 'number' && (
-                    <span className="text-emerald-300">
-                      {project.researchObservation.tier1Count} sumber Tier-1
-                    </span>
-                  )}
-                  {typeof project.researchObservation.rejectedOffTopicCount === 'number' &&
-                    project.researchObservation.rejectedOffTopicCount > 0 && (
-                      <span>{project.researchObservation.rejectedOffTopicCount} noise ditolak</span>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono-tabular text-[11px] text-[#94A0B2]">
+                    <span>{project.researchObservation.enginesResponded.length} mesin aktif</span>
+                    {typeof project.researchObservation.corroboratedFactCount === 'number' && (
+                      <span>{project.researchObservation.corroboratedFactCount} klaim konsensus</span>
+                    )}
+                    {typeof project.researchObservation.tier1Count === 'number' && (
+                      <span className="text-emerald-300">
+                        {project.researchObservation.tier1Count} sumber Tier-1
+                      </span>
+                    )}
+                    {typeof project.researchObservation.rejectedOffTopicCount === 'number' &&
+                      project.researchObservation.rejectedOffTopicCount > 0 && (
+                        <span>{project.researchObservation.rejectedOffTopicCount} noise ditolak</span>
+                      )}
+                  </div>
+                  {project.researchObservation.consensusStandardsPassed &&
+                    project.researchObservation.consensusStandardsPassed.length > 0 && (
+                      <p className="text-[10px] text-emerald-300/90">
+                        {project.researchObservation.consensusStandardsPassed.join(' · ')}
+                      </p>
                     )}
                 </div>
               )}
 
-              {project.researchObservation?.keyFacts && project.researchObservation.keyFacts.length > 0 && (
+              {((project.researchObservation?.verifiedFacts &&
+                project.researchObservation.verifiedFacts.length > 0) ||
+                (project.researchObservation?.keyFacts &&
+                  project.researchObservation.keyFacts.length > 0)) && (
                 <ul className="space-y-1.5 text-[11px] leading-relaxed text-[#E6E9EF]">
-                  {project.researchObservation.keyFacts.slice(0, 3).map((fact, idx) => (
-                    <li key={`${fact.slice(0, 20)}-${idx}`} className="flex items-start gap-1.5">
+                  {(project.researchObservation?.verifiedFacts &&
+                  project.researchObservation.verifiedFacts.length > 0
+                    ? project.researchObservation.verifiedFacts.slice(0, 3)
+                    : (project.researchObservation?.keyFacts || []).slice(0, 3).map((fact) => ({
+                        text: fact,
+                        citationTags: [],
+                        corroboratedBy: [],
+                      }))
+                  ).map((item, idx) => (
+                    <li key={`${item.text.slice(0, 20)}-${idx}`} className="flex items-start gap-1.5">
                       <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#E5484D] shrink-0" />
-                      <span className="line-clamp-2">{fact}</span>
+                      <span className="line-clamp-2">
+                        {item.text}
+                        {item.citationTags.length > 0 ? (
+                          <span className="ml-1 font-mono-tabular text-[10px] text-emerald-300">
+                            [{item.citationTags.join(', ')}]
+                          </span>
+                        ) : null}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -2420,7 +2449,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                         className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#121722] px-2.5 py-1.5 text-[11px] text-[#EDF0F5] hover:border-white/25"
                       >
                         <span className="truncate">
-                          {ref.authorityTier === 'tier1' ? '★ ' : ''}
+                          [{ref.citationLabel || `S${idx + 1}`}] {ref.authorityTier === 'tier1' ? '★ ' : ''}
                           {ref.title}
                         </span>
                         <ExternalLink className="h-3 w-3 shrink-0 text-[#94A0B2]" />

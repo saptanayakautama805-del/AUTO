@@ -136,7 +136,6 @@ export function validateScriptPrecision(project: ScriptProject): ScriptPrecision
   ]
     .filter(Boolean)
     .join(' ');
-  const factKeywords = extractKeywords(factCorpus);
   const allNarrationText = scenes.map((s) => s.narration || '').join(' ');
   const maxWordsPerScene = project.aspectRatio === '9:16' ? 38 : 56;
 
@@ -312,18 +311,37 @@ export function validateScriptPrecision(project: ScriptProject): ScriptPrecision
     }
   }
 
-  // Factual / source overlap check if research or source text is present
-  if (factKeywords.length >= 6) {
+  // Factual / consensus source overlap check if research or source text is present
+  const strictSync = project.researchObservation?.strictSyncScore;
+  if (typeof strictSync === 'number' && strictSync < 60) {
+    topicPenalty += 12;
+    issues.push({
+      category: 'topic',
+      severity: 'warning',
+      message: `Skor konsensus riset web baru ${strictSync}% (di bawah standar ketepatan 60%).`,
+      suggestion: 'Klik Observasi Multi-Search ulang dengan kata kunci lebih spesifik agar sumber Tier-1 terkonfirmasi.',
+    });
+  }
+  const verifiedFacts = project.researchObservation?.verifiedFacts;
+  const consensusCorpus =
+    verifiedFacts && verifiedFacts.length > 0
+      ? verifiedFacts
+          .filter((vf) => vf.consensusLevel === 'high' || vf.consensusLevel === 'medium')
+          .map((vf) => vf.text)
+          .join(' ')
+      : factCorpus;
+  const consensusKeywords = extractKeywords(consensusCorpus);
+  if (consensusKeywords.length >= 6) {
     const narrationLower = allNarrationText.toLowerCase();
-    const factMatches = factKeywords.filter((kw) => narrationLower.includes(kw)).length;
-    const factRatio = factMatches / Math.min(20, factKeywords.length);
+    const factMatches = consensusKeywords.filter((kw) => narrationLower.includes(kw)).length;
+    const factRatio = factMatches / Math.min(20, consensusKeywords.length);
     if (factRatio < 0.2) {
       topicPenalty += 18;
       issues.push({
         category: 'topic',
         severity: 'warning',
-        message: 'Naskah belum banyak menyerap fakta/data dari riset atau dokumen sumber aktif.',
-        suggestion: 'Sisipkan poin fakta terobservasi atau generate ulang naskah berbasis sumber.',
+        message: 'Naskah belum banyak menyerap klaim terkoroborasi dari konsensus riset web.',
+        suggestion: 'Sisipkan poin fakta berkonsensus tinggi atau generate ulang naskah berbasis sumber.',
       });
     }
   }
