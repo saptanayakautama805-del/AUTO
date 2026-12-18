@@ -625,6 +625,46 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
             </div>
           </div>
 
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-[#9AA4B2]">
+                Target Durasi Video (Dikunci Tepat)
+              </span>
+              <span className="font-mono-tabular text-[11px] text-emerald-300">
+                {durationSec} detik
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+              {[
+                { value: 15, label: '15 dtk', hint: 'Super singkat' },
+                { value: 30, label: '30 dtk', hint: 'Shorts cepat' },
+                { value: 45, label: '45 dtk', hint: 'FYP ideal' },
+                { value: 60, label: '60 dtk', hint: '1 menit' },
+                { value: 90, label: '90 dtk', hint: '1,5 menit' },
+                { value: 180, label: '180 dtk', hint: '3 menit' },
+                { value: 300, label: '300 dtk', hint: '5 menit' },
+              ].map((dur) => {
+                const active = durationSec === dur.value;
+                return (
+                  <button
+                    key={dur.value}
+                    type="button"
+                    disabled={isRunning}
+                    title={dur.hint}
+                    onClick={() => setDurationSec(dur.value)}
+                    className={`rounded-lg border px-1.5 py-2 text-center font-mono-tabular text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'border-[#E5484D] bg-[#E5484D]/15 text-white'
+                        : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    {dur.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <span className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">Rasio Layar</span>
@@ -643,27 +683,6 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div>
-              <label htmlFor="ai-creator-dur" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
-                Target Durasi
-              </label>
-              <select
-                id="ai-creator-dur"
-                disabled={isRunning}
-                value={durationSec}
-                onChange={(e) => setDurationSec(Number(e.target.value))}
-                className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
-              >
-                <option value={15}>15 detik (Super Singkat)</option>
-                <option value={30}>30 detik (Shorts Cepat)</option>
-                <option value={45}>45 detik (FYP Ideal)</option>
-                <option value={60}>60 detik (Reels / TikTok)</option>
-                <option value={90}>90 detik (Cerita Utuh)</option>
-                <option value={180}>180 detik (3 Menit Mendalam)</option>
-                <option value={300}>300 detik (5 Menit Dokumenter)</option>
-              </select>
             </div>
 
             <div>
@@ -719,7 +738,7 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
               </select>
             </div>
 
-            <div>
+            <div className="col-span-2">
               <label htmlFor="ai-creator-bgm" className="mb-1.5 block text-xs font-medium text-[#9AA4B2]">
                 Musik Latar (BGM)
               </label>
@@ -738,10 +757,10 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
             </div>
           </div>
 
-          <div className="space-y-2 rounded-lg border border-white/10 bg-[#0B0E14] p-3">
+          <div className="space-y-2.5 rounded-lg border border-white/10 bg-[#0B0E14] p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-[#9AA4B2]">
-                Pilihan Otak AI &amp; Riset Referensi
+                Otak AI Penulis &amp; Riset Fakta (Gemini · ChatGPT · Claude · Free AI)
               </span>
               {onOpenSettings && (
                 <button
@@ -749,28 +768,41 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
                   onClick={onOpenSettings}
                   className="text-[11px] text-[#E5484D] hover:underline whitespace-nowrap"
                 >
-                  Atur Key Opsional
+                  Atur Model &amp; Key Opsional
                 </button>
               )}
             </div>
-            <select
-              aria-label="Otak AI Pembuat Video"
-              disabled={isRunning}
-              value={config.aiProvider || 'auto'}
-              onChange={(e) =>
-                onUpdateConfig?.((prev) => ({
-                  ...prev,
-                  aiProvider: e.target.value as AiProvider,
-                }))
-              }
-              className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
-            >
-              {AI_PROVIDER_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label} ({opt.badge}) — {opt.description}
-                </option>
-              ))}
-            </select>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {AI_PROVIDER_OPTIONS.map((opt) => {
+                const active = (config.aiProvider || 'auto') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() =>
+                      onUpdateConfig?.((prev) => ({
+                        ...prev,
+                        aiProvider: opt.id as AiProvider,
+                      }))
+                    }
+                    className={`rounded-lg border p-2 text-left transition-colors ${
+                      active
+                        ? 'border-[#E5484D] bg-[#181E2C] text-white'
+                        : 'border-white/10 bg-[#121722] text-[#9AA4B2] hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-semibold text-white truncate">{opt.label}</span>
+                      <span className="rounded bg-white/10 px-1 py-0.5 text-[9px] font-medium text-[#EDF0F5] shrink-0">
+                        {opt.badge}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-[#9AA4B2] line-clamp-1">{opt.description}</p>
+                  </button>
+                );
+              })}
+            </div>
 
             <div className="grid grid-cols-2 gap-1.5 pt-1">
               <button

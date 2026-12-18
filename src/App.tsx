@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { FileCode2, LogOut, Scissors, SlidersHorizontal, User, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, FileCode2, Flame, LogOut, Scissors, SlidersHorizontal, Sparkles, User, Wand2, X } from 'lucide-react';
 import { AiCreatorView } from './components/AiCreatorView';
 import { AutoCutView } from './components/AutoCutView';
 import { AutopilotStudio } from './components/AutopilotStudio';
@@ -493,6 +493,20 @@ export default function App() {
     aspectRatio?: AspectRatio;
     durationSec?: number;
   } | null>(null);
+
+  const [aiSuiteOpen, setAiSuiteOpen] = useState(false);
+  const aiSuiteMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!aiSuiteOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (aiSuiteMenuRef.current && !aiSuiteMenuRef.current.contains(e.target as Node)) {
+        setAiSuiteOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [aiSuiteOpen]);
 
   const openIntegrations = (tab: IntegrationHubTab = 'all') => {
     setSettingsTab(tab);
@@ -1060,6 +1074,94 @@ export default function App() {
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
+
+            <div className="relative" ref={aiSuiteMenuRef}>
+              <button
+                type="button"
+                aria-expanded={aiSuiteOpen}
+                aria-haspopup="menu"
+                onClick={() => setAiSuiteOpen((v) => !v)}
+                className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  viewMode === 'ai-maker' || viewMode === 'autocut' || viewMode === 'trends'
+                    ? 'text-white font-semibold'
+                    : 'text-[#94A0B2] hover:text-white'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#E5484D]" />
+                <span>
+                  {viewMode === 'ai-maker'
+                    ? 'Pembuat AI'
+                    : viewMode === 'autocut'
+                    ? 'AutoCut'
+                    : viewMode === 'trends'
+                    ? 'Tren AI'
+                    : 'Fitur AI CapCut'}
+                </span>
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${aiSuiteOpen ? 'rotate-180' : ''}`} />
+                {(viewMode === 'ai-maker' || viewMode === 'autocut' || viewMode === 'trends') && (
+                  <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+                )}
+              </button>
+
+              {aiSuiteOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-0 top-full mt-2.5 w-64 rounded-xl border border-white/15 bg-[#121722] p-1.5 shadow-2xl z-50"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setViewMode('ai-maker');
+                      setAiSuiteOpen(false);
+                    }}
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
+                      viewMode === 'ai-maker' ? 'bg-[#E5484D]/15 text-white' : 'text-[#EDF0F5] hover:bg-white/5'
+                    }`}
+                  >
+                    <Wand2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E5484D]" />
+                    <div>
+                      <div className="text-xs font-semibold">Pembuat AI (Prompt ke Video)</div>
+                      <div className="text-[11px] text-[#94A0B2]">Buat video otomatis s/d 300 detik</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setViewMode('autocut');
+                      setAiSuiteOpen(false);
+                    }}
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
+                      viewMode === 'autocut' ? 'bg-[#E5484D]/15 text-white' : 'text-[#EDF0F5] hover:bg-white/5'
+                    }`}
+                  >
+                    <Scissors className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E5484D]" />
+                    <div>
+                      <div className="text-xs font-semibold">AutoCut (Montase &amp; Potong Hening)</div>
+                      <div className="text-[11px] text-[#94A0B2]">Beat-sync klip &amp; buang jeda hening</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setViewMode('trends');
+                      setAiSuiteOpen(false);
+                    }}
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
+                      viewMode === 'trends' ? 'bg-[#E5484D]/15 text-white' : 'text-[#EDF0F5] hover:bg-white/5'
+                    }`}
+                  >
+                    <Flame className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E5484D]" />
+                    <div>
+                      <div className="text-xs font-semibold">Tren AI (Viral Harian)</div>
+                      <div className="text-[11px] text-[#94A0B2]">Riset topik viral + 1 klik ke studio</div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
           </nav>
 
           {/* Zone 3: Theme Swatches + User Session + Layanan & Key */}
@@ -1127,53 +1229,6 @@ export default function App() {
               <SlidersHorizontal className="h-3.5 w-3.5 text-[#E5484D]" />
               <span>Layanan &amp; Key</span>
             </button>
-          </div>
-        </div>
-
-        {/* Compact Secondary Strip for CapCut-Style Free AI Suite (Pembuat AI · AutoCut · Tren AI) */}
-        <div className="hidden md:block border-t border-white/5 bg-[#0B0E14]/95">
-          <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-4 py-1.5 sm:px-6 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-medium text-[#6C7687] whitespace-nowrap">
-                Alat AI Tambahan (100% Gratis):
-              </span>
-              <button
-                type="button"
-                onClick={() => setViewMode('ai-maker')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                  viewMode === 'ai-maker'
-                    ? 'bg-[#E5484D] text-white'
-                    : 'text-[#94A0B2] hover:bg-white/5 hover:text-white'
-                }`}
-              >
-                Pembuat AI (Prompt ke Video)
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('autocut')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                  viewMode === 'autocut'
-                    ? 'bg-[#E5484D] text-white'
-                    : 'text-[#94A0B2] hover:bg-white/5 hover:text-white'
-                }`}
-              >
-                AutoCut (Montase &amp; Potong Hening)
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('trends')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                  viewMode === 'trends'
-                    ? 'bg-[#E5484D] text-white'
-                    : 'text-[#94A0B2] hover:bg-white/5 hover:text-white'
-                }`}
-              >
-                Tren AI (Viral Harian)
-              </button>
-            </div>
-            <span className="hidden lg:inline font-mono-tabular text-[11px] text-[#6C7687] whitespace-nowrap">
-              Durasi s/d 300 detik · Multi-AI &amp; Multi-Search Aktif
-            </span>
           </div>
         </div>
 

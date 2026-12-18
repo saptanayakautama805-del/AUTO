@@ -42,6 +42,7 @@ import {
 } from '../services/voiceCloneClient';
 import { CapCutSyncStudio } from './CapCutSyncStudio';
 import { optimizeProjectLocallyForFyp } from '../services/fypAnalyzer';
+import { autoFixScriptPrecision } from '../services/scriptValidator';
 import {
   downloadMediaItemForCanvas,
   fetchTopicRealImages,
@@ -652,7 +653,8 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
     }
 
     if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
-    const fypTight = optimizeProjectLocallyForFyp(workingProject);
+    const precisionFixed = autoFixScriptPrecision(workingProject);
+    const fypTight = optimizeProjectLocallyForFyp(precisionFixed.project);
     workingProject = fypTight.project;
     onUpdateProject(() => workingProject);
     setStepStatus({ research: 'done', script: 'done', voice: 'running', visual: 'idle', render: 'idle' });
