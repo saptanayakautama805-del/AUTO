@@ -6,6 +6,7 @@ import {
   Circle,
   Clapperboard,
   Download,
+  ExternalLink,
   Globe,
   ListChecks,
   Loader2,
@@ -13,6 +14,7 @@ import {
   Music,
   Play,
   Scissors,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -366,6 +368,7 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
   const [renderPercent, setRenderPercent] = useState(0);
   const [articleUrlInput, setArticleUrlInput] = useState(project.sourceUrl || '');
   const [isExtractingSource, setIsExtractingSource] = useState(false);
+  const [isCheckingFacts, setIsCheckingFacts] = useState(false);
   const [voiceClones, setVoiceClones] = useState(() => loadVoiceClones());
   const [cloneNameQuick, setCloneNameQuick] = useState('');
   const [isRecordingQuickClone, setIsRecordingQuickClone] = useState(false);
@@ -378,6 +381,45 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
 
   const handleCancel = () => {
     abortRef.current?.abort();
+  };
+
+  const handleQuickFactCheck = async () => {
+    const cleanTopic = project.topic.trim();
+    if (!cleanTopic || cleanTopic.length < 2) {
+      onNotify('warning', 'Masukkan topik terlebih dahulu untuk dicek faktanya lintas search engine.');
+      return;
+    }
+    setIsCheckingFacts(true);
+    setStepStatus((prev) => ({ ...prev, research: 'running' }));
+    setActiveLog('Menyelaraskan fakta lintas search engine (Standar Gemini · ChatGPT · Claude)...');
+    try {
+      const knowledge = await researchTopicKnowledge(cleanTopic, project.language, config.geminiApiKey, {
+        aiProvider: config.aiProvider || 'auto',
+        openaiApiKey: config.openaiApiKey,
+        claudeApiKey: config.claudeApiKey,
+      });
+      onUpdateProject((prev) => ({
+        ...prev,
+        knowledgeSummary: knowledge.summary || prev.knowledgeSummary,
+        references: knowledge.references.length > 0 ? knowledge.references : prev.references,
+        researchObservation: knowledge.observation || prev.researchObservation,
+      }));
+      setStepStatus((prev) => ({ ...prev, research: 'done' }));
+      const syncPct = knowledge.observation?.strictSyncScore ?? 0;
+      const tier1 = knowledge.observation?.tier1Count ?? 0;
+      setActiveLog(
+        `Fakta sinkron (${syncPct}%): ${knowledge.keyFacts.length} fakta terverifikasi dari ${knowledge.references.length} referensi (${tier1} Tier-1).`
+      );
+      onNotify(
+        'success',
+        `Riset ketat selesai: Skor Sinkron ${syncPct}% · ${knowledge.references.length} referensi terverifikasi.`
+      );
+    } catch {
+      setStepStatus((prev) => ({ ...prev, research: 'idle' }));
+      onNotify('error', 'Gagal memverifikasi fakta topik. Coba ulangi beberapa saat lagi.');
+    } finally {
+      setIsCheckingFacts(false);
+    }
   };
 
   const applySavedQuickClone = (profile: ReturnType<typeof loadVoiceClones>[number]) => {
@@ -576,6 +618,14 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
             openaiApiKey: config.openaiApiKey,
             claudeApiKey: config.claudeApiKey,
           });
+      if (knowledge) {
+        onUpdateProject((prev) => ({
+          ...prev,
+          knowledgeSummary: knowledge?.summary || prev.knowledgeSummary,
+          references: knowledge?.references.length ? knowledge.references : prev.references,
+          researchObservation: knowledge?.observation || prev.researchObservation,
+        }));
+      }
     } catch {
       knowledge = undefined;
     }
@@ -1364,13 +1414,26 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
                   <button
                     key={sample.label}
                     type="button"
-                    disabled={isRunning}
+                    disabled={isRunning || isCheckingFacts}
                     onClick={() => onUpdateProject((prev) => ({ ...prev, topic: sample.topic }))}
                     className="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#94A0B2] hover:border-white/25 hover:text-white transition-colors"
                   >
                     {sample.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  disabled={isRunning || isCheckingFacts || !project.topic.trim()}
+                  onClick={handleQuickFactCheck}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors"
+                >
+                  {isCheckingFacts ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-3 w-3" />
+                  )}
+                  Cek Fakta &amp; Riset
+                </button>
               </div>
 
               <label className="inline-flex items-center gap-2 text-xs text-[#94A0B2] cursor-pointer select-none">
@@ -2289,6 +2352,83 @@ export const AutopilotStudio: React.FC<AutopilotStudioProps> = ({
           {activeLog && (
             <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs text-[#EDF0F5]">
               {activeLog}
+            </div>
+          )}
+
+          {(project.researchObservation || (project.references && project.references.length > 0)) && (
+            <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <h3 className="text-xs font-semibold text-white">
+                    Sinkronisasi Fakta (Standar Gemini · ChatGPT · Claude)
+                  </h3>
+                </div>
+                {typeof project.researchObservation?.strictSyncScore === 'number' && (
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-mono-tabular text-[11px] font-semibold ${
+                      project.researchObservation.strictSyncScore >= 75
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : project.researchObservation.strictSyncScore >= 50
+                          ? 'bg-amber-500/20 text-amber-200'
+                          : 'bg-red-500/20 text-red-200'
+                    }`}
+                  >
+                    Sinkron {project.researchObservation.strictSyncScore}%
+                  </span>
+                )}
+              </div>
+
+              {project.researchObservation && (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono-tabular text-[11px] text-[#94A0B2]">
+                  <span>{project.researchObservation.enginesResponded.length} mesin aktif</span>
+                  {typeof project.researchObservation.tier1Count === 'number' && (
+                    <span className="text-emerald-300">
+                      {project.researchObservation.tier1Count} sumber Tier-1
+                    </span>
+                  )}
+                  {typeof project.researchObservation.rejectedOffTopicCount === 'number' &&
+                    project.researchObservation.rejectedOffTopicCount > 0 && (
+                      <span>{project.researchObservation.rejectedOffTopicCount} noise ditolak</span>
+                    )}
+                </div>
+              )}
+
+              {project.researchObservation?.keyFacts && project.researchObservation.keyFacts.length > 0 && (
+                <ul className="space-y-1.5 text-[11px] leading-relaxed text-[#E6E9EF]">
+                  {project.researchObservation.keyFacts.slice(0, 3).map((fact, idx) => (
+                    <li key={`${fact.slice(0, 20)}-${idx}`} className="flex items-start gap-1.5">
+                      <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#E5484D] shrink-0" />
+                      <span className="line-clamp-2">{fact}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {project.references && project.references.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[11px] font-medium text-[#94A0B2]">
+                    Sitasi Terverifikasi ({project.references.length}):
+                  </p>
+                  <div className="space-y-1">
+                    {project.references.slice(0, 3).map((ref, idx) => (
+                      <a
+                        key={`${ref.url}-${idx}`}
+                        href={ref.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#121722] px-2.5 py-1.5 text-[11px] text-[#EDF0F5] hover:border-white/25"
+                      >
+                        <span className="truncate">
+                          {ref.authorityTier === 'tier1' ? '★ ' : ''}
+                          {ref.title}
+                        </span>
+                        <ExternalLink className="h-3 w-3 shrink-0 text-[#94A0B2]" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>

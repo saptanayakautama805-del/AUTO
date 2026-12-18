@@ -449,6 +449,8 @@ interface ServerSearchResultItem {
   domain?: string;
   relevanceScore?: number;
   citationCount?: number;
+  authorityTier?: 'tier1' | 'tier2' | 'tier3';
+  isVerifiedConsensus?: boolean;
 }
 
 function extractDomainSafe(rawUrl: string): string {
@@ -600,38 +602,122 @@ const GENERIC_RESEARCH_STOPWORDS = new Set([
   'kecil', 'besar', 'paling', 'sangat', 'banyak', 'orang', 'hari', 'pagi', 'siang', 'sore', 'malam',
   'waktu', 'saat', 'awal', 'akhir', 'cara', 'tips', 'trik', 'fakta', 'rahasia', 'kenapa', 'mengapa',
   'bagaimana', 'tentang', 'karena', 'supaya', 'agar', 'sudah', 'kalau', 'jika', 'lebih', 'justru',
-  'membuat', 'menjadi', 'adalah', 'itu', 'ini', 'ada', 'the', 'and', 'for', 'with', 'that', 'this',
-  'how', 'why', 'what', 'when', 'where', 'from', 'into', 'your', 'about', 'small', 'secretly', 'ruin',
-  'make', 'more', 'most', 'very', 'some', 'things', 'mistakes', 'mistake', 'kesalahan',
+  'membuat', 'menjadi', 'adalah', 'itu', 'ini', 'ada', 'apa', 'siapa', 'dimana', 'kapan', 'berapa',
+  'penjelasan', 'lengkap', 'terbaru', 'viral', 'fyp', 'mendalam', 'singkat', 'menit', 'detik',
+  'tutorial', 'panduan', 'kisah', 'cerita', 'asal', 'usul', 'fungsi', 'manfaat', 'bahaya', 'dampak',
+  'risiko', 'detail', 'sejarah', 'turunnya', 'video', 'youtube', 'shorts', 'tiktok', 'reels',
+  'kerja', 'surat', 'surah',
+  'the', 'and', 'for', 'with', 'that', 'this', 'how', 'why', 'what', 'when', 'where', 'from',
+  'into', 'your', 'about', 'small', 'secretly', 'ruin', 'make', 'more', 'most', 'very', 'some',
+  'things', 'mistakes', 'mistake', 'kesalahan', 'facts', 'history', 'explained', 'story', 'complete',
+  'guide', 'secrets', 'secret', 'truth', 'real', 'works', 'working',
 ]);
 
 function extractRelevanceTokensServer(raw: string): string[] {
   const cleaned = raw
     .toLowerCase()
+    .replace(/\bal[-\s]+(fatihah?|baqarah|kahfi|ikhlas|falaq|nas|qur'?an)\b/g, 'al$1 $1')
     .replace(/[^a-z0-9\s-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  const rawWords = cleaned.split(/[\s-]+/).filter((w) => w.length >= 3 && !GENERIC_RESEARCH_STOPWORDS.has(w));
+  const rawWords = cleaned
+    .split(/[\s-]+/)
+    .filter((w) => (w.length >= 3 || /^\d{3,4}$/.test(w)) && !GENERIC_RESEARCH_STOPWORDS.has(w));
   if (rawWords.length > 0) return Array.from(new Set(rawWords));
   return Array.from(new Set(cleaned.split(/[\s-]+/).filter((w) => w.length >= 3)));
 }
 
-function scoreTopicRelevanceServer(queryTokens: string[], rawQuery: string, title: string, bodyText: string): number {
+function getDomainAuthorityTierServer(domain?: string, engine?: string): 'tier1' | 'tier2' | 'tier3' {
+  const d = (domain || '').toLowerCase();
+  const e = (engine || '').toLowerCase();
+  if (e.includes('google search')) return 'tier1';
+  if (
+    /(wikipedia\.org|wikidata\.org|openalex\.org|arxiv\.org|crossref\.org|doi\.org|nature\.com|science\.org|nih\.gov|who\.int|unesco\.org|nasa\.gov|britannica\.com|kemenag\.go\.id|kemdikbud\.go\.id|brin\.go\.id|bps\.go\.id|reuters\.com|apnews\.com|bbc\.co|kompas\.com|tempo\.co|antaranews\.com|cnnindonesia\.com|cnbcindonesia\.com|quran\.com|islam\.nu\.or\.id)/.test(
+      d
+    ) ||
+    /\.(gov|go\.id|edu|ac\.id)$/i.test(d)
+  ) {
+    return 'tier1';
+  }
+  if (
+    /(duckduckgo|detik\.com|tirto\.id|katadata\.co\.id|liputan6\.com|kumparan\.com|idntimes\.com|healthline\.com|mayoclinic\.org|nationalgeographic\.com|history\.com|sciencedirect\.com|springer\.com|ieee\.org|mit\.edu|harvard\.edu|stanford\.edu|github\.com)/.test(
+      d
+    ) ||
+    e.includes('bing news') ||
+    e.includes('google news')
+  ) {
+    return 'tier2';
+  }
+  return 'tier3';
+}
+
+function isLowQualitySpamResultServer(
+  title: string,
+  bodyText: string,
+  domain: string,
+  rawQuery: string
+): boolean {
+  const combined = `${title} ${bodyText} ${domain}`.toLowerCase();
+  const qLower = rawQuery.toLowerCase();
+  const allowsCommercial = /\b(harga|beli|jual|promo|toko|shop|review|harga|lirik|lagu)\b/i.test(qLower);
+  if (
+    /\b(slot gacor|judi online|togel|casino|taruhan bola|situs judi|download apk mod|pinjaman online ilegal)\b/i.test(
+      combined
+    )
+  ) {
+    return true;
+  }
+  if (
+    !allowsCommercial &&
+    /(shopee\.co\.id|tokopedia\.com|lazada\.co\.id|blibli\.com|bukalapak\.com|olx\.co\.id|pinterest\.|scribd\.com)/.test(
+      domain.toLowerCase()
+    )
+  ) {
+    return true;
+  }
+  if (
+    !allowsCommercial &&
+    /\b(lowongan kerja|loker terbaru|jual murah|diskon \d+%|kode promo|cek ongkir)\b/i.test(combined)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function scoreTopicRelevanceServer(
+  queryTokens: string[],
+  rawQuery: string,
+  title: string,
+  bodyText: string,
+  domain = ''
+): number {
   const tLower = title.toLowerCase();
   const bLower = bodyText.toLowerCase();
-  const qLower = rawQuery.toLowerCase();
-  let score = 0;
+  const qLower = rawQuery.toLowerCase().trim();
+  if (isLowQualitySpamResultServer(title, bodyText, domain, rawQuery)) {
+    return -30;
+  }
 
+  let score = 0;
   let titleHits = 0;
   let bodyHits = 0;
   for (const tok of queryTokens) {
-    if (tLower.includes(tok)) {
+    const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tokRegex = tok.length >= 4 ? new RegExp(`(?:^|[^a-z0-9])${escaped}`, 'i') : new RegExp(`\\b${escaped}\\b`, 'i');
+    if (tokRegex.test(tLower)) {
       titleHits += 1;
       score += 6;
-    } else if (bLower.includes(tok)) {
+    } else if (tokRegex.test(bLower)) {
       bodyHits += 1;
       score += 2;
     }
+  }
+
+  // Bonus for contiguous multi-word anchor phrase
+  if (queryTokens.length >= 2) {
+    const compactAnchor = queryTokens.slice(0, 3).join(' ');
+    if (tLower.includes(compactAnchor)) score += 10;
+    else if (bLower.includes(compactAnchor)) score += 4;
   }
 
   // Reject unrelated bio/TV/geography/list pages when the query didn't ask for a person/show/list
@@ -644,15 +730,31 @@ function scoreTopicRelevanceServer(queryTokens: string[], rawQuery: string, titl
     return -20;
   }
 
-  // Require at least 2 distinct core token matches whenever the query has 2+ core tokens
+  // Strict anchor gating: multi-token topics must match either title+support or deep body hits
   const totalMatchedTokens = titleHits + bodyHits;
-  if (queryTokens.length >= 2 && totalMatchedTokens < 2) {
-    return -5;
-  }
-  if (queryTokens.length === 1 && totalMatchedTokens === 0) {
-    return -5;
+  if (queryTokens.length >= 3) {
+    if (!((titleHits >= 1 && totalMatchedTokens >= 2) || bodyHits >= 3)) {
+      return -6;
+    }
+  } else if (queryTokens.length === 2) {
+    if (!((titleHits >= 1 && totalMatchedTokens >= 2) || bodyHits >= 2)) {
+      return -6;
+    }
+  } else if (queryTokens.length === 1 && totalMatchedTokens === 0) {
+    return -6;
   }
   return score;
+}
+
+function tokenJaccardSimilarity(a: string, b: string): number {
+  const tokA = new Set(extractRelevanceTokensServer(a));
+  const tokB = new Set(extractRelevanceTokensServer(b));
+  if (tokA.size === 0 || tokB.size === 0) return 0;
+  let intersect = 0;
+  for (const t of tokA) {
+    if (tokB.has(t)) intersect += 1;
+  }
+  return intersect / (tokA.size + tokB.size - intersect);
 }
 
 function extractCompactTopicKeywordsServer(raw: string): string {
@@ -1613,6 +1715,23 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '16mb' }));
 
+  app.use((req, res, next) => {
+    if (req.path === '/' || req.path.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
+
+  app.get(['/github-pages', '/github-pages/', '/github-pages/index.html'], (req, res, next) => {
+    if (req.query.static === '1') {
+      next();
+      return;
+    }
+    res.redirect(302, '/');
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
@@ -2186,6 +2305,10 @@ async function startServer() {
   app.post('/api/search/multi', async (req, res) => {
     try {
       const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+      const originalTopic =
+        typeof req.body?.originalTopic === 'string' && req.body.originalTopic.trim().length >= 2
+          ? req.body.originalTopic.trim().slice(0, 220)
+          : rawQuery;
       const language = typeof req.body?.language === 'string' ? req.body.language : 'Bahasa Indonesia';
       const userGeminiKey =
         typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
@@ -2201,7 +2324,7 @@ async function startServer() {
       }
       const query = rawQuery.slice(0, 180);
       const preferEnglish = language.toLowerCase() === 'english';
-      const englishQuery = await translateQueryToEnglishServer(query);
+      const englishQuery = await translateQueryToEnglishServer(originalTopic || query);
       const intlQuery = englishQuery && englishQuery.toLowerCase() !== query.toLowerCase() ? englishQuery : query;
 
       const [
@@ -2217,11 +2340,11 @@ async function startServer() {
         academic,
         arxiv,
       ] = await Promise.all([
-        searchWithGeminiGroundingServer(query, language, userGeminiKey),
+        searchWithGeminiGroundingServer(originalTopic || query, language, userGeminiKey),
         searchGoogleNewsRss(query, 'id'),
         searchGoogleNewsRss(intlQuery, 'en'),
-        searchBingWebRss(query),
-        searchBingNewsRss(query),
+        searchBingWebRss(query, preferEnglish ? 'en' : 'id'),
+        searchBingNewsRss(query, preferEnglish ? 'en' : 'id'),
         searchDuckDuckGoInstant(intlQuery),
         searchWikipediaGlobal('id', query),
         searchWikipediaGlobal('en', intlQuery),
@@ -2259,73 +2382,173 @@ async function startServer() {
         ...arxiv.items,
       ];
 
+      const primaryTokens = extractRelevanceTokensServer(query);
+      const originalTokens = extractRelevanceTokensServer(originalTopic);
+      const intlTokens = extractRelevanceTokensServer(intlQuery);
       const combinedTopicTokens = Array.from(
-        new Set([...extractRelevanceTokensServer(query), ...extractRelevanceTokensServer(intlQuery)])
-      );
+        new Set([...primaryTokens, ...originalTokens, ...intlTokens])
+      ).slice(0, 12);
 
+      const enWikiSearchTerm =
+        primaryTokens.length > 0 && !intlQuery.toLowerCase().includes(primaryTokens[0])
+          ? `${query} ${intlQuery}`.trim()
+          : intlQuery;
+      const wikiEnExtra =
+        enWikiSearchTerm !== intlQuery ? await searchWikipediaGlobal('en', query) : null;
+      const wikiEnMergedItems = wikiEnExtra ? [...wikiEnExtra.items, ...wikiEn.items] : wikiEn.items;
+      const wikiEnMergedFacts = wikiEnExtra ? [...wikiEnExtra.facts, ...wikiEn.facts] : wikiEn.facts;
+
+      const coreAnchors = primaryTokens.length > 0 ? primaryTokens : originalTokens;
+      const normalizeStem = (s: string) =>
+        s.toLowerCase().replace(/al[-\s]+/g, 'al').replace(/fatihah/g, 'fatiha');
+      const allValidCoreStems = Array.from(
+        new Set([...coreAnchors, ...intlTokens].map(normalizeStem).filter((w) => w.length >= 3))
+      );
+      const hitsCoreAnchor = (title: string, body: string) => {
+        if (allValidCoreStems.length === 0) return true;
+        const text = normalizeStem(`${title} ${body}`);
+        return allValidCoreStems.some((tok) => text.includes(tok));
+      };
+
+      const minRefScore = coreAnchors.length >= 2 ? 4 : 2;
       const seenUrls = new Set<string>();
       const scoredRefs: Array<{ item: ServerSearchResultItem; score: number }> = [];
       const enginesRespondedSet = new Set<string>();
+      let rejectedOffTopicCount = 0;
 
-      for (const item of rawPool) {
+      const fullRawPool = [...rawPool, ...(wikiEnExtra?.items || [])];
+      for (const item of fullRawPool) {
         if (!item.url || seenUrls.has(item.url)) continue;
         seenUrls.add(item.url);
-        enginesRespondedSet.add(item.engine);
+        const domain = item.domain || extractDomainSafe(item.url);
+        const tier = getDomainAuthorityTierServer(domain, item.engine);
+        const textBody = item.snippet || '';
+        if (!hitsCoreAnchor(item.title, textBody)) {
+          rejectedOffTopicCount += 1;
+          continue;
+        }
         const relScore = scoreTopicRelevanceServer(
           combinedTopicTokens,
-          query,
+          originalTopic || query,
           item.title,
-          item.snippet || ''
+          textBody,
+          domain
         );
-        if (relScore >= 0) {
-          scoredRefs.push({ item, score: relScore });
+
+        if (relScore >= minRefScore) {
+          enginesRespondedSet.add(item.engine);
+          const tierBonus = tier === 'tier1' ? 6 : tier === 'tier2' ? 3 : 0;
+          scoredRefs.push({
+            item: {
+              ...item,
+              domain,
+              authorityTier: tier,
+              relevanceScore: relScore + tierBonus,
+            },
+            score: relScore + tierBonus,
+          });
+        } else {
+          rejectedOffTopicCount += 1;
         }
       }
+
+      // Cross-source consensus verification across distinct domains
+      for (let i = 0; i < scoredRefs.length; i += 1) {
+        const cur = scoredRefs[i].item;
+        const curText = `${cur.title} ${cur.snippet || ''}`;
+        const hasCrossDomainMatch = scoredRefs.some((other, j) => {
+          if (i === j) return false;
+          if ((other.item.domain || '') === (cur.domain || '')) return false;
+          const otherText = `${other.item.title} ${other.item.snippet || ''}`;
+          return tokenJaccardSimilarity(curText, otherText) >= 0.22;
+        });
+        if (hasCrossDomainMatch || cur.authorityTier === 'tier1') {
+          cur.isVerifiedConsensus = true;
+        }
+      }
+
       scoredRefs.sort((a, b) => b.score - a.score);
       const references: ServerSearchResultItem[] = scoredRefs.map((r) => r.item);
+      const tier1Count = references.filter((r) => r.authorityTier === 'tier1').length;
 
+      const minFactScore = coreAnchors.length >= 2 ? 4 : 2;
       const newsSnippets = [...googleNewsId, ...googleNewsGlobal, ...bingNews, ...bingWeb]
         .filter(
           (n) =>
-            scoreTopicRelevanceServer(combinedTopicTokens, query, n.title, n.snippet || '') >= 2
+            hitsCoreAnchor(n.title, n.snippet || '') &&
+            scoreTopicRelevanceServer(
+              combinedTopicTokens,
+              originalTopic || query,
+              n.title,
+              n.snippet || '',
+              n.domain || ''
+            ) >= minFactScore
         )
-        .map((n) => (n.snippet ? `${n.title}: ${n.snippet}` : n.title))
-        .filter((s) => s.length >= 28 && s.length <= 240);
+        .map((n) => {
+          const t = n.title.trim();
+          const s = (n.snippet || '').trim();
+          if (!s) return '';
+          // Drop snippets that merely repeat the headline
+          const sNorm = s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+          const tNorm = t.toLowerCase().replace(/[^a-z0-9]+/g, '');
+          if (sNorm === tNorm || sNorm.startsWith(tNorm.slice(0, 28))) {
+            return s;
+          }
+          return `${t}: ${s}`;
+        })
+        .filter((s) => s.length >= 42 && s.length <= 280 && s.split(/\s+/).length >= 7);
 
       const filterFactsByRelevance = (pool: string[]): string[] =>
-        pool.filter((f) =>
-          scoreTopicRelevanceServer(combinedTopicTokens, query, f.slice(0, 80), f) >= 2
+        pool.filter(
+          (f) =>
+            hitsCoreAnchor(f.slice(0, 96), f) &&
+            scoreTopicRelevanceServer(combinedTopicTokens, originalTopic || query, f.slice(0, 96), f) >= minFactScore
         );
 
-      const orderedFacts: string[] = [];
-      const factPools = preferEnglish
-        ? [
-            geminiGrounded.facts,
-            newsSnippets,
-            filterFactsByRelevance(wikiEn.facts),
-            filterFactsByRelevance(wikidata.facts),
-            filterFactsByRelevance(ddg.facts),
-            filterFactsByRelevance(academic.facts),
-            filterFactsByRelevance(arxiv.facts),
-            filterFactsByRelevance(wikiId.facts),
-          ]
-        : [
-            geminiGrounded.facts,
-            filterFactsByRelevance(wikiId.facts),
-            newsSnippets,
-            filterFactsByRelevance(wikiEn.facts),
-            filterFactsByRelevance(wikidata.facts),
-            filterFactsByRelevance(ddg.facts),
-            filterFactsByRelevance(academic.facts),
-            filterFactsByRelevance(arxiv.facts),
-          ];
+      // Rank & deduplicate claims using token Jaccard similarity + evidence specificity (numbers, mechanisms, Tier-1)
+      const rankedFactCandidates: Array<{ text: string; score: number }> = [];
+      const pushFactPool = (pool: string[], baseWeight: number) => {
+        for (const rawFact of pool) {
+          const clean = decodeHtmlEntitiesBasic(rawFact).replace(/\s+/g, ' ').trim();
+          if (clean.length < 32 || clean.length > 320) continue;
+          if (!hitsCoreAnchor(clean.slice(0, 96), clean)) continue;
+          const rel = scoreTopicRelevanceServer(combinedTopicTokens, originalTopic || query, clean.slice(0, 96), clean);
+          if (rel < minFactScore) continue;
+          const hasQuantitativeOrDate = /\b(\d{2,4}%?|\d+\s?(persen|juta|miliar|tahun|abad|km|meter|detik|menit|ayat|surah|masehi|hijriah))\b/i.test(
+            clean
+          );
+          const score = baseWeight + rel + (hasQuantitativeOrDate ? 6 : 0);
+          rankedFactCandidates.push({ text: clean, score });
+        }
+      };
 
-      for (const pool of factPools) {
-        for (const f of pool) {
-          const clean = decodeHtmlEntitiesBasic(f);
-          if (clean.length < 22) continue;
-          if (!orderedFacts.includes(clean)) orderedFacts.push(clean);
-          if (orderedFacts.length >= 12) break;
+      pushFactPool(geminiGrounded.facts, 20);
+      if (preferEnglish) {
+        pushFactPool(filterFactsByRelevance(wikiEnMergedFacts), 18);
+        pushFactPool(filterFactsByRelevance(academic.facts), 15);
+        pushFactPool(filterFactsByRelevance(ddg.facts), 13);
+        pushFactPool(filterFactsByRelevance(wikidata.facts), 12);
+        pushFactPool(filterFactsByRelevance(arxiv.facts), 12);
+        pushFactPool(filterFactsByRelevance(wikiId.facts), 11);
+        pushFactPool(newsSnippets, 7);
+      } else {
+        pushFactPool(filterFactsByRelevance(wikiId.facts), 18);
+        pushFactPool(filterFactsByRelevance(wikiEnMergedFacts), 16);
+        pushFactPool(filterFactsByRelevance(academic.facts), 14);
+        pushFactPool(filterFactsByRelevance(wikidata.facts), 12);
+        pushFactPool(filterFactsByRelevance(ddg.facts), 11);
+        pushFactPool(filterFactsByRelevance(arxiv.facts), 11);
+        pushFactPool(newsSnippets, 7);
+      }
+
+      rankedFactCandidates.sort((a, b) => b.score - a.score);
+      const orderedFacts: string[] = [];
+      for (const candidate of rankedFactCandidates) {
+        const isDuplicate = orderedFacts.some(
+          (existing) => existing === candidate.text || tokenJaccardSimilarity(existing, candidate.text) >= 0.62
+        );
+        if (!isDuplicate) {
+          orderedFacts.push(candidate.text);
         }
         if (orderedFacts.length >= 12) break;
       }
@@ -2333,8 +2556,8 @@ async function startServer() {
       let aiSummary = geminiGrounded.summary;
       let aiConsensusProvider: string | undefined = geminiGrounded.summary ? 'gemini-grounding' : undefined;
 
-      // Cross-verify & synthesize reference summary using official Gemini / ChatGPT / Claude keys when provided,
-      // keeping the zero-key free LLM rate limit clear for script generation
+      // Cross-verify & synthesize reference summary using Gemini / ChatGPT / Claude keys when provided,
+      // grounding strictly in verified search references & anchor terms
       const hasAnyOfficialKey = Boolean(
         userGeminiKey ||
           userOpenAiKey ||
@@ -2346,19 +2569,29 @@ async function startServer() {
       if (!aiSummary && hasAnyOfficialKey) {
         try {
           const refSnippets = references
-            .slice(0, 6)
-            .map((r, i) => `[${i + 1}] (${r.engine}) ${r.title}${r.snippet ? ` — ${r.snippet}` : ''}`)
+            .slice(0, 8)
+            .map(
+              (r, i) =>
+                `[${i + 1}] (${r.engine}${r.authorityTier === 'tier1' ? ' · Tier-1' : ''}) ${r.title}${
+                  r.snippet ? ` — ${r.snippet}` : ''
+                }`
+            )
             .join('\n');
           const synth = await callUnifiedAiServer({
             provider:
               preferredAi === 'openai' || preferredAi === 'claude' || preferredAi === 'free-ai' || preferredAi === 'gemini'
                 ? preferredAi
                 : 'auto',
-            prompt: `Topik: "${query}" (kata kunci EN: "${intlQuery}").
-Referensi multi-sumber:
-${refSnippets || '(gunakan pengetahuan faktual ensiklopedis terverifikasi)'}
+            prompt: `Topik Utama: "${originalTopic}" (query: "${query}", kata kunci EN: "${intlQuery}").
+Kata Kunci Jangkar Wajib: ${combinedTopicTokens.join(', ') || query}
+Referensi Multi-Sumber Web Terfilter:
+${refSnippets || '(gunakan pengetahuan ensiklopedis terverifikasi yang 100% relevan dengan topik utama)'}
 
-Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${language}) PLUS 3-4 poin fakta penting dengan angka/mekanisme nyata agar setara kualitas referensi Gemini AI, ChatGPT AI, dan Claude AI. Kembalikan JSON: {"summary":"...","facts":["...","..."]}`,
+Aturan Riset Ketat (Standar Gemini Grounding, ChatGPT Search & Claude Citations):
+- Tulis 1 paragraf ringkasan faktual (3-4 kalimat, bahasa ${language}) yang hanya merujuk pada fakta terverifikasi tentang "${originalTopic}".
+- Sertakan 3-5 poin fakta spesifik (angka/tahun/mekanisme/sumber nyata) yang lolos cek relevansi.
+- DILARANG memasukkan topik sampingan yang tidak berhubungan langsung dengan "${originalTopic}".
+Kembalikan JSON valid: {"summary":"...","facts":["...","..."]}`,
             jsonMode: true,
             geminiKey: userGeminiKey,
             openaiKey: userOpenAiKey,
@@ -2373,20 +2606,34 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
               facts?: string[];
             };
             if (typeof parsedSynth.summary === 'string' && parsedSynth.summary.trim().length > 30) {
-              aiSummary = parsedSynth.summary.trim().slice(0, 560);
-              aiConsensusProvider = `${synth.providerUsed}:${synth.modelUsed}`;
-              enginesRespondedSet.add(`AI Synthesis (${synth.providerUsed.toUpperCase()})`);
+              const summaryScore = scoreTopicRelevanceServer(
+                combinedTopicTokens,
+                originalTopic || query,
+                originalTopic,
+                parsedSynth.summary
+              );
+              if (summaryScore >= 2) {
+                aiSummary = parsedSynth.summary.trim().slice(0, 560);
+                aiConsensusProvider = `${synth.providerUsed}:${synth.modelUsed}`;
+                enginesRespondedSet.add(`AI Synthesis (${synth.providerUsed.toUpperCase()})`);
+              }
             }
             if (Array.isArray(parsedSynth.facts)) {
               for (const f of parsedSynth.facts) {
-                if (typeof f === 'string' && f.trim().length >= 20 && !orderedFacts.includes(f.trim())) {
-                  orderedFacts.unshift(f.trim());
+                const trimmedFact = typeof f === 'string' ? f.trim() : '';
+                if (
+                  trimmedFact.length >= 24 &&
+                  scoreTopicRelevanceServer(combinedTopicTokens, originalTopic || query, trimmedFact.slice(0, 96), trimmedFact) >=
+                    minFactScore &&
+                  !orderedFacts.some((ex) => ex === trimmedFact || tokenJaccardSimilarity(ex, trimmedFact) >= 0.62)
+                ) {
+                  orderedFacts.unshift(trimmedFact);
                 }
               }
             }
           }
         } catch {
-          // Keep Wikipedia/multi-engine summary smoothly
+          // Keep deterministic multi-engine consensus summary
         }
       }
 
@@ -2397,29 +2644,51 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
 
       const wikiIdOk =
         wikiId.summary &&
-        scoreTopicRelevanceServer(combinedTopicTokens, query, wikiId.items[0]?.title || '', wikiId.summary) >= 2
+        scoreTopicRelevanceServer(
+          combinedTopicTokens,
+          originalTopic || query,
+          wikiId.items[0]?.title || '',
+          wikiId.summary,
+          'id.wikipedia.org'
+        ) >= minFactScore
           ? wikiId.summary
           : '';
       const wikiEnOk =
         wikiEn.summary &&
-        scoreTopicRelevanceServer(combinedTopicTokens, query, wikiEn.items[0]?.title || '', wikiEn.summary) >= 2
+        scoreTopicRelevanceServer(
+          combinedTopicTokens,
+          originalTopic || query,
+          wikiEn.items[0]?.title || '',
+          wikiEn.summary,
+          'en.wikipedia.org'
+        ) >= minFactScore
           ? wikiEn.summary
           : '';
 
       const summary =
         aiSummary ||
         (preferEnglish
-          ? wikiEnOk || newsSnippets.slice(0, 3).join(' ') || wikiIdOk
-          : wikiIdOk || newsSnippets.slice(0, 3).join(' ') || wikiEnOk) ||
-        orderedFacts.slice(0, 3).join(' ') ||
+          ? wikiEnOk || orderedFacts.slice(0, 3).join(' ') || wikiIdOk
+          : wikiIdOk || orderedFacts.slice(0, 3).join(' ') || wikiEnOk) ||
+        newsSnippets.slice(0, 2).join(' ') ||
         references
           .slice(0, 3)
           .map((r) => (r.snippet ? `${r.title}: ${r.snippet}` : r.title))
           .join(' · ') ||
         '';
 
+      // Strict sync score (0..100) reflecting anchor coverage, Tier-1 authority, engine consensus, and verified claims
+      const combinedEvidenceText = `${summary} ${references.slice(0, 5).map((r) => `${r.title} ${r.snippet || ''}`).join(' ')}`.toLowerCase();
+      const matchedAnchors = combinedTopicTokens.filter((tok) => combinedEvidenceText.includes(tok)).length;
+      const anchorRatio = combinedTopicTokens.length > 0 ? matchedAnchors / combinedTopicTokens.length : 1;
+      const anchorPts = Math.round(anchorRatio * 40);
+      const tier1Pts = Math.min(30, tier1Count * 8 + (references.some((r) => r.isVerifiedConsensus) ? 6 : 0));
+      const enginePts = Math.min(15, enginesResponded.length * 3);
+      const factPts = Math.min(15, orderedFacts.length * 2);
+      const strictSyncScore = Math.max(0, Math.min(100, anchorPts + tier1Pts + enginePts + factPts));
+
       res.json({
-        query,
+        query: originalTopic || query,
         englishQuery: intlQuery,
         summary,
         keyFacts: orderedFacts.slice(0, 12),
@@ -2431,6 +2700,11 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
         academicCount: academic.items.length + arxiv.items.length,
         newsCount: googleNewsId.length + googleNewsGlobal.length + bingNews.length,
         aiConsensusProvider,
+        strictSyncScore,
+        tier1Count,
+        rejectedOffTopicCount,
+        anchorTerms: combinedTopicTokens.slice(0, 8),
+        researchStandard: 'Multi-Search Consensus · Standar Verifikasi Gemini, ChatGPT & Claude',
         researchedAt: new Date().toISOString(),
       });
     } catch (err) {
@@ -3653,8 +3927,17 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+      app.use(
+        express.static(distDir, {
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.html')) {
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            }
+          },
+        })
+      );
       app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

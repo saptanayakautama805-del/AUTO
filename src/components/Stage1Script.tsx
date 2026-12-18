@@ -722,29 +722,49 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
               <h2 className="text-sm font-semibold text-white">
                 Observasi Data &amp; Referensi Multi-Search Dunia
               </h2>
+              {typeof project.researchObservation?.strictSyncScore === 'number' && (
+                <span
+                  className={`rounded-md px-2 py-0.5 font-mono-tabular text-[11px] font-semibold ${
+                    project.researchObservation.strictSyncScore >= 75
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : project.researchObservation.strictSyncScore >= 50
+                        ? 'bg-amber-500/20 text-amber-200'
+                        : 'bg-red-500/20 text-red-200'
+                  }`}
+                >
+                  Sinkron Fakta {project.researchObservation.strictSyncScore}%
+                </span>
+              )}
             </div>
             {project.researchObservation && (
               <p className="text-xs font-mono-tabular text-[#9AA4B2]">
                 {project.researchObservation.enginesResponded.length} mesin merespons ·{' '}
                 {project.researchObservation.uniqueDomains.length} domain unik ·{' '}
-                {project.researchObservation.newsCount} berita ·{' '}
-                {project.researchObservation.academicCount} riset ilmiah
+                {project.researchObservation.tier1Count ?? 0} Tier-1 ·{' '}
+                {project.researchObservation.rejectedOffTopicCount ?? 0} off-topic disaring
               </p>
             )}
           </div>
 
           {project.researchObservation?.enginesResponded.length ? (
-            <p className="text-xs text-[#9AA4B2]">
-              Mesin pencari aktif:{' '}
-              <span className="font-mono-tabular text-[#E6E9EF]">
-                {project.researchObservation.enginesResponded.join(' · ')}
-              </span>
-              {project.researchObservation.aiConsensusProvider && (
-                <span className="ml-2 text-emerald-300">
-                  · Konsensus AI: {project.researchObservation.aiConsensusProvider}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9AA4B2]">
+              <p>
+                Mesin pencari aktif:{' '}
+                <span className="font-mono-tabular text-[#E6E9EF]">
+                  {project.researchObservation.enginesResponded.join(' · ')}
+                </span>
+                {project.researchObservation.aiConsensusProvider && (
+                  <span className="ml-2 text-emerald-300">
+                    · Konsensus AI: {project.researchObservation.aiConsensusProvider}
+                  </span>
+                )}
+              </p>
+              {project.researchObservation.researchStandard && (
+                <span className="text-[11px] text-emerald-300">
+                  {project.researchObservation.researchStandard}
                 </span>
               )}
-            </p>
+            </div>
           ) : null}
 
           {project.researchObservation?.keyFacts && project.researchObservation.keyFacts.length > 0 && (
@@ -790,7 +810,14 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
                       <span className="text-xs font-medium text-white group-hover:text-[#FBBF24] line-clamp-1">
                         {ref.title}
                       </span>
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA4B2]" />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {ref.authorityTier === 'tier1' && (
+                          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                            Tier-1
+                          </span>
+                        )}
+                        <ExternalLink className="h-3.5 w-3.5 text-[#9AA4B2]" />
+                      </div>
                     </div>
                     {ref.snippet && (
                       <p className="text-[11px] leading-relaxed text-[#9AA4B2] line-clamp-2">

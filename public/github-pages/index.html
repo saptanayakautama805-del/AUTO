@@ -261,12 +261,17 @@
       </div>
     </section>
 
-    <!-- Top Bar: 3-Zone Contract -->
+    <!-- Top Bar: 3-Zone Contract (2026 Studio Edition) -->
     <header id="studio-header" class="hidden sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/95 backdrop-blur">
-      <div class="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-4 py-3.5 sm:px-6">
-        <button type="button" id="brand-home" class="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-          Free AI Video Studio
-        </button>
+      <div class="mx-auto flex max-w-[1440px] items-center justify-between gap-6 px-4 py-3.5 sm:px-6">
+        <div class="flex items-center gap-3 shrink-0">
+          <button type="button" id="brand-home" class="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+            Free AI Video Studio
+          </button>
+          <span class="hidden lg:inline-block rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+            Edisi 2026 · Gratis &amp; Akurat
+          </span>
+        </div>
 
         <nav class="hidden md:flex items-center gap-6 text-sm font-medium text-[#9AA4B2]" aria-label="Navigasi Utama">
           <button type="button" data-view-nav="autopilot" class="stage-nav-link active whitespace-nowrap shrink-0 hover:text-white">
@@ -284,6 +289,12 @@
         </nav>
 
         <div class="flex items-center gap-2.5 shrink-0">
+          <div class="hidden xl:flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5" title="Pilih Tema Studio">
+            <button type="button" data-theme-swatch="crimson" aria-label="Tema Crimson" class="h-3.5 w-3.5 rounded-full bg-[#E5484D] ring-1 ring-white/40"></button>
+            <button type="button" data-theme-swatch="cobalt" aria-label="Tema Cobalt" class="h-3.5 w-3.5 rounded-full bg-[#3B82F6] opacity-75 hover:opacity-100"></button>
+            <button type="button" data-theme-swatch="emerald" aria-label="Tema Emerald" class="h-3.5 w-3.5 rounded-full bg-[#10B981] opacity-75 hover:opacity-100"></button>
+            <button type="button" data-theme-swatch="amber" aria-label="Tema Amber" class="h-3.5 w-3.5 rounded-full bg-[#F59E0B] opacity-75 hover:opacity-100"></button>
+          </div>
           <div id="header-user-box" class="flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-1.5 text-xs text-[#9AA4B2]">
             <span id="header-user-email" class="hidden sm:inline max-w-[150px] truncate text-[#E6E9EF]"></span>
             <button type="button" id="btn-logout-email" class="text-[#9AA4B2] hover:text-white whitespace-nowrap">Keluar</button>
@@ -292,9 +303,9 @@
           <button
             type="button"
             id="btn-open-settings"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-white/10 whitespace-nowrap shrink-0"
+            class="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
           >
-            Layanan &amp; Key
+            Settings &amp; Otak AI
           </button>
         </div>
       </div>
@@ -310,16 +321,16 @@
     <main id="studio-main" class="hidden mx-auto max-w-[1440px] px-4 py-8 sm:px-6">
       <div id="notice-banner" class="hidden mb-6 rounded-xl border px-4 py-3 text-sm"></div>
 
-      <!-- VIEW 1: AUTOPILOT FYP -->
-      <section id="view-autopilot" class="view-panel space-y-8">
-        <div class="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
+      <!-- VIEW 1: AUTOPILOT FYP (2026 Layout) -->
+      <section id="view-autopilot" class="view-panel space-y-6">
+        <div class="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
           <div class="max-w-2xl">
-            <p class="text-xs font-medium text-[#9AA4B2]">Studio Produksi Video Otomatis · 100% Gratis &amp; Layak FYP</p>
-            <h1 class="font-display mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Studio Produksi Video Otomatis (100% Gratis &amp; Layak FYP)
+            <p class="text-xs font-medium text-[#E5484D]">Workspace Produksi Video Otomatis · Standar Riset Gemini, ChatGPT &amp; Claude</p>
+            <h1 class="font-display mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+              Buat Video Siap Upload ke YouTube, TikTok &amp; Reels
             </h1>
-            <p class="mt-2 text-sm text-[#9AA4B2]">
-              Tulis ide topik Anda — AI meriset fakta Multi-Search, membuat narasi suara, mencocokkan visual akurat, dan mengekspor video siap upload ke YouTube, TikTok, IG &amp; FB.
+            <p class="mt-1.5 text-sm text-[#9AA4B2]">
+              Riset fakta ketat lintas mesin pencari dunia, naskah hook 3 detik, narasi suara AI + subtitle presisi, dan render siap unggah 100% gratis.
             </p>
           </div>
           <div class="flex flex-wrap gap-2 shrink-0">
@@ -327,7 +338,7 @@
               + Proyek Baru
             </button>
             <button type="button" id="btn-goto-editor" class="rounded-lg border border-white/10 bg-[#121722] px-4 py-2.5 text-xs font-medium text-[#E6E9EF] hover:bg-[#181E2C] whitespace-nowrap">
-              Mode Edit Detail Per Tahap
+              Editor Detail 5 Tahap
             </button>
           </div>
         </div>
@@ -351,32 +362,66 @@
 
             <div>
               <div class="mb-2 flex items-center justify-between gap-2">
-                <label for="auto-topic" class="text-sm font-semibold text-white">1. Masukkan Ide atau Topik Video</label>
-                <span class="text-xs text-[#9AA4B2]">Gratis tanpa wajib API Key</span>
+                <label for="auto-topic" class="text-sm font-semibold text-white">1. Ide atau Topik Video</label>
+                <span class="text-xs text-emerald-300">Gratis tanpa wajib API Key</span>
               </div>
-              <textarea id="auto-topic" rows="3" placeholder="Contoh: 3 kebiasaan pagi 5 menit yang bikin fokus kerja meningkat drastis..." class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"></textarea>
+              <textarea id="auto-topic" rows="3" placeholder="Contoh: Cara kerja komputer kuantum, sejarah turunnya surat Al-Fatihah, atau 3 kebiasaan pagi..." class="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"></textarea>
               <div class="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-[#9AA4B2]">
-                <span class="text-[#6C7687]">Pakai contoh instan:</span>
+                <span class="text-[#6C7687]">Contoh:</span>
                 <button type="button" data-sample-idx="0" class="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white">Komputasi Kuantum</button>
                 <button type="button" data-sample-idx="1" class="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white">CRISPR Edit DNA</button>
                 <button type="button" data-sample-idx="2" class="rounded-md border border-white/10 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E9EF] hover:border-[#E5484D]/60 hover:text-white">3 Kebiasaan Pagi</button>
+                <button type="button" id="btn-static-fact-sync" class="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25">Cek Fakta &amp; Riset</button>
               </div>
             </div>
 
-            <div>
-              <span class="mb-2.5 block text-sm font-semibold text-white">2. Pilih Format Video (1 Klik)</span>
-              <div class="grid gap-2.5 sm:grid-cols-3">
+            <div class="space-y-3 border-t border-white/10 pt-5">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold text-white">2. Pilih Format Video (1 Klik) &amp; Durasi Target</span>
+                <span id="static-format-pill" class="font-mono text-xs text-[#E6E9EF]">9:16 · 45 detik</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 <button type="button" id="auto-preset-shorts45" class="rounded-lg border border-[#E5484D] bg-[#181E2C] p-3 text-left text-white">
-                  <p class="text-xs font-semibold">Shorts / Reels FYP</p>
+                  <p class="text-xs font-semibold">Shorts Viral FYP</p>
                   <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">9:16 · 45 detik</p>
+                </button>
+                <button type="button" data-quick-preset="9:16|60" class="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left text-[#9AA4B2] hover:text-white">
+                  <p class="text-xs font-semibold text-white">TikTok &amp; IG Reels</p>
+                  <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">9:16 · 60 detik</p>
                 </button>
                 <button type="button" id="auto-preset-yt90" class="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left text-[#9AA4B2] hover:text-white">
                   <p class="text-xs font-semibold text-white">YouTube Edukasi</p>
                   <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">16:9 · 90 detik</p>
                 </button>
+                <button type="button" data-quick-preset="16:9|180" class="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left text-[#9AA4B2] hover:text-white">
+                  <p class="text-xs font-semibold text-white">Bedah Tuntas 3 Menit</p>
+                  <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">16:9 · 180 detik</p>
+                </button>
+                <button type="button" data-quick-preset="16:9|300" class="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left text-[#9AA4B2] hover:text-white">
+                  <p class="text-xs font-semibold text-white">Dokumenter 5 Menit</p>
+                  <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">16:9 · 300 detik</p>
+                </button>
                 <button type="button" id="auto-preset-shorts30" class="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left text-[#9AA4B2] hover:text-white">
                   <p class="text-xs font-semibold text-white">Shorts Cepat</p>
                   <p class="mt-0.5 font-mono text-[11px] text-[#9AA4B2]">9:16 · 30 detik</p>
+                </button>
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <span class="block text-xs font-medium text-[#9AA4B2]">Otak AI Penulis &amp; Standar Riset (Gemini · ChatGPT · Claude · Free AI)</span>
+              <div class="grid gap-2 sm:grid-cols-3">
+                <button type="button" data-static-brain="auto" class="rounded-lg border border-[#E5484D] bg-[#181E2C] p-2.5 text-left text-xs text-white">
+                  <span class="font-semibold block">Auto AI Terbaik</span>
+                  <span class="text-[11px] text-[#9AA4B2]">Riset Ketat + Gratis</span>
+                </button>
+                <button type="button" data-static-brain="gemini" class="rounded-lg border border-white/10 bg-[#0B0E14] p-2.5 text-left text-xs text-[#9AA4B2] hover:text-white">
+                  <span class="font-semibold text-white block">Google Gemini AI</span>
+                  <span class="text-[11px] text-[#9AA4B2]">Search Grounding</span>
+                </button>
+                <button type="button" data-static-brain="claude-chatgpt" class="rounded-lg border border-white/10 bg-[#0B0E14] p-2.5 text-left text-xs text-[#9AA4B2] hover:text-white">
+                  <span class="font-semibold text-white block">Standar ChatGPT &amp; Claude</span>
+                  <span class="text-[11px] text-[#9AA4B2]">Konsensus Multi-Fakta</span>
                 </button>
               </div>
             </div>
@@ -462,7 +507,7 @@
               <span id="auto-mode-hint" class="text-xs text-[#9AA4B2]"></span>
               <div class="flex gap-2">
                 <button type="button" id="btn-run-autopilot" class="rounded-lg bg-[#E5484D] px-6 py-3 text-sm font-semibold text-white hover:bg-[#F2555A] whitespace-nowrap">
-                  Buat Video Sekarang (Otomatis)
+                  Buat Video Sekarang
                 </button>
                 <button type="button" id="btn-cancel-autopilot" class="hidden rounded-lg border border-red-500/40 bg-red-500/15 px-5 py-3 text-sm font-semibold text-red-200">
                   Batalkan Proses
@@ -478,24 +523,24 @@
             </div>
 
             <div class="divide-y divide-white/10 border-y border-white/10 text-xs" id="auto-steps-list">
-              <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">01. Riset &amp; Fakta Topik</p><p class="text-[#6C7687]">Mengumpulkan data &amp; konteks relevan</p></div>
+              <div class="flex items-center justify-between py-2.5">
+                <div><p class="font-medium text-[#E6E9EF]">1. Riset Fakta Ketat Multi-Search</p><p class="text-[#6C7687]">Standar konsensus Gemini, ChatGPT &amp; Claude</p></div>
                 <span data-step-badge="research" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
-              <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">02. Naskah Sesuai Durasi</p><p class="text-[#6C7687]">Hook, struktur inti &amp; penutup terukur</p></div>
+              <div class="flex items-center justify-between py-2.5">
+                <div><p class="font-medium text-[#E6E9EF]">2. Naskah &amp; Hook 3 Detik</p><p class="text-[#6C7687]">Kunci fakta terverifikasi &amp; durasi target</p></div>
                 <span data-step-badge="script" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
-              <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">03. Narasi Suara AI</p><p class="text-[#6C7687]">Voiceover otomatis &amp; penyelarasan tempo</p></div>
+              <div class="flex items-center justify-between py-2.5">
+                <div><p class="font-medium text-[#E6E9EF]">3. Narasi Suara AI</p><p class="text-[#6C7687]">Voiceover natural &amp; sinkronisasi tempo</p></div>
                 <span data-step-badge="voice" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
-              <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">04. Visual &amp; Media Adegan</p><p class="text-[#6C7687]">Pencocokan gambar &amp; klip per segmen</p></div>
+              <div class="flex items-center justify-between py-2.5">
+                <div><p class="font-medium text-[#E6E9EF]">4. Visual &amp; Media Nyata</p><p class="text-[#6C7687]">Foto dokumenter akurat &amp; thumbnail CTR tinggi</p></div>
                 <span data-step-badge="visual" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
-              <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">05. Render Video Siap Upload</p><p class="text-[#6C7687]">Video terpadu, subtitle &amp; metadata</p></div>
+              <div class="flex items-center justify-between py-2.5">
+                <div><p class="font-medium text-[#E6E9EF]">5. Render Siap Upload</p><p class="text-[#6C7687]">Audio, subtitle dinamis &amp; metadata FYP</p></div>
                 <span data-step-badge="render" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
             </div>
@@ -504,6 +549,14 @@
               <canvas id="auto-canvas" class="h-full w-full object-contain"></canvas>
             </div>
             <div id="auto-log" class="hidden rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2.5 text-xs text-[#E6E9EF]"></div>
+
+            <div id="static-fact-sync-box" class="hidden rounded-lg border border-white/10 bg-[#0B0E14] p-4 space-y-2.5 text-xs">
+              <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <span class="font-semibold text-white">Sinkronisasi Fakta (Standar Gemini · ChatGPT · Claude)</span>
+                <span id="static-fact-score-badge" class="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300"></span>
+              </div>
+              <ul id="static-fact-list" class="space-y-1.5 text-[11px] text-[#E6E9EF]"></ul>
+            </div>
           </div>
         </div>
       </section>

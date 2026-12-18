@@ -6,6 +6,22 @@
   --text-primary: #e6e9ef;
   --text-secondary: #9aa4b2;
   --accent-primary: #e5484d;
+  --accent-hover: #f2555a;
+}
+
+html[data-theme="cobalt"] {
+  --accent-primary: #3b82f6;
+  --accent-hover: #60a5fa;
+}
+
+html[data-theme="emerald"] {
+  --accent-primary: #10b981;
+  --accent-hover: #34d399;
+}
+
+html[data-theme="amber"] {
+  --accent-primary: #f59e0b;
+  --accent-hover: #fbbf24;
 }
 
 html {

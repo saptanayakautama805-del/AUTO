@@ -148,6 +148,8 @@ export interface KnowledgeReference {
   domain?: string;
   relevanceScore?: number;
   citationCount?: number;
+  authorityTier?: 'tier1' | 'tier2' | 'tier3';
+  isVerifiedConsensus?: boolean;
 }
 
 export interface ResearchObservation {
@@ -158,6 +160,11 @@ export interface ResearchObservation {
   newsCount: number;
   keyFacts?: string[];
   aiConsensusProvider?: string;
+  strictSyncScore?: number;
+  tier1Count?: number;
+  rejectedOffTopicCount?: number;
+  anchorTerms?: string[];
+  researchStandard?: string;
   researchedAt: string;
 }
 

@@ -2772,6 +2772,72 @@
       saveProject();
       syncAutopilotInputs();
     };
+    document.querySelectorAll('[data-quick-preset]').forEach(function (btn) {
+      btn.onclick = function () {
+        const parts = String(btn.getAttribute('data-quick-preset') || '9:16|60').split('|');
+        state.project.aspectRatio = parts[0] === '16:9' ? '16:9' : '9:16';
+        state.project.targetDurationSec = Number(parts[1]) || 60;
+        if ($('static-format-pill')) {
+          $('static-format-pill').textContent = state.project.aspectRatio + ' · ' + state.project.targetDurationSec + ' detik';
+        }
+        saveProject();
+        syncAutopilotInputs();
+      };
+    });
+    document.querySelectorAll('[data-theme-swatch]').forEach(function (btn) {
+      btn.onclick = function () {
+        const t = btn.getAttribute('data-theme-swatch') || 'crimson';
+        if (t === 'crimson') document.documentElement.removeAttribute('data-theme');
+        else document.documentElement.setAttribute('data-theme', t);
+      };
+    });
+    document.querySelectorAll('[data-static-brain]').forEach(function (btn) {
+      btn.onclick = function () {
+        document.querySelectorAll('[data-static-brain]').forEach(function (other) {
+          other.className = 'rounded-lg border border-white/10 bg-[#0B0E14] p-2.5 text-left text-xs text-[#9AA4B2] hover:text-white';
+        });
+        btn.className = 'rounded-lg border border-[#E5484D] bg-[#181E2C] p-2.5 text-left text-xs text-white';
+      };
+    });
+    if ($('btn-static-fact-sync')) {
+      $('btn-static-fact-sync').onclick = async function () {
+        const topic = ($('auto-topic') && $('auto-topic').value || '').trim();
+        if (!topic || topic.length < 2) {
+          showNotice('warning', 'Masukkan topik terlebih dahulu untuk dicek faktanya.');
+          return;
+        }
+        const logEl = $('auto-log');
+        if (logEl) {
+          logEl.classList.remove('hidden');
+          logEl.textContent = 'Menyelaraskan fakta web (Standar Gemini · ChatGPT · Claude)...';
+        }
+        try {
+          const res = await fetch('/api/search/multi', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: topic, originalTopic: topic, language: state.project.language || 'Bahasa Indonesia' }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const box = $('static-fact-sync-box');
+            const badge = $('static-fact-score-badge');
+            const list = $('static-fact-list');
+            if (box) box.classList.remove('hidden');
+            if (badge) badge.textContent = 'Sinkron ' + (data.strictSyncScore || 0) + '%';
+            if (list && Array.isArray(data.keyFacts)) {
+              list.innerHTML = data.keyFacts.slice(0, 3).map(function (f) {
+                return '<li class="leading-relaxed">• ' + escapeHtml(f) + '</li>';
+              }).join('');
+            }
+            if (logEl) {
+              logEl.textContent = 'Fakta sinkron (' + (data.strictSyncScore || 0) + '%): ' + ((data.keyFacts && data.keyFacts.length) || 0) + ' fakta terverifikasi.';
+            }
+          }
+        } catch {
+          showNotice('warning', 'Gunakan server penuh untuk riset multi-engine real-time.');
+        }
+      };
+    }
     $('btn-toggle-advanced').onclick = function () {
       const panel = $('auto-advanced-panel');
       const hidden = panel.classList.toggle('hidden');

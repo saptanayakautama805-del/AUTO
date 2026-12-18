@@ -377,11 +377,33 @@ export async function generateScriptWithBestAi(params: {
   const plan = getTargetScenePlan(params.targetDurationSec, params.aspectRatio);
   const recommendedScenes = plan.sceneCount;
 
+  const anchorTermsList =
+    params.knowledge?.observation?.anchorTerms?.length
+      ? params.knowledge.observation.anchorTerms
+      : params.topic
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 4)
+          .slice(0, 6);
+
+  const citationBlock = params.knowledge?.references?.length
+    ? `\nSUMBER REFERENSI WEB TERFILTER (${params.knowledge.observation?.researchStandard || 'Standar Gemini · ChatGPT · Claude'}):\n${params.knowledge.references
+        .slice(0, 6)
+        .map(
+          (r, i) =>
+            `[S${i + 1}] (${r.source}${r.authorityTier === 'tier1' ? ' · Tier-1' : ''}) ${r.title}${
+              r.snippet ? ` — ${r.snippet.slice(0, 140)}` : ''
+            }`
+        )
+        .join('\n')}`
+    : '';
+
   const knowledgeContext = params.knowledge?.keyFacts?.length
-    ? `\nREFERENSI FAKTA TERVERIFIKASI:\n${params.knowledge.keyFacts
+    ? `\nFAKTA TERVERIFIKASI MULTI-SEARCH (WAJIB DIPAKAI & JANGAN MENGARANG DI LUAR FAKTA):\n- Kata Kunci Jangkar Topik: ${anchorTermsList.join(', ')}\n${params.knowledge.keyFacts
         .slice(0, 8)
         .map((f, idx) => `${idx + 1}. ${f}`)
-        .join('\n')}`
+        .join('\n')}${citationBlock}`
     : '';
 
   const sourcePromptNote = params.sourceContent?.text?.trim()
@@ -396,8 +418,8 @@ export async function generateScriptWithBestAi(params: {
     ? `\nMODE DIALOG 2 HOST: Buat percakapan natural bergantian antara speakerRole "A" dan "B".`
     : '';
 
-  const prompt = `Anda adalah kreator viral multi-platform (YouTube, TikTok, Instagram Reels, Facebook Reels), jurnalis fakta, dan sutradara visual AI.
-Buat naskah video yang 100% NYAMBUNG dengan ide topik user, akurat secara fakta, retensi tinggi, dan memiliki kata kunci visual bahasa Inggris yang TEPAT untuk mencari foto/video dokumenter asli tiap adegan:
+  const prompt = `Anda adalah kreator viral multi-platform (YouTube, TikTok, Instagram Reels, Facebook Reels), jurnalis riset fakta setara Gemini AI, ChatGPT AI, dan Claude AI, serta sutradara visual.
+Buat naskah video yang 100% NYAMBUNG dengan ide topik user, tervalidasi ketat oleh fakta riset web di bawah, retensi tinggi, dan memiliki kata kunci visual bahasa Inggris yang TEPAT untuk mencari foto/video dokumenter asli tiap adegan:
 - Ide / Topik User: "${params.topic}"
 - Format & Rasio: ${params.aspectRatio} (${isShorts ? 'Vertical Shorts/Reels/TikTok · ritme cepat 3 detik hook' : 'Landscape YouTube · storytelling tajam'})
 - Target Durasi WAJIB: ${params.targetDurationSec} detik -> pecah menjadi ${recommendedScenes} segmen dengan TOTAL ${plan.targetWords} kata narasi (~${plan.wordsPerScene} kata per segmen agar durasi bicara pas ${params.targetDurationSec} detik dan TIDAK kependekan!)
@@ -405,12 +427,12 @@ Buat naskah video yang 100% NYAMBUNG dengan ide topik user, akurat secara fakta,
 - Bahasa Narasi: ${params.language}
 ${knowledgeContext}${sourcePromptNote}${seriesPromptNote}${dialoguePromptNote}
 
-ATURAN KRUSIAL AGAR VISUAL, DURASI & IDE 100% NYAMBUNG:
-1. Setiap kalimat WAJIB membahas langsung ide "${params.topic}" secara spesifik, praktis/faktual, dan mendalam (jangan pernah memakai kalimat template umum yang melenceng).
+ATURAN KRUSIAL SINKRONISASI FAKTA, VISUAL & DURASI (STANDAR GEMINI · CLAUDE · CHATGPT):
+1. GROUNDING FAKTA KETAT: Setiap klaim utama di segmen body WAJIB merujuk langsung pada "FAKTA TERVERIFIKASI MULTI-SEARCH" / "SUMBER ARTIKEL" / kata kunci jangkar (${anchorTermsList.join(', ') || params.topic}). DILARANG mengarang angka palsu atau membelokkan pembahasan ke topik lain.
 2. WAJIB hasilkan tepat ${recommendedScenes} segmen dengan total kata mendekati ${plan.targetWords} kata sehingga video benar-benar berdurasi ${params.targetDurationSec} detik saat dibacakan voiceover!
 3. Setiap segmen WAJIB memiliki "visualSearchQuery": 2-4 kata benda BAHASA INGGRIS yang menggambarkan subjek/tempat/objek NYATA dari kalimat narration segmen tersebut agar pencarian foto/video 100% sinkron dengan ucapan (misalnya segmen wahyu di Gua Hira -> "mount hira cave mecca", segmen bacaan Al-Fatihah -> "quran arabic calligraphy", segmen sholat di masjid -> "islamic mosque prayer"). DILARANG memakai kata generik seperti "open book", "notebook", "office desk", "laptop", atau "paper" kecuali narasi segmen tersebut memang secara literal membahas buku/kantor.
 4. Setiap segmen WAJIB memiliki "visualPrompt": deskripsi visual detail berbahasa Inggris (20-35 kata) yang benar-benar menggambarkan narasi dan latar tempat/suasana segmen itu (tanpa objek buku/kantor generik yang tidak relevan).
-5. Scene 1 (role: "hook") wajib memancing rasa penasaran dalam 3 detik pertama (maks 20 kata) tanpa sapaan basi.
+5. Scene 1 (role: "hook") wajib memancing rasa penasaran dalam 3 detik pertama (maks 20 kata) tanpa sapaan basi dan langsung menyebut topik utama.
 6. Scene terakhir (role: "cta") ajak penonton komentar, share, dan follow/subscribe.
 
 Kembalikan HANYA JSON valid:
@@ -437,7 +459,7 @@ Kembalikan HANYA JSON valid:
     const out = await callBestAi(params.config, {
       prompt,
       systemInstruction:
-        'You return strictly valid JSON matching the requested video script schema. Honor the exact requested segment count and total spoken word budget so the voiceover hits the target duration. Ensure every visualSearchQuery uses concrete English nouns directly matching that scene narration.',
+        'You are a strict fact-grounded video scriptwriter. You return strictly valid JSON matching the requested schema. Every scene must stay tightly anchored to the verified facts and topic keywords without inventing unrelated claims or generic filler. Honor the exact requested segment count and word budget.',
       jsonMode: true,
       useSearch: !params.sourceContent?.text,
     });
@@ -462,6 +484,13 @@ Kembalikan HANYA JSON valid:
     const scenesRaw = Array.isArray(parsed.scenes) ? parsed.scenes : [];
     if (scenesRaw.length === 0) {
       throw new Error('JSON tidak berisi daftar segmen.');
+    }
+
+    // Topic & Fact Anchor Guard: reject wildly off-topic AI outputs before scene mapping
+    const combinedNarration = scenesRaw.map((s) => String(s.narration || '')).join(' ').toLowerCase();
+    const anchorHits = anchorTermsList.filter((tok) => combinedNarration.includes(tok)).length;
+    if (anchorTermsList.length >= 2 && anchorHits === 0) {
+      throw new Error('Hasil naskah AI tidak sinkron dengan jangkar fakta topik.');
     }
 
     const mappedScenes: SceneSegment[] = scenesRaw.map((item, idx) => {
@@ -510,6 +539,8 @@ Kembalikan HANYA JSON valid:
             title: params.sourceContent.title || params.topic,
             url: params.sourceContent.url,
             source: 'Sumber Artikel Utama',
+            authorityTier: 'tier1',
+            isVerifiedConsensus: true,
           },
         ]
       : [];
