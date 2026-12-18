@@ -29,6 +29,17 @@
         },
       };
     </script>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('faivs_studio_theme_v1');
+          var valid = t === 'cobalt' || t === 'crimson' || t === 'emerald' || t === 'amber';
+          document.documentElement.setAttribute('data-studio-theme', valid ? t : 'cobalt');
+        } catch (e) {
+          document.documentElement.setAttribute('data-studio-theme', 'cobalt');
+        }
+      })();
+    </script>
     <link rel="stylesheet" href="./style.css" />
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
@@ -289,11 +300,11 @@
         </nav>
 
         <div class="flex items-center gap-2.5 shrink-0">
-          <div class="hidden xl:flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5" title="Pilih Tema Studio">
-            <button type="button" data-theme-swatch="crimson" aria-label="Tema Crimson" class="h-3.5 w-3.5 rounded-full bg-[#E5484D] ring-1 ring-white/40"></button>
-            <button type="button" data-theme-swatch="cobalt" aria-label="Tema Cobalt" class="h-3.5 w-3.5 rounded-full bg-[#3B82F6] opacity-75 hover:opacity-100"></button>
-            <button type="button" data-theme-swatch="emerald" aria-label="Tema Emerald" class="h-3.5 w-3.5 rounded-full bg-[#10B981] opacity-75 hover:opacity-100"></button>
-            <button type="button" data-theme-swatch="amber" aria-label="Tema Amber" class="h-3.5 w-3.5 rounded-full bg-[#F59E0B] opacity-75 hover:opacity-100"></button>
+          <div class="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5" title="Pilih Tema Studio">
+            <button type="button" data-theme-swatch="cobalt" aria-label="Tema Cobalt" class="h-3.5 w-3.5 rounded-full bg-[#3B82F6] ring-2 ring-white scale-110"></button>
+            <button type="button" data-theme-swatch="crimson" aria-label="Tema Crimson" class="h-3.5 w-3.5 rounded-full bg-[#E5484D] opacity-65 hover:opacity-100"></button>
+            <button type="button" data-theme-swatch="emerald" aria-label="Tema Emerald" class="h-3.5 w-3.5 rounded-full bg-[#10B981] opacity-65 hover:opacity-100"></button>
+            <button type="button" data-theme-swatch="amber" aria-label="Tema Amber" class="h-3.5 w-3.5 rounded-full bg-[#F59E0B] opacity-65 hover:opacity-100"></button>
           </div>
           <div id="header-user-box" class="flex items-center gap-2 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-1.5 text-xs text-[#9AA4B2]">
             <span id="header-user-email" class="hidden sm:inline max-w-[150px] truncate text-[#E6E9EF]"></span>

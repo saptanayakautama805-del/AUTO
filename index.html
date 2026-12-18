@@ -21,24 +21,56 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('faivs_studio_theme_v1');
+          var valid = t === 'cobalt' || t === 'crimson' || t === 'emerald' || t === 'amber';
+          document.documentElement.setAttribute('data-studio-theme', valid ? t : 'cobalt');
+        } catch (e) {
+          document.documentElement.setAttribute('data-studio-theme', 'cobalt');
+        }
+      })();
+    </script>
     <script src="https://accounts.google.com/gsi/client" async defer></script>
     <style>
+      :root {
+        --bg-canvas: #080b12;
+        --bg-surface: #0f1522;
+        --text-primary: #edf0f5;
+        --accent-primary: #3b82f6;
+      }
+      :root[data-studio-theme="crimson"] {
+        --bg-canvas: #0a0a0f;
+        --bg-surface: #12131c;
+        --accent-primary: #e5484d;
+      }
+      :root[data-studio-theme="emerald"] {
+        --bg-canvas: #070d0b;
+        --bg-surface: #0d1614;
+        --accent-primary: #10b981;
+      }
+      :root[data-studio-theme="amber"] {
+        --bg-canvas: #0d0b08;
+        --bg-surface: #16130e;
+        --accent-primary: #d97706;
+      }
       html,
       body {
-        background-color: #0b0e14;
-        color: #e6e9ef;
+        background-color: var(--bg-canvas);
+        color: var(--text-primary);
         margin: 0;
       }
     </style>
   </head>
   <body class="bg-[#0B0E14] text-[#E6E9EF] antialiased selection:bg-[#E5484D]/30 selection:text-white">
     <div id="root">
-      <div id="initial-boot-fallback" style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:system-ui,-apple-system,sans-serif;background:#0B0E14;color:#E6E9EF;">
-        <div style="max-width:420px;border:1px solid rgba(255,255,255,0.1);background:#121722;border-radius:14px;padding:24px;">
+      <div id="initial-boot-fallback" style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:system-ui,-apple-system,sans-serif;background:var(--bg-canvas);color:var(--text-primary);">
+        <div style="max-width:420px;border:1px solid rgba(255,255,255,0.1);background:var(--bg-surface);border-radius:14px;padding:24px;">
           <div style="font-size:16px;font-weight:700;color:#ffffff;">Free AI Video Studio</div>
           <div id="boot-status-text" style="margin-top:8px;font-size:13px;color:#9AA4B2;">Menyiapkan studio video gratis...</div>
           <div id="boot-recovery-actions" style="display:none;margin-top:16px;gap:8px;justify-content:center;flex-wrap:wrap;">
-            <button type="button" onclick="try{localStorage.removeItem('faivs_project_v1');localStorage.removeItem('faivs_config_v1');}catch(e){}location.reload();" style="cursor:pointer;background:#E5484D;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:12px;font-weight:600;">Reset &amp; Muat Ulang</button>
+            <button type="button" onclick="try{localStorage.removeItem('faivs_project_v1');localStorage.removeItem('faivs_config_v1');}catch(e){}location.reload();" style="cursor:pointer;background:var(--accent-primary);color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:12px;font-weight:600;">Reset &amp; Muat Ulang</button>
           </div>
         </div>
       </div>

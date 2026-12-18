@@ -528,14 +528,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
     >
       <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-xl border border-white/10 bg-[#121722] shadow-2xl">
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/10 bg-[#121722]/95 px-6 py-4 backdrop-blur">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/10 bg-[#121722] px-6 py-4">
           <div className="flex items-center gap-2.5">
             <KeyRound className="h-5 w-5 text-[#E5484D]" aria-hidden="true" />
             <div>
@@ -551,7 +551,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Tutup Pusat Layanan"
-            className="rounded-lg p-2 text-[#9AA4B2] transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5484D]"
+            className="rounded-lg p-2 text-[#9AA4B2] hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5484D]"
           >
             <X className="h-5 w-5" />
           </button>
@@ -579,7 +579,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('ai')}
-                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left transition-colors hover:border-white/25"
+                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left hover:border-[#E5484D]/50"
               >
                 <div className="flex items-center justify-between">
                   <Sparkles className="h-4 w-4 text-[#E5484D]" />
@@ -598,7 +598,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('ai')}
-                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left transition-colors hover:border-white/25"
+                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left hover:border-[#E5484D]/50"
               >
                 <div className="flex items-center justify-between">
                   <Volume2 className="h-4 w-4 text-[#E5484D]" />
@@ -621,7 +621,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('youtube')}
-                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left transition-colors hover:border-white/25"
+                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left hover:border-[#E5484D]/50"
               >
                 <div className="flex items-center justify-between">
                   <Youtube className="h-4 w-4 text-[#E5484D]" />
@@ -644,7 +644,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('github')}
-                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left transition-colors hover:border-white/25"
+                className="rounded-lg border border-white/10 bg-[#0B0E14] p-3 text-left hover:border-[#E5484D]/50"
               >
                 <div className="flex items-center justify-between">
                   <FileCode2 className="h-4 w-4 text-[#E5484D]" />
@@ -675,7 +675,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
                       activeTab === tab.id
                         ? 'bg-[#E5484D] text-white'
                         : 'border border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
@@ -696,10 +696,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={t.id}
                         type="button"
                         title={t.label}
+                        aria-pressed={active}
                         onClick={() => onChangeThemePreset(t.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] whitespace-nowrap ${
                           active
-                            ? 'border-white/30 bg-[#181E2C] text-white font-medium'
+                            ? 'border-[#E5484D] bg-[#E5484D]/15 text-white font-medium'
                             : 'border-white/10 bg-[#0B0E14] text-[#9AA4B2] hover:text-white'
                         }`}
                       >

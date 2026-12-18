@@ -2784,11 +2784,23 @@
         syncAutopilotInputs();
       };
     });
+    function syncThemeSwatchRings(activeTheme) {
+      document.querySelectorAll('[data-theme-swatch]').forEach(function (el) {
+        var isSel = el.getAttribute('data-theme-swatch') === activeTheme;
+        el.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+        el.className = 'h-3.5 w-3.5 rounded-full ' + (isSel ? 'ring-2 ring-white scale-110' : 'opacity-65 hover:opacity-100');
+        var id = el.getAttribute('data-theme-swatch');
+        el.style.backgroundColor =
+          id === 'crimson' ? '#E5484D' : id === 'emerald' ? '#10B981' : id === 'amber' ? '#F59E0B' : '#3B82F6';
+      });
+    }
+    syncThemeSwatchRings(document.documentElement.getAttribute('data-studio-theme') || 'cobalt');
     document.querySelectorAll('[data-theme-swatch]').forEach(function (btn) {
       btn.onclick = function () {
-        const t = btn.getAttribute('data-theme-swatch') || 'crimson';
-        if (t === 'crimson') document.documentElement.removeAttribute('data-theme');
-        else document.documentElement.setAttribute('data-theme', t);
+        var t = btn.getAttribute('data-theme-swatch') || 'cobalt';
+        document.documentElement.setAttribute('data-studio-theme', t);
+        try { localStorage.setItem('faivs_studio_theme_v1', t); } catch {}
+        syncThemeSwatchRings(t);
       };
     });
     document.querySelectorAll('[data-static-brain]').forEach(function (btn) {

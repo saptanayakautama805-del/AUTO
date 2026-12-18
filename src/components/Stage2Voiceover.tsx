@@ -474,10 +474,14 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           const bars = 42;
           const step = Math.max(1, Math.floor(freqData.length / bars));
           const gap = width / bars;
+          const rootStyle = getComputedStyle(document.documentElement);
+          const accentHover = rootStyle.getPropertyValue('--accent-hover').trim() || '#60a5fa';
+          const accentPrimary = rootStyle.getPropertyValue('--accent-primary').trim() || '#3b82f6';
+          const accentSoft = rootStyle.getPropertyValue('--accent-border').trim() || 'rgba(59, 130, 246, 0.42)';
           for (let i = 0; i < bars; i++) {
             const val = freqData[Math.min(freqData.length - 1, i * step)] / 255;
             const barH = Math.max(3, val * (height - 6));
-            c2d.fillStyle = val > 0.55 ? '#F2555A' : val > 0.2 ? '#E5484D' : 'rgba(229, 72, 77, 0.45)';
+            c2d.fillStyle = val > 0.55 ? accentHover : val > 0.2 ? accentPrimary : accentSoft;
             c2d.fillRect(i * gap + 1, (height - barH) / 2, Math.max(2, gap - 3), barH);
           }
         }
@@ -535,12 +539,15 @@ export const Stage2Voiceover: React.FC<Stage2VoiceoverProps> = ({
           const bars = 42;
           const gap = width / bars;
           phase += 0.22;
+          const waveAccent =
+            getComputedStyle(document.documentElement).getPropertyValue('--accent-primary').trim() ||
+            '#3b82f6';
           for (let i = 0; i < bars; i++) {
             const wave =
               Math.abs(Math.sin(phase + i * 0.42)) *
               Math.abs(Math.cos(phase * 0.5 + i * 0.15));
             const barH = Math.max(4, wave * (height - 8));
-            c2d.fillStyle = '#E5484D';
+            c2d.fillStyle = waveAccent;
             c2d.fillRect(i * gap + 1, (height - barH) / 2, Math.max(2, gap - 3), barH);
           }
         }

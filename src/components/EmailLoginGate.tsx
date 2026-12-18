@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import studioBackdropImg from '../assets/images/studio_login_backdrop_1797358269784.jpg';
-import { SavedAccountProfile } from '../types/studio';
+import { SavedAccountProfile, StudioThemePreset } from '../types/studio';
 
 export interface UserSession {
   email: string;
@@ -25,7 +25,16 @@ interface EmailLoginGateProps {
   onSaveGoogleClientId: (clientId: string) => void;
   onLoginSuccess: (session: UserSession) => void;
   onOpenSettings: () => void;
+  themePreset?: StudioThemePreset;
+  onChangeThemePreset?: (theme: StudioThemePreset) => void;
 }
+
+const LOGIN_THEME_SWATCHES: Array<{ id: StudioThemePreset; label: string; color: string }> = [
+  { id: 'cobalt', label: 'Cobalt Blue', color: '#3B82F6' },
+  { id: 'crimson', label: 'Crimson Studio', color: '#E5484D' },
+  { id: 'emerald', label: 'Emerald Pro', color: '#10B981' },
+  { id: 'amber', label: 'Amber Cinema', color: '#F59E0B' },
+];
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const STORAGE_SAVED_ACCOUNTS_KEY = 'faivs_saved_accounts_v1';
@@ -103,6 +112,8 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
   onSaveGoogleClientId,
   onLoginSuccess,
   onOpenSettings,
+  themePreset = 'cobalt',
+  onChangeThemePreset,
 }) => {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
@@ -259,40 +270,65 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
     <div className="relative min-h-screen flex flex-col bg-[#0B0E14] text-[#E6E9EF] overflow-x-clip">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(229,72,77,0.12),transparent_52%),radial-gradient(ellipse_at_bottom_left,rgba(56,189,248,0.06),transparent_50%)]"
+        className="pointer-events-none fixed inset-0 studio-ambient-glow"
       />
 
       {/* Top Navigation Bar: strict 3-Zone Contract */}
-      <header className="relative z-20 border-b border-white/10 bg-[#0B0E14]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-8 px-4 py-3.5 sm:px-8">
+      <header className="relative z-20 border-b border-white/10 bg-[#0B0E14]/95">
+        <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-4 sm:gap-8 px-4 py-3.5 sm:px-8">
           <a
             href="#portal-hero"
-            className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
           >
-            Free AI Video Studio
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#E5484D]" aria-hidden="true" />
+            <span>Free AI Video Studio</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#9AA4B2]" aria-label="Navigasi Portal">
-            <a href="#alur-produksi" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
+            <a href="#alur-produksi" className="hover:text-white whitespace-nowrap shrink-0">
               Alur Produksi
             </a>
-            <a href="#keunggulan-gratis" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
+            <a href="#keunggulan-gratis" className="hover:text-white whitespace-nowrap shrink-0">
               Riwayat &amp; Seri
             </a>
             <button
               type="button"
               onClick={onOpenSettings}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-white whitespace-nowrap shrink-0"
             >
               Layanan &amp; Key
             </button>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            {onChangeThemePreset && (
+              <div
+                className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5"
+                title="Pilih Warna Tema Studio"
+              >
+                {LOGIN_THEME_SWATCHES.map((t) => {
+                  const active = themePreset === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onChangeThemePreset(t.id)}
+                      aria-label={`Tema ${t.label}`}
+                      aria-pressed={active}
+                      title={`Tema ${t.label}`}
+                      style={{ backgroundColor: t.color }}
+                      className={`h-3.5 w-3.5 rounded-full ${
+                        active ? 'ring-2 ring-white scale-110' : 'opacity-65 hover:opacity-100'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            )}
             <button
               type="button"
               onClick={handleFloatingLoginClick}
-              className="rounded-lg border border-white/15 bg-[#121722] px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-[#E5484D] hover:bg-[#181E2C] whitespace-nowrap shrink-0"
+              className="rounded-lg border border-white/15 bg-[#121722] px-4 py-2 text-xs font-semibold text-white hover:border-[#E5484D] hover:bg-[#181E2C] whitespace-nowrap shrink-0"
             >
               Masuk Studio
             </button>
@@ -399,7 +435,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
           <section className="lg:col-span-5 flex flex-col justify-center">
             <div
               ref={formCardRef}
-              className={`rounded-2xl border bg-[#121722]/95 p-6 sm:p-8 shadow-[0_24px_70px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all duration-200 space-y-5 ${
+              className={`rounded-2xl border bg-[#121722] p-6 sm:p-8 shadow-[0_24px_70px_rgba(0,0,0,0.65)] space-y-5 ${
                 highlightForm
                   ? 'border-[#E5484D] ring-2 ring-[#E5484D]/35'
                   : 'border-white/15'
@@ -421,7 +457,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                   type="button"
                   disabled={isGoogleLoading}
                   onClick={() => triggerGoogleOAuth()}
-                  className="w-full inline-flex items-center justify-center gap-3 rounded-xl border border-white/20 bg-white px-5 py-3.5 text-sm font-semibold text-[#0B0E14] shadow-[0_10px_28px_rgba(255,255,255,0.12)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F3F4F6] disabled:opacity-60"
+                  className="w-full inline-flex items-center justify-center gap-3 rounded-xl border border-white/20 bg-white px-5 py-3.5 text-sm font-semibold text-[#0B0E14] shadow-[0_10px_28px_rgba(255,255,255,0.12)] transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#F3F4F6] disabled:opacity-60"
                 >
                   <GoogleLogoSvg />
                   <span>{isGoogleLoading ? 'Membuka Google Gmail...' : 'Masuk dengan Google (Gmail)'}</span>
@@ -567,7 +603,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                 <div className="flex gap-2.5">
                   <button
                     type="submit"
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#E5484D] px-5 py-3 text-sm font-semibold text-white shadow-[0_12px_32px_rgba(229,72,77,0.38)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F2555A] whitespace-nowrap"
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#E5484D] px-5 py-3 text-sm font-semibold text-white studio-cta-shadow transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#F2555A] whitespace-nowrap"
                   >
                     <span>Masuk dengan Email</span>
                     <ArrowRight className="h-4 w-4" />
@@ -614,7 +650,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
         <button
           type="button"
           onClick={handleFloatingLoginClick}
-          className="group inline-flex items-center gap-2.5 rounded-xl border border-white/20 bg-[#E5484D] px-5 py-3 text-sm font-semibold text-white shadow-[0_18px_42px_rgba(229,72,77,0.48)] backdrop-blur-md transition-all duration-200 hover:-translate-y-1 hover:bg-[#F2555A] hover:shadow-[0_22px_48px_rgba(229,72,77,0.62)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white whitespace-nowrap shrink-0"
+          className="group inline-flex items-center gap-2.5 rounded-xl border border-white/20 bg-[#E5484D] px-5 py-3 text-sm font-semibold text-white studio-cta-shadow-lg transition-transform duration-150 hover:-translate-y-1 hover:bg-[#F2555A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white whitespace-nowrap shrink-0"
         >
           <LockKeyhole className="h-4 w-4 shrink-0" />
           <span>
@@ -624,7 +660,7 @@ export const EmailLoginGate: React.FC<EmailLoginGateProps> = ({
                 ? `Masuk (${savedAccounts[0].name})`
                 : 'Log In Studio'}
           </span>
-          <ArrowRight className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+          <ArrowRight className="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
       </div>
     </div>

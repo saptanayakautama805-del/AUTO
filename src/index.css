@@ -2,40 +2,96 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  :root {
-    --bg-canvas: #090B10;
-    --bg-surface: #10141D;
-    --bg-elevated: #171C28;
-    --border-hairline: rgba(255, 255, 255, 0.07);
-    --border-strong: rgba(255, 255, 255, 0.14);
-    --text-primary: #EDF0F5;
-    --text-secondary: #94A0B2;
+  :root,
+  :root[data-studio-theme="cobalt"] {
+    --bg-canvas: #080b12;
+    --bg-surface: #0f1522;
+    --bg-elevated: #161f31;
+    --bg-header: rgba(8, 11, 18, 0.94);
+    --border-hairline: rgba(148, 184, 255, 0.11);
+    --border-strong: rgba(148, 184, 255, 0.22);
+    --text-primary: #edf0f5;
+    --text-secondary: #94a0b2;
     --text-muted: #667285;
-    --accent-primary: #E5484D;
-    --accent-hover: #F2555A;
-    --accent-soft: rgba(229, 72, 77, 0.12);
-    --accent-border: rgba(229, 72, 77, 0.4);
+    --accent-primary: #3b82f6;
+    --accent-hover: #60a5fa;
+    --accent-bright: #60a5fa;
+    --accent-soft: rgba(59, 130, 246, 0.13);
+    --accent-soft-20: rgba(59, 130, 246, 0.2);
+    --accent-soft-25: rgba(59, 130, 246, 0.26);
+    --accent-soft-30: rgba(59, 130, 246, 0.32);
+    --accent-border: rgba(59, 130, 246, 0.42);
+    --accent-border-strong: rgba(59, 130, 246, 0.68);
+    --accent-ring: rgba(59, 130, 246, 0.38);
+    --accent-shadow: 0 12px 32px rgba(59, 130, 246, 0.35);
+    --accent-shadow-lg: 0 18px 42px rgba(59, 130, 246, 0.44);
+    --accent-glow: rgba(59, 130, 246, 0.14);
   }
 
-  :root[data-studio-theme="cobalt"] {
-    --accent-primary: #3B82F6;
-    --accent-hover: #60A5FA;
-    --accent-soft: rgba(59, 130, 246, 0.12);
-    --accent-border: rgba(59, 130, 246, 0.4);
+  :root[data-studio-theme="crimson"] {
+    --bg-canvas: #0a0a0f;
+    --bg-surface: #12131c;
+    --bg-elevated: #1a1b26;
+    --bg-header: rgba(10, 10, 15, 0.94);
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --accent-primary: #e5484d;
+    --accent-hover: #f2555a;
+    --accent-bright: #f2555a;
+    --accent-soft: rgba(229, 72, 77, 0.13);
+    --accent-soft-20: rgba(229, 72, 77, 0.2);
+    --accent-soft-25: rgba(229, 72, 77, 0.26);
+    --accent-soft-30: rgba(229, 72, 77, 0.32);
+    --accent-border: rgba(229, 72, 77, 0.42);
+    --accent-border-strong: rgba(229, 72, 77, 0.68);
+    --accent-ring: rgba(229, 72, 77, 0.38);
+    --accent-shadow: 0 12px 32px rgba(229, 72, 77, 0.35);
+    --accent-shadow-lg: 0 18px 42px rgba(229, 72, 77, 0.44);
+    --accent-glow: rgba(229, 72, 77, 0.14);
   }
 
   :root[data-studio-theme="emerald"] {
-    --accent-primary: #10B981;
-    --accent-hover: #34D399;
-    --accent-soft: rgba(16, 185, 129, 0.12);
-    --accent-border: rgba(16, 185, 129, 0.4);
+    --bg-canvas: #070d0b;
+    --bg-surface: #0d1614;
+    --bg-elevated: #14211e;
+    --bg-header: rgba(7, 13, 11, 0.94);
+    --border-hairline: rgba(52, 211, 153, 0.12);
+    --border-strong: rgba(52, 211, 153, 0.24);
+    --accent-primary: #10b981;
+    --accent-hover: #34d399;
+    --accent-bright: #34d399;
+    --accent-soft: rgba(16, 185, 129, 0.13);
+    --accent-soft-20: rgba(16, 185, 129, 0.2);
+    --accent-soft-25: rgba(16, 185, 129, 0.26);
+    --accent-soft-30: rgba(16, 185, 129, 0.32);
+    --accent-border: rgba(16, 185, 129, 0.42);
+    --accent-border-strong: rgba(16, 185, 129, 0.68);
+    --accent-ring: rgba(16, 185, 129, 0.38);
+    --accent-shadow: 0 12px 32px rgba(16, 185, 129, 0.35);
+    --accent-shadow-lg: 0 18px 42px rgba(16, 185, 129, 0.44);
+    --accent-glow: rgba(16, 185, 129, 0.14);
   }
 
   :root[data-studio-theme="amber"] {
-    --accent-primary: #F59E0B;
-    --accent-hover: #FBBF24;
-    --accent-soft: rgba(245, 158, 11, 0.12);
-    --accent-border: rgba(245, 158, 11, 0.4);
+    --bg-canvas: #0d0b08;
+    --bg-surface: #16130e;
+    --bg-elevated: #201b14;
+    --bg-header: rgba(13, 11, 8, 0.94);
+    --border-hairline: rgba(251, 191, 36, 0.13);
+    --border-strong: rgba(251, 191, 36, 0.24);
+    --accent-primary: #d97706;
+    --accent-hover: #f59e0b;
+    --accent-bright: #fbbf24;
+    --accent-soft: rgba(245, 158, 11, 0.14);
+    --accent-soft-20: rgba(245, 158, 11, 0.22);
+    --accent-soft-25: rgba(245, 158, 11, 0.28);
+    --accent-soft-30: rgba(245, 158, 11, 0.34);
+    --accent-border: rgba(245, 158, 11, 0.45);
+    --accent-border-strong: rgba(245, 158, 11, 0.72);
+    --accent-ring: rgba(245, 158, 11, 0.4);
+    --accent-shadow: 0 12px 32px rgba(217, 119, 6, 0.35);
+    --accent-shadow-lg: 0 18px 42px rgba(217, 119, 6, 0.44);
+    --accent-glow: rgba(245, 158, 11, 0.14);
   }
 
   html {
@@ -58,12 +114,21 @@
   }
 }
 
-/* Unified Modern Obsidian-Slate Surface Harmonization */
+/* Unified Theme-Synchronized Surface Harmonization (Zero Transition Lag) */
 .bg-\[\#0B0E14\] {
   background-color: var(--bg-canvas) !important;
 }
 
+.bg-\[\#0B0E14\]\/90,
+.bg-\[\#0B0E14\]\/95 {
+  background-color: var(--bg-header) !important;
+}
+
 .bg-\[\#121722\] {
+  background-color: var(--bg-surface) !important;
+}
+
+.bg-\[\#121722\]\/95 {
   background-color: var(--bg-surface) !important;
 }
 
@@ -71,81 +136,113 @@
   background-color: var(--bg-elevated) !important;
 }
 
-.border-white\/10 {
+.border-white\/10,
+.border-white\/12 {
   border-color: var(--border-hairline) !important;
 }
 
-/* Dynamic Studio Theme Accent Mapping for Cobalt / Emerald / Amber Presets */
-:root[data-studio-theme="cobalt"] .bg-\[\#E5484D\],
-:root[data-studio-theme="emerald"] .bg-\[\#E5484D\],
-:root[data-studio-theme="amber"] .bg-\[\#E5484D\] {
+.border-white\/15 {
+  border-color: var(--border-strong) !important;
+}
+
+/* Complete Dynamic Studio Theme Accent Mapping (All Variants Covered Instantaneously) */
+.bg-\[\#E5484D\] {
   background-color: var(--accent-primary) !important;
 }
 
-:root[data-studio-theme="cobalt"] .bg-\[\#E5484D\]\/10,
-:root[data-studio-theme="cobalt"] .bg-\[\#E5484D\]\/15,
-:root[data-studio-theme="emerald"] .bg-\[\#E5484D\]\/10,
-:root[data-studio-theme="emerald"] .bg-\[\#E5484D\]\/15,
-:root[data-studio-theme="amber"] .bg-\[\#E5484D\]\/10,
-:root[data-studio-theme="amber"] .bg-\[\#E5484D\]\/15 {
+.bg-\[\#E5484D\]\/10,
+.bg-\[\#E5484D\]\/12,
+.bg-\[\#E5484D\]\/15 {
   background-color: var(--accent-soft) !important;
 }
 
-:root[data-studio-theme="cobalt"] .hover\:bg-\[\#F2555A\]:hover,
-:root[data-studio-theme="cobalt"] .hover\:bg-\[\#E5484D\]:hover,
-:root[data-studio-theme="emerald"] .hover\:bg-\[\#F2555A\]:hover,
-:root[data-studio-theme="emerald"] .hover\:bg-\[\#E5484D\]:hover,
-:root[data-studio-theme="amber"] .hover\:bg-\[\#F2555A\]:hover,
-:root[data-studio-theme="amber"] .hover\:bg-\[\#E5484D\]:hover {
+.bg-\[\#E5484D\]\/20,
+.hover\:bg-\[\#E5484D\]\/20:hover {
+  background-color: var(--accent-soft-20) !important;
+}
+
+.bg-\[\#E5484D\]\/25,
+.hover\:bg-\[\#E5484D\]\/25:hover {
+  background-color: var(--accent-soft-25) !important;
+}
+
+.bg-\[\#E5484D\]\/30,
+.hover\:bg-\[\#E5484D\]\/30:hover {
+  background-color: var(--accent-soft-30) !important;
+}
+
+.hover\:bg-\[\#F2555A\]:hover,
+.hover\:bg-\[\#E5484D\]:hover {
   background-color: var(--accent-hover) !important;
 }
 
-:root[data-studio-theme="cobalt"] .text-\[\#E5484D\],
-:root[data-studio-theme="emerald"] .text-\[\#E5484D\],
-:root[data-studio-theme="amber"] .text-\[\#E5484D\] {
-  color: var(--accent-primary) !important;
+.text-\[\#E5484D\],
+.hover\:text-\[\#E5484D\]:hover {
+  color: var(--accent-bright) !important;
 }
 
-:root[data-studio-theme="cobalt"] .hover\:text-\[\#E5484D\]:hover,
-:root[data-studio-theme="emerald"] .hover\:text-\[\#E5484D\]:hover,
-:root[data-studio-theme="amber"] .hover\:text-\[\#E5484D\]:hover {
-  color: var(--accent-primary) !important;
+.hover\:text-\[\#F2555A\]:hover {
+  color: var(--accent-hover) !important;
 }
 
-:root[data-studio-theme="cobalt"] .border-\[\#E5484D\],
-:root[data-studio-theme="emerald"] .border-\[\#E5484D\],
-:root[data-studio-theme="amber"] .border-\[\#E5484D\] {
+.border-\[\#E5484D\],
+.hover\:border-\[\#E5484D\]:hover {
   border-color: var(--accent-primary) !important;
 }
 
-:root[data-studio-theme="cobalt"] .border-\[\#E5484D\]\/35,
-:root[data-studio-theme="cobalt"] .border-\[\#E5484D\]\/40,
-:root[data-studio-theme="cobalt"] .border-\[\#E5484D\]\/50,
-:root[data-studio-theme="emerald"] .border-\[\#E5484D\]\/35,
-:root[data-studio-theme="emerald"] .border-\[\#E5484D\]\/40,
-:root[data-studio-theme="emerald"] .border-\[\#E5484D\]\/50,
-:root[data-studio-theme="amber"] .border-\[\#E5484D\]\/35,
-:root[data-studio-theme="amber"] .border-\[\#E5484D\]\/40,
-:root[data-studio-theme="amber"] .border-\[\#E5484D\]\/50 {
+.border-\[\#E5484D\]\/35,
+.border-\[\#E5484D\]\/40,
+.border-\[\#E5484D\]\/45,
+.border-\[\#E5484D\]\/50,
+.hover\:border-\[\#E5484D\]\/50:hover {
   border-color: var(--accent-border) !important;
 }
 
-:root[data-studio-theme="cobalt"] .focus\:border-\[\#E5484D\]:focus,
-:root[data-studio-theme="emerald"] .focus\:border-\[\#E5484D\]:focus,
-:root[data-studio-theme="amber"] .focus\:border-\[\#E5484D\]:focus {
-  border-color: var(--accent-primary) !important;
+.border-\[\#E5484D\]\/60,
+.border-\[\#E5484D\]\/70,
+.hover\:border-\[\#E5484D\]\/60:hover,
+.hover\:border-\[\#E5484D\]\/70:hover {
+  border-color: var(--accent-border-strong) !important;
 }
 
-:root[data-studio-theme="cobalt"] .decoration-\[\#E5484D\],
-:root[data-studio-theme="emerald"] .decoration-\[\#E5484D\],
-:root[data-studio-theme="amber"] .decoration-\[\#E5484D\] {
-  text-decoration-color: var(--accent-primary) !important;
+.focus\:border-\[\#E5484D\]:focus {
+  border-color: var(--accent-bright) !important;
 }
 
-:root[data-studio-theme="cobalt"] .accent-\[\#E5484D\],
-:root[data-studio-theme="emerald"] .accent-\[\#E5484D\],
-:root[data-studio-theme="amber"] .accent-\[\#E5484D\] {
+.ring-\[\#E5484D\],
+.focus-visible\:ring-\[\#E5484D\]:focus-visible {
+  --tw-ring-color: var(--accent-primary) !important;
+}
+
+.ring-\[\#E5484D\]\/35 {
+  --tw-ring-color: var(--accent-ring) !important;
+}
+
+.decoration-\[\#E5484D\] {
+  text-decoration-color: var(--accent-bright) !important;
+}
+
+.accent-\[\#E5484D\] {
   accent-color: var(--accent-primary) !important;
+}
+
+.selection\:bg-\[\#E5484D\]\/30 ::selection,
+.selection\:bg-\[\#E5484D\]\/30::selection {
+  background-color: var(--accent-soft-30) !important;
+}
+
+.studio-cta-shadow {
+  box-shadow: var(--accent-shadow);
+}
+
+.studio-cta-shadow-lg {
+  box-shadow: var(--accent-shadow-lg);
+}
+
+.studio-ambient-glow {
+  background-image:
+    radial-gradient(ellipse at top right, var(--accent-glow), transparent 52%),
+    radial-gradient(ellipse at bottom left, rgba(56, 189, 248, 0.05), transparent 50%);
 }
 
 /* Custom subtle scrollbars for dark studio surfaces */
@@ -164,7 +261,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #303A4F;
+  background: #303a4f;
 }
 
 @media (prefers-reduced-motion: reduce) {

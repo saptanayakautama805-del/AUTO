@@ -868,7 +868,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
                 <div
-                  className="h-full bg-[#E5484D] transition-all duration-150"
+                  className="h-full bg-[#E5484D] transition-[width] duration-150"
                   style={{ width: `${progress.percent}%` }}
                 />
               </div>

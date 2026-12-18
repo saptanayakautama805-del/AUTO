@@ -910,7 +910,7 @@ export const CapCutSyncStudio: React.FC<CapCutSyncStudioProps> = ({
                       activeAudioSceneIdRef.current = null;
                       setPlayheadSec(sp.start);
                     }}
-                    className={`relative h-12 shrink-0 overflow-hidden rounded-md border text-left transition-all ${
+                    className={`relative h-12 shrink-0 overflow-hidden rounded-md border text-left ${
                       isSelected
                         ? 'border-[#E5484D] ring-1 ring-[#E5484D]'
                         : isCurrentPlay

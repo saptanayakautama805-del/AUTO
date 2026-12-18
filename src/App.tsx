@@ -67,6 +67,10 @@ const STUDIO_THEMES: Array<{ id: StudioThemePreset; label: string; color: string
 
 function loadInitialTheme(): StudioThemePreset {
   try {
+    const domTheme = document.documentElement.getAttribute('data-studio-theme');
+    if (domTheme === 'cobalt' || domTheme === 'emerald' || domTheme === 'amber' || domTheme === 'crimson') {
+      return domTheme;
+    }
     const saved = localStorage.getItem(STORAGE_THEME_KEY);
     if (saved === 'cobalt' || saved === 'emerald' || saved === 'amber' || saved === 'crimson') {
       return saved;
@@ -508,17 +512,24 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [aiSuiteOpen]);
 
+  const applyThemePreset = (next: StudioThemePreset) => {
+    document.documentElement.setAttribute('data-studio-theme', next);
+    try {
+      localStorage.setItem(STORAGE_THEME_KEY, next);
+    } catch {
+      // Ignore
+    }
+    setThemePreset(next);
+  };
+
   const openIntegrations = (tab: IntegrationHubTab = 'all') => {
     setSettingsTab(tab);
     setSettingsOpen(true);
   };
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-studio-theme', themePreset);
-    try {
-      localStorage.setItem(STORAGE_THEME_KEY, themePreset);
-    } catch {
-      // Ignore
+    if (document.documentElement.getAttribute('data-studio-theme') !== themePreset) {
+      document.documentElement.setAttribute('data-studio-theme', themePreset);
     }
   }, [themePreset]);
 
@@ -599,42 +610,58 @@ export default function App() {
     };
   }, [userSession?.email]);
 
+  const lastHistoryFingerprintRef = useRef<string>('');
+
   useEffect(() => {
     if (!userSession?.email) return;
-    const compact = compactProjectForStorage(project);
-    try {
-      localStorage.setItem(getProjectStorageKey(userSession.email), JSON.stringify(compact));
-    } catch {
-      // Ignore quota exceeded
-    }
+    const emailKey = userSession.email;
+
+    const persistTimer = window.setTimeout(() => {
+      const compact = compactProjectForStorage(project);
+      try {
+        localStorage.setItem(getProjectStorageKey(emailKey), JSON.stringify(compact));
+      } catch {
+        // Ignore quota exceeded
+      }
+
+      if (compact.topic.trim() || compact.scenes.length > 0) {
+        const fingerprint = JSON.stringify({
+          compact,
+          seoTitle: seo.title,
+          seoDesc: seo.description,
+          seoHash: seo.hashtags.length,
+        });
+        if (fingerprint !== lastHistoryFingerprintRef.current) {
+          lastHistoryFingerprintRef.current = fingerprint;
+          const nowIso = new Date().toISOString();
+          const recordId = compact.id || createProjectId();
+          setProjectHistory((prev) => {
+            const entry: SavedProjectRecord = {
+              id: recordId,
+              seriesName: compact.seriesName,
+              episodeNumber: compact.episodeNumber,
+              updatedAt: nowIso,
+              project: { ...compact, id: recordId, updatedAt: nowIso },
+              seo: seo.title || seo.description ? seo : prev.find((x) => x.id === recordId)?.seo,
+            };
+            const next = [entry, ...prev.filter((x) => x.id !== recordId)].slice(0, 30);
+            try {
+              localStorage.setItem(getHistoryStorageKey(emailKey), JSON.stringify(next));
+            } catch {
+              // Ignore quota exceeded
+            }
+            return next;
+          });
+        }
+      }
+    }, 220);
 
     const mediaTimer = window.setTimeout(() => {
       void saveProjectMediaToVault(project);
-    }, 350);
-
-    if (compact.topic.trim() || compact.scenes.length > 0) {
-      const nowIso = new Date().toISOString();
-      const recordId = compact.id || createProjectId();
-      setProjectHistory((prev) => {
-        const entry: SavedProjectRecord = {
-          id: recordId,
-          seriesName: compact.seriesName,
-          episodeNumber: compact.episodeNumber,
-          updatedAt: nowIso,
-          project: { ...compact, id: recordId, updatedAt: nowIso },
-          seo: seo.title || seo.description ? seo : prev.find((x) => x.id === recordId)?.seo,
-        };
-        const next = [entry, ...prev.filter((x) => x.id !== recordId)].slice(0, 30);
-        try {
-          localStorage.setItem(getHistoryStorageKey(userSession.email), JSON.stringify(next));
-        } catch {
-          // Ignore quota exceeded
-        }
-        return next;
-      });
-    }
+    }, 450);
 
     return () => {
+      window.clearTimeout(persistTimer);
       window.clearTimeout(mediaTimer);
     };
   }, [project, seo, userSession?.email]);
@@ -975,6 +1002,8 @@ export default function App() {
           onSaveGoogleClientId={handleSaveGoogleClientIdFromGate}
           onLoginSuccess={handleLoginSuccess}
           onOpenSettings={() => openIntegrations('all')}
+          themePreset={themePreset}
+          onChangeThemePreset={applyThemePreset}
         />
         <SettingsModal
           isOpen={settingsOpen}
@@ -983,6 +1012,8 @@ export default function App() {
           config={config}
           onSaveConfig={setConfig}
           onResetKeys={handleResetKeys}
+          themePreset={themePreset}
+          onChangeThemePreset={applyThemePreset}
           onNotify={notify}
         />
       </StudioErrorBoundary>
@@ -993,8 +1024,8 @@ export default function App() {
     <StudioErrorBoundary>
       <div className="min-h-screen flex flex-col bg-[#0B0E14] text-[#EDF0F5]">
       {/* Top Bar: Clean 3-Zone Navigation */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-6 px-4 py-3.5 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0E14]/95">
+        <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 sm:gap-6 px-4 py-3.5 sm:px-6">
           {/* Zone 1: Minimal Brand Wordmark */}
           <button
             type="button"
@@ -1012,7 +1043,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('autopilot')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative py-1.5 whitespace-nowrap shrink-0 ${
                 viewMode === 'autopilot' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
@@ -1025,7 +1056,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('history')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative py-1.5 whitespace-nowrap shrink-0 ${
                 viewMode === 'history' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
@@ -1038,7 +1069,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('editor')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative py-1.5 whitespace-nowrap shrink-0 ${
                 viewMode === 'editor' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
@@ -1051,7 +1082,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('clipper')}
-              className={`relative inline-flex items-center gap-1.5 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative inline-flex items-center gap-1.5 py-1.5 whitespace-nowrap shrink-0 ${
                 viewMode === 'clipper' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
@@ -1065,7 +1096,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('export')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative py-1.5 whitespace-nowrap shrink-0 ${
                 viewMode === 'export' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
@@ -1081,7 +1112,7 @@ export default function App() {
                 aria-expanded={aiSuiteOpen}
                 aria-haspopup="menu"
                 onClick={() => setAiSuiteOpen((v) => !v)}
-                className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 ${
                   viewMode === 'ai-maker' || viewMode === 'autocut' || viewMode === 'trends'
                     ? 'text-white font-semibold'
                     : 'text-[#94A0B2] hover:text-white'
@@ -1115,7 +1146,7 @@ export default function App() {
                       setViewMode('ai-maker');
                       setAiSuiteOpen(false);
                     }}
-                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left ${
                       viewMode === 'ai-maker' ? 'bg-[#E5484D]/15 text-white' : 'text-[#EDF0F5] hover:bg-white/5'
                     }`}
                   >
@@ -1132,7 +1163,7 @@ export default function App() {
                       setViewMode('autocut');
                       setAiSuiteOpen(false);
                     }}
-                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left ${
                       viewMode === 'autocut' ? 'bg-[#E5484D]/15 text-white' : 'text-[#EDF0F5] hover:bg-white/5'
                     }`}
                   >
@@ -1149,7 +1180,7 @@ export default function App() {
                       setViewMode('trends');
                       setAiSuiteOpen(false);
                     }}
-                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left ${
                       viewMode === 'trends' ? 'bg-[#E5484D]/15 text-white' : 'text-[#EDF0F5] hover:bg-white/5'
                     }`}
                   >
@@ -1167,7 +1198,7 @@ export default function App() {
           {/* Zone 3: Theme Swatches + User Session + Layanan & Key */}
           <div className="flex items-center gap-2 shrink-0">
             <div
-              className="hidden xl:flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1"
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2 py-1.5"
               title="Pilih Warna Tema Studio"
             >
               {STUDIO_THEMES.map((t) => {
@@ -1176,11 +1207,12 @@ export default function App() {
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setThemePreset(t.id)}
+                    onClick={() => applyThemePreset(t.id)}
                     aria-label={`Tema ${t.label}`}
+                    aria-pressed={active}
                     title={`Tema ${t.label}`}
                     style={{ backgroundColor: t.color }}
-                    className={`h-3.5 w-3.5 rounded-full transition-transform ${
+                    className={`h-3.5 w-3.5 rounded-full ${
                       active ? 'ring-2 ring-white scale-110' : 'opacity-65 hover:opacity-100'
                     }`}
                   />
@@ -1224,7 +1256,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => openIntegrations('all')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-white/10 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-1.5 text-xs font-medium text-white hover:border-white/25 hover:bg-white/10 whitespace-nowrap shrink-0"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-[#E5484D]" />
               <span>Layanan &amp; Key</span>
@@ -1454,7 +1486,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => setStage(item.id)}
-                    className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`rounded-lg px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 ${
                       stage === item.id
                         ? 'bg-[#E5484D] text-white'
                         : 'text-[#9AA4B2] hover:bg-white/5 hover:text-white'
@@ -1570,7 +1602,7 @@ export default function App() {
         onSaveConfig={setConfig}
         onResetKeys={handleResetKeys}
         themePreset={themePreset}
-        onChangeThemePreset={setThemePreset}
+        onChangeThemePreset={applyThemePreset}
         youtubeChannel={youtubeChannel}
         isConnectingYt={isConnectingYt}
         onConnectYouTube={handleConnectYouTube}
