@@ -55,6 +55,8 @@ export type SafeZonePlatform =
   | 'facebook'
   | 'youtube-shorts';
 
+export type TargetPlatform = SafeZonePlatform;
+
 export interface VoiceCloneEq {
   lowGainDb: number;
   midFreqHz: number;

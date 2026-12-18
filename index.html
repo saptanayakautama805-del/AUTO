@@ -39,7 +39,6 @@
           <div id="boot-status-text" style="margin-top:8px;font-size:13px;color:#9AA4B2;">Menyiapkan studio video gratis...</div>
           <div id="boot-recovery-actions" style="display:none;margin-top:16px;gap:8px;justify-content:center;flex-wrap:wrap;">
             <button type="button" onclick="try{localStorage.removeItem('faivs_project_v1');localStorage.removeItem('faivs_config_v1');}catch(e){}location.reload();" style="cursor:pointer;background:#E5484D;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:12px;font-weight:600;">Reset &amp; Muat Ulang</button>
-            <a href="./github-pages/" style="display:inline-block;background:#181E2C;color:#E6E9EF;border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:9px 14px;font-size:12px;font-weight:600;text-decoration:none;">Buka Mode Statis</a>
           </div>
         </div>
       </div>
@@ -53,7 +52,7 @@
 
         var redirected = false;
         function tryStaticPaths() {
-          if (redirected) return;
+          if (redirected || !isRawUnbuilt || isViteDev) return;
           var fallbackEl = document.getElementById('initial-boot-fallback');
           if (!fallbackEl) return;
 
@@ -98,7 +97,7 @@
               if (statusEl) statusEl.textContent = 'Gagal memuat aplikasi di browser ini. Coba Reset & Muat Ulang.';
               if (actionsEl) actionsEl.style.display = 'flex';
             }
-          }, 3000);
+          }, 8000);
         });
       })();
     </script>

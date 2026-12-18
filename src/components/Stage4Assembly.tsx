@@ -6,7 +6,6 @@ import { loadVoiceClones } from '../services/voiceCloneClient';
 import { generateSrtFromProject, renderVideoInBrowser } from '../services/videoRenderer';
 import { downloadProjectZipBundle } from '../services/zipExporter';
 import {
-  ClonedVoiceProfile,
   ColorGradePreset,
   RenderOptions,
   RenderResult,
@@ -15,6 +14,7 @@ import {
   ScriptProject,
   StudioConfig,
   SubtitleStylePreset,
+  VoiceCloneProfile,
   VoiceSettings,
 } from '../types/studio';
 import { useVideoSpeechSync } from '../utils/videoSpeechSync';
@@ -25,7 +25,7 @@ interface Stage4AssemblyProps {
   project: ScriptProject;
   config: StudioConfig;
   voiceSettings?: VoiceSettings;
-  clonedVoices?: ClonedVoiceProfile[];
+  clonedVoices?: VoiceCloneProfile[];
   renderResult: RenderResult | null;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onSetRenderResult: (res: RenderResult | null) => void;
@@ -189,8 +189,11 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
             } (${i + 1}/${missingVoiceIndices.length})...`
           );
           try {
-            const activeClone =
-              clonedVoices.find((c) => c.id === voiceSettings?.clonedVoiceId) || clonedVoices[0];
+            const loopClone =
+              activeClone ||
+              clonedVoices.find((c) => c.id === voiceSettings?.activeVoiceCloneId) ||
+              clonedVoices[0] ||
+              null;
             scenesToRender[targetIdx] = await generateVoiceoverForScene({
               scene: targetScene,
               index: targetIdx,
@@ -200,7 +203,7 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               ttsProvider: config.ttsProvider,
               openaiApiKey: config.openaiApiKey,
               openaiVoice: voiceSettings?.openaiVoice || config.openaiTtsVoice || 'coral',
-              voiceCloneProfile: config.ttsProvider === 'voice-clone' ? activeClone : null,
+              voiceCloneProfile: config.ttsProvider === 'voice-clone' ? loopClone : null,
               externalTtsApiKey: config.externalTtsApiKey,
               elevenLabsApiKey: config.elevenLabsApiKey,
               elevenLabsModel: config.elevenLabsModel,
@@ -208,7 +211,6 @@ export const Stage4Assembly: React.FC<Stage4AssemblyProps> = ({
               elevenLabsVoiceId: isHostB
                 ? hostB?.elevenLabsVoiceId || voiceSettings?.elevenLabsVoiceId
                 : voiceSettings?.elevenLabsVoiceId,
-              clonedVoiceProfile: activeClone,
               elevenLabsStability: voiceSettings?.elevenLabsStability,
               elevenLabsSimilarity: voiceSettings?.elevenLabsSimilarity,
               elevenLabsStyle: voiceSettings?.elevenLabsStyle,

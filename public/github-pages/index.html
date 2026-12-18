@@ -292,9 +292,9 @@
           <button
             type="button"
             id="btn-open-settings"
-            class="rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#F2555A] whitespace-nowrap shrink-0"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-white/10 whitespace-nowrap shrink-0"
           >
-            Settings (Free Mode)
+            Layanan &amp; Key
           </button>
         </div>
       </div>
@@ -314,12 +314,12 @@
       <section id="view-autopilot" class="view-panel space-y-8">
         <div class="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
           <div class="max-w-2xl">
-            <p class="text-xs font-medium text-[#9AA4B2]">AI Autopilot Pipeline · 100% Gratis &amp; Client-Side</p>
+            <p class="text-xs font-medium text-[#9AA4B2]">Studio Produksi Video Otomatis · 100% Gratis &amp; Layak FYP</p>
             <h1 class="font-display mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Dari Ide ke Video Layak FYP dalam Satu Alur Otomatis
+              Studio Produksi Video Otomatis (100% Gratis &amp; Layak FYP)
             </h1>
             <p class="mt-2 text-sm text-[#9AA4B2]">
-              Buat ide, hook 3 detik, suara, visual, thumbnail high-CTR, dan render terlebih dahulu — lalu pilih simpan ke perangkat atau langsung push ke YouTube.
+              Tulis ide topik Anda — AI meriset fakta Multi-Search, membuat narasi suara, mencocokkan visual akurat, dan mengekspor video siap upload ke YouTube, TikTok, IG &amp; FB.
             </p>
           </div>
           <div class="flex flex-wrap gap-2 shrink-0">
@@ -401,7 +401,8 @@
                     <option value="45" selected>45 detik (Shorts Optimal FYP)</option>
                     <option value="60">60 detik (Shorts Maksimal)</option>
                     <option value="90">90 detik (YouTube Ringkas)</option>
-                    <option value="180">180 detik (YouTube Edukasi)</option>
+                    <option value="180">180 detik (YouTube Edukasi 3 Menit)</option>
+                    <option value="300">300 detik (Dokumenter 5 Menit)</option>
                   </select>
                 </div>
                 <div>
@@ -472,29 +473,29 @@
 
           <div class="lg:col-span-5 rounded-xl border border-white/10 bg-[#121722] p-6 space-y-5">
             <div class="flex items-center justify-between">
-              <h2 class="font-display text-base font-semibold text-white">Proses Produksi Otomatis</h2>
+              <h2 class="font-display text-base font-semibold text-white">Progress Produksi</h2>
               <span id="auto-pct" class="font-mono text-xs text-[#9AA4B2]">Siap</span>
             </div>
 
             <div class="divide-y divide-white/10 border-y border-white/10 text-xs" id="auto-steps-list">
               <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">00. Riset Referensi &amp; Fakta Web</p><p class="text-[#6C7687]">Google Grounding + Wikipedia + Knowledge Graph</p></div>
+                <div><p class="font-medium text-[#E6E9EF]">01. Riset &amp; Fakta Topik</p><p class="text-[#6C7687]">Mengumpulkan data &amp; konteks relevan</p></div>
                 <span data-step-badge="research" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
               <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">01. Ide, Hook 3s &amp; Naskah FYP</p><p class="text-[#6C7687]">Judul high-CTR &amp; retensi</p></div>
+                <div><p class="font-medium text-[#E6E9EF]">02. Naskah Sesuai Durasi</p><p class="text-[#6C7687]">Hook, struktur inti &amp; penutup terukur</p></div>
                 <span data-step-badge="script" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
               <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">02. Suara Narasi Gratis</p><p class="text-[#6C7687]">AI TTS &amp; sinkronisasi durasi</p></div>
+                <div><p class="font-medium text-[#E6E9EF]">03. Narasi Suara AI</p><p class="text-[#6C7687]">Voiceover otomatis &amp; penyelarasan tempo</p></div>
                 <span data-step-badge="voice" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
               <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">03. Visual Adegan &amp; Thumbnail</p><p class="text-[#6C7687]">Storyboard + Thumbnail kontras tinggi</p></div>
+                <div><p class="font-medium text-[#E6E9EF]">04. Visual &amp; Media Adegan</p><p class="text-[#6C7687]">Pencocokan gambar &amp; klip per segmen</p></div>
                 <span data-step-badge="visual" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
               <div class="flex items-center justify-between py-3">
-                <div><p class="font-medium text-[#E6E9EF]">04. Render Video Siap Tayang</p><p class="text-[#6C7687]">Subtitles dinamis + CTA Subscribe</p></div>
+                <div><p class="font-medium text-[#E6E9EF]">05. Render Video Siap Upload</p><p class="text-[#6C7687]">Video terpadu, subtitle &amp; metadata</p></div>
                 <span data-step-badge="render" class="font-mono text-[#6C7687]">Menunggu</span>
               </div>
             </div>
@@ -748,7 +749,7 @@
     <div id="settings-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
       <div class="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-white/10 bg-[#121722] shadow-2xl">
         <div class="flex items-center justify-between border-b border-white/10 px-6 py-4">
-          <h2 class="font-display text-lg font-semibold text-white">Settings (Free Mode)</h2>
+          <h2 class="font-display text-lg font-semibold text-white">Layanan &amp; Key Studio</h2>
           <button type="button" id="btn-close-settings" class="rounded-lg px-2.5 py-1 text-sm text-[#9AA4B2] hover:bg-white/5 hover:text-white">Tutup</button>
         </div>
         <form id="settings-form" class="space-y-5 p-6">
@@ -798,6 +799,20 @@
       </div>
     </div>
 
+    <script>
+      (function () {
+        if (window.location.pathname.indexOf('/github-pages') !== -1 && window.location.search.indexOf('static=1') === -1) {
+          fetch('../index.html', { cache: 'no-store' })
+            .then(function (res) { return res.ok ? res.text() : ''; })
+            .then(function (html) {
+              if (html && (html.indexOf('assets/index-') !== -1 || html.indexOf('/src/main.tsx') !== -1)) {
+                window.location.replace('../');
+              }
+            })
+            .catch(function () {});
+        }
+      })();
+    </script>
     <script src="./app.js"></script>
   </body>
 </html>

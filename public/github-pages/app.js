@@ -2085,7 +2085,7 @@
     const cid = state.config.googleClientId.trim();
     if (!cid) {
       openSettings();
-      showNotice('warning', 'Masukkan Google OAuth 2.0 Client ID di Settings (Free Mode).');
+      showNotice('warning', 'Masukkan Google OAuth 2.0 Client ID di Layanan & Key.');
       return;
     }
     if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
@@ -2717,7 +2717,7 @@
       $('settings-modal').classList.add('hidden');
       $('settings-modal').classList.remove('flex');
       syncAutopilotInputs();
-      showNotice('success', 'Settings (Free Mode) disimpan ke localStorage.');
+      showNotice('success', 'Pengaturan Layanan & Key disimpan ke browser.');
     };
     $('btn-export-config').onclick = function () {
       const b = new Blob([JSON.stringify({ app: 'Free AI Video Studio', config: state.config }, null, 2)], { type: 'application/json' });

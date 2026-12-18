@@ -54,7 +54,7 @@ export async function connectYouTubeAccount(clientId: string): Promise<{
   const cleanClientId = clientId.trim();
   if (!cleanClientId) {
     throw new Error(
-      'Google OAuth 2.0 Client ID belum diisi. Buka "Settings (Free Mode)" dan masukkan Client ID Anda.'
+      'Google OAuth 2.0 Client ID belum diisi. Buka "Layanan & Key" dan masukkan Client ID Anda.'
     );
   }
 
