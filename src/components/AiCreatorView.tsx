@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   Circle,
   Download,
@@ -21,6 +22,7 @@ import {
   searchAccurateMediaForScene,
 } from '../services/knowledgeClient';
 import {
+  AI_PROVIDER_OPTIONS,
   generateScriptWithBestAi,
   generateSeoAndSocialKitsWithBestAi,
   generateVisualPromptsWithBestAi,
@@ -33,10 +35,13 @@ import {
   renderVideoInBrowser,
 } from '../services/videoRenderer';
 import {
+  AiProvider,
   AspectRatio,
   ColorGradePreset,
+  KnowledgeReference,
   MusicMood,
   RenderResult,
+  ResearchObservation,
   SceneSegment,
   ScriptProject,
   SeoPackage,
@@ -52,9 +57,11 @@ interface AiCreatorViewProps {
   voiceSettings: VoiceSettings;
   pendingPrompt?: { prompt: string; style?: VisualStyle; subtitleStyle?: SubtitleStylePreset; colorGrade?: ColorGradePreset; musicMood?: MusicMood; aspectRatio?: AspectRatio; durationSec?: number } | null;
   onConsumePendingPrompt?: () => void;
+  onUpdateConfig?: (updater: (prev: StudioConfig) => StudioConfig) => void;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
   onUpdateSeo: (seo: SeoPackage) => void;
   onSetRenderResult: (res: RenderResult | null) => void;
+  onOpenSettings?: () => void;
   onOpenEditor: () => void;
   onCompleteToExport: () => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
@@ -135,9 +142,11 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
   voiceSettings,
   pendingPrompt,
   onConsumePendingPrompt,
+  onUpdateConfig,
   onUpdateProject,
   onUpdateSeo,
   onSetRenderResult,
+  onOpenSettings,
   onOpenEditor,
   onCompleteToExport,
   onNotify,
@@ -149,6 +158,7 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
     project.language || 'Bahasa Indonesia'
   );
   const [visualStyle, setVisualStyle] = useState<VisualStyle>(project.visualStyle || 'Cinematic');
+  const [visualSourceMode, setVisualSourceMode] = useState<'hybrid' | 'factual-media'>('hybrid');
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStylePreset>(
     project.subtitleStyle || 'hormozi-bold'
   );
@@ -169,6 +179,10 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
     render: 'idle',
   });
   const [generatedScenes, setGeneratedScenes] = useState<SceneSegment[]>(project.scenes || []);
+  const [collectedRefs, setCollectedRefs] = useState<KnowledgeReference[]>(project.references || []);
+  const [collectedObservation, setCollectedObservation] = useState<ResearchObservation | undefined>(
+    project.researchObservation
+  );
   const [previewResult, setPreviewResult] = useState<RenderResult | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -291,13 +305,15 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
       const { project: precisionProject } = autoFixScriptPrecision(draftProject);
       const { project: fypReadyProject } = optimizeProjectLocallyForFyp(precisionProject);
       setGeneratedScenes(fypReadyProject.scenes);
+      setCollectedRefs(fypReadyProject.references || []);
+      setCollectedObservation(fypReadyProject.researchObservation);
       onUpdateProject(() => fypReadyProject);
       if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
       setStepState('script', 'done');
 
-      // 3. Free Edge Neural Voiceover per scene
+      // 3. Free Edge Neural Voiceover per scene (respecting active config provider)
       setStepState('voice', 'running');
-      setStatusMessage('Merekam suara narator Edge Neural gratis...');
+      setStatusMessage('Merekam suara narator Neural gratis...');
       const voicedScenes: SceneSegment[] = [];
       for (let i = 0; i < fypReadyProject.scenes.length; i += 1) {
         if (controller.signal.aborted) throw new Error('Proses dibatalkan.');
@@ -308,8 +324,15 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
             scene: sc,
             index: i,
             language,
-            ttsProvider: 'edge-tts',
+            ttsProvider: config.ttsProvider || 'edge-tts',
             edgeVoice: selectedEdgeVoice,
+            geminiApiKey: config.geminiApiKey,
+            geminiVoice: voiceSettings.geminiVoice || 'Kore',
+            openaiApiKey: config.openaiApiKey,
+            openaiVoice: voiceSettings.openaiVoice || config.openaiTtsVoice || 'coral',
+            elevenLabsApiKey: config.elevenLabsApiKey,
+            elevenLabsModel: config.elevenLabsModel,
+            elevenLabsVoiceId: voiceSettings.elevenLabsVoiceId,
             rate: voiceSettings.rate,
             pitch: voiceSettings.pitch,
             forceRegenerate: true,
@@ -377,11 +400,14 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
                 return;
               }
             }
-            const aiImg = await fetchFreeAiImage(
-              sc.visualPrompt || `${visualStyle} scene depicting ${query}`,
-              aspectRatio,
-              visualStyle
-            );
+            const aiImg =
+              visualSourceMode === 'hybrid'
+                ? await fetchFreeAiImage(
+                    sc.visualPrompt || `${visualStyle} scene depicting ${query}`,
+                    aspectRatio,
+                    visualStyle
+                  )
+                : null;
             if (aiImg) {
               visualizedScenes[idx] = {
                 ...sc,
@@ -397,6 +423,22 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
                 ...sc,
                 imageDataUrl: backup,
                 imageSource: 'uploaded',
+              };
+              return;
+            }
+            const fallbackAi =
+              visualSourceMode === 'factual-media'
+                ? await fetchFreeAiImage(
+                    sc.visualPrompt || `${visualStyle} scene depicting ${query}`,
+                    aspectRatio,
+                    visualStyle
+                  )
+                : null;
+            if (fallbackAi) {
+              visualizedScenes[idx] = {
+                ...sc,
+                imageDataUrl: fallbackAi,
+                imageSource: 'pollinations',
               };
               return;
             }
@@ -615,10 +657,12 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
                 className="w-full rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
               >
                 <option value={15}>15 detik (Super Singkat)</option>
-                <option value={30}>30 detik (Shorts)</option>
+                <option value={30}>30 detik (Shorts Cepat)</option>
                 <option value={45}>45 detik (FYP Ideal)</option>
                 <option value={60}>60 detik (Reels / TikTok)</option>
                 <option value={90}>90 detik (Cerita Utuh)</option>
+                <option value={180}>180 detik (3 Menit Mendalam)</option>
+                <option value={300}>300 detik (5 Menit Dokumenter)</option>
               </select>
             </div>
 
@@ -691,6 +735,68 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
                 <option value="upbeat">Upbeat Energik</option>
                 <option value="none">Tanpa Musik</option>
               </select>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-white/10 bg-[#0B0E14] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#9AA4B2]">
+                Pilihan Otak AI &amp; Riset Referensi
+              </span>
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="text-[11px] text-[#E5484D] hover:underline whitespace-nowrap"
+                >
+                  Atur Key Opsional
+                </button>
+              )}
+            </div>
+            <select
+              aria-label="Otak AI Pembuat Video"
+              disabled={isRunning}
+              value={config.aiProvider || 'auto'}
+              onChange={(e) =>
+                onUpdateConfig?.((prev) => ({
+                  ...prev,
+                  aiProvider: e.target.value as AiProvider,
+                }))
+              }
+              className="w-full rounded-lg border border-white/10 bg-[#121722] px-3 py-2 text-xs text-white focus:border-[#E5484D] focus:outline-none"
+            >
+              {AI_PROVIDER_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label} ({opt.badge}) — {opt.description}
+                </option>
+              ))}
+            </select>
+
+            <div className="grid grid-cols-2 gap-1.5 pt-1">
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() => setVisualSourceMode('hybrid')}
+                className={`rounded-md border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                  visualSourceMode === 'hybrid'
+                    ? 'border-[#E5484D] bg-[#181E2C] text-white font-medium'
+                    : 'border-white/10 bg-[#121722] text-[#9AA4B2] hover:text-white'
+                }`}
+              >
+                Hibrid (Media Nyata + AI Art)
+              </button>
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() => setVisualSourceMode('factual-media')}
+                className={`rounded-md border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                  visualSourceMode === 'factual-media'
+                    ? 'border-[#E5484D] bg-[#181E2C] text-white font-medium'
+                    : 'border-white/10 bg-[#121722] text-[#9AA4B2] hover:text-white'
+                }`}
+              >
+                100% Media Nyata (Dokumenter)
+              </button>
             </div>
           </div>
 
@@ -848,6 +954,42 @@ export const AiCreatorView: React.FC<AiCreatorViewProps> = ({
               </div>
             )}
           </div>
+
+          {collectedRefs.length > 0 && (
+            <div className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <BookOpen className="h-4 w-4 text-[#E5484D]" />
+                  <span>Referensi Pengetahuan &amp; Sumber AI ({collectedRefs.length})</span>
+                </div>
+                {collectedObservation && (
+                  <span className="font-mono-tabular text-[11px] text-[#9AA4B2]">
+                    {collectedObservation.enginesResponded.length} mesin ·{' '}
+                    {collectedObservation.uniqueDomains.length} domain
+                  </span>
+                )}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {collectedRefs.slice(0, 6).map((ref, idx) => (
+                  <a
+                    key={`${ref.url}-${idx}`}
+                    href={ref.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs hover:border-white/25"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-white">{ref.title}</p>
+                      <p className="truncate font-mono-tabular text-[10px] text-[#6C7687]">
+                        {[ref.engine || ref.source, ref.domain].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA4B2]" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
 
           {generatedScenes.length > 0 && (
             <div className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-3">

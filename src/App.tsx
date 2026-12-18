@@ -993,8 +993,8 @@ export default function App() {
             </span>
           </button>
 
-          {/* Zone 2: Uniform Clean Navigation Links */}
-          <nav className="hidden md:flex items-center gap-3 xl:gap-4 text-[13px] font-medium" aria-label="Navigasi Utama">
+          {/* Zone 2: Original Uniform 5-Tab Clean Navigation Links */}
+          <nav className="hidden md:flex items-center gap-6 xl:gap-7 text-[13px] font-medium" aria-label="Navigasi Utama">
             <button
               type="button"
               onClick={() => setViewMode('autopilot')}
@@ -1044,45 +1044,6 @@ export default function App() {
               <Scissors className="h-3.5 w-3.5 text-[#E5484D]" />
               Auto-Clipper AI
               {viewMode === 'clipper' && (
-                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewMode('ai-maker')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'ai-maker' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
-              }`}
-            >
-              Pembuat AI
-              {viewMode === 'ai-maker' && (
-                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewMode('autocut')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'autocut' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
-              }`}
-            >
-              AutoCut
-              {viewMode === 'autocut' && (
-                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewMode('trends')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'trends' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
-              }`}
-            >
-              Tren AI
-              {viewMode === 'trends' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
@@ -1166,6 +1127,53 @@ export default function App() {
               <SlidersHorizontal className="h-3.5 w-3.5 text-[#E5484D]" />
               <span>Layanan &amp; Key</span>
             </button>
+          </div>
+        </div>
+
+        {/* Compact Secondary Strip for CapCut-Style Free AI Suite (Pembuat AI · AutoCut · Tren AI) */}
+        <div className="hidden md:block border-t border-white/5 bg-[#0B0E14]/95">
+          <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-4 py-1.5 sm:px-6 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-[#6C7687] whitespace-nowrap">
+                Alat AI Tambahan (100% Gratis):
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewMode('ai-maker')}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                  viewMode === 'ai-maker'
+                    ? 'bg-[#E5484D] text-white'
+                    : 'text-[#94A0B2] hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                Pembuat AI (Prompt ke Video)
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('autocut')}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                  viewMode === 'autocut'
+                    ? 'bg-[#E5484D] text-white'
+                    : 'text-[#94A0B2] hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                AutoCut (Montase &amp; Potong Hening)
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('trends')}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                  viewMode === 'trends'
+                    ? 'bg-[#E5484D] text-white'
+                    : 'text-[#94A0B2] hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                Tren AI (Viral Harian)
+              </button>
+            </div>
+            <span className="hidden lg:inline font-mono-tabular text-[11px] text-[#6C7687] whitespace-nowrap">
+              Durasi s/d 300 detik · Multi-AI &amp; Multi-Search Aktif
+            </span>
           </div>
         </div>
 
@@ -1299,9 +1307,11 @@ export default function App() {
             voiceSettings={voiceSettings}
             pendingPrompt={pendingAiPrompt}
             onConsumePendingPrompt={() => setPendingAiPrompt(null)}
+            onUpdateConfig={setConfig}
             onUpdateProject={setProject}
             onUpdateSeo={setSeo}
             onSetRenderResult={setRenderResult}
+            onOpenSettings={() => openIntegrations('ai')}
             onOpenEditor={() => {
               setViewMode('editor');
               setStage(1);
