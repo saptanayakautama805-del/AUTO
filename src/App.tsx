@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileCode2, Flame, LogOut, Scissors, SlidersHorizontal, Sparkles, TrendingUp, User, X } from 'lucide-react';
+import { FileCode2, LogOut, Scissors, SlidersHorizontal, User, X } from 'lucide-react';
 import { AiCreatorView } from './components/AiCreatorView';
 import { AutoCutView } from './components/AutoCutView';
 import { AutopilotStudio } from './components/AutopilotStudio';
@@ -994,7 +994,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Uniform Clean Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-4 text-[13px] font-medium" aria-label="Navigasi Utama">
+          <nav className="hidden md:flex items-center gap-3 xl:gap-4 text-[13px] font-medium" aria-label="Navigasi Utama">
             <button
               type="button"
               onClick={() => setViewMode('autopilot')}
@@ -1002,65 +1002,8 @@ export default function App() {
                 viewMode === 'autopilot' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Autopilot
+              Autopilot FYP
               {viewMode === 'autopilot' && (
-                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewMode('ai-maker')}
-              className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'ai-maker' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[#E5484D]" />
-              Pembuat AI
-              {viewMode === 'ai-maker' && (
-                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewMode('autocut')}
-              className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'autocut' || viewMode === 'clipper'
-                  ? 'text-white font-semibold'
-                  : 'text-[#94A0B2] hover:text-white'
-              }`}
-            >
-              <Scissors className="h-3.5 w-3.5 text-[#E5484D]" />
-              AutoCut
-              {(viewMode === 'autocut' || viewMode === 'clipper') && (
-                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewMode('trends')}
-              className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'trends' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
-              }`}
-            >
-              <TrendingUp className="h-3.5 w-3.5 text-[#E5484D]" />
-              Tren AI
-              {viewMode === 'trends' && (
-                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewMode('editor')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'editor' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
-              }`}
-            >
-              Editor
-              {viewMode === 'editor' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
@@ -1072,7 +1015,7 @@ export default function App() {
                 viewMode === 'history' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Riwayat{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
+              Riwayat &amp; Seri{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
               {viewMode === 'history' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
@@ -1080,12 +1023,77 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setViewMode('editor')}
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'editor' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
+              }`}
+            >
+              Editor Tahap
+              {viewMode === 'editor' && (
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('clipper')}
+              className={`relative inline-flex items-center gap-1.5 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'clipper' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
+              }`}
+            >
+              <Scissors className="h-3.5 w-3.5 text-[#E5484D]" />
+              Auto-Clipper AI
+              {viewMode === 'clipper' && (
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('ai-maker')}
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'ai-maker' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
+              }`}
+            >
+              Pembuat AI
+              {viewMode === 'ai-maker' && (
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('autocut')}
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'autocut' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
+              }`}
+            >
+              AutoCut
+              {viewMode === 'autocut' && (
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('trends')}
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'trends' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
+              }`}
+            >
+              Tren AI
+              {viewMode === 'trends' && (
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setViewMode('export')}
-              className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 viewMode === 'export' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              <Flame className="h-3.5 w-3.5 text-[#E5484D]" />
               Simpan &amp; Push
               {viewMode === 'export' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
@@ -1161,8 +1169,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile / Tablet Nav Strip */}
-        <div className="flex lg:hidden items-center gap-4 overflow-x-auto border-t border-white/10 px-4 py-2.5 text-xs font-medium">
+        {/* Mobile Nav Strip */}
+        <div className="flex md:hidden items-center gap-5 overflow-x-auto border-t border-white/10 px-4 py-2.5 text-xs font-medium">
           <button
             type="button"
             onClick={() => setViewMode('autopilot')}
@@ -1170,7 +1178,34 @@ export default function App() {
               viewMode === 'autopilot' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Autopilot
+            Autopilot FYP
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('history')}
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'history' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
+            }`}
+          >
+            Riwayat &amp; Seri
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('editor')}
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'editor' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
+            }`}
+          >
+            Editor Tahap
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('clipper')}
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'clipper' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
+            }`}
+          >
+            Auto-Clipper AI
           </button>
           <button
             type="button"
@@ -1185,9 +1220,7 @@ export default function App() {
             type="button"
             onClick={() => setViewMode('autocut')}
             className={`whitespace-nowrap shrink-0 ${
-              viewMode === 'autocut' || viewMode === 'clipper'
-                ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4'
-                : 'text-[#94A0B2]'
+              viewMode === 'autocut' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
             AutoCut
@@ -1200,24 +1233,6 @@ export default function App() {
             }`}
           >
             Tren AI
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('editor')}
-            className={`whitespace-nowrap shrink-0 ${
-              viewMode === 'editor' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
-            }`}
-          >
-            Editor
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('history')}
-            className={`whitespace-nowrap shrink-0 ${
-              viewMode === 'history' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
-            }`}
-          >
-            Riwayat
           </button>
           <button
             type="button"

@@ -975,15 +975,6 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => openManualPicker(scene)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
-                >
-                  <Grid2x2 className="h-3.5 w-3.5 text-amber-300" />
-                  Pilih Visual Manual
-                </button>
-
-                <button
-                  type="button"
                   disabled={matchingSceneId === scene.id}
                   onClick={() => handleMatchAccurateMediaForScene(scene)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-100 hover:bg-sky-500/20 disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -993,7 +984,16 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   ) : (
                     <Search className="h-3.5 w-3.5 text-sky-300" />
                   )}
-                  Cari Otomatis
+                  Cari Footage/Foto Akurat
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openManualPicker(scene)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-100 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
+                >
+                  <Grid2x2 className="h-3.5 w-3.5 text-amber-300" />
+                  Pilih Visual Manual
                 </button>
 
                 <button
@@ -1003,7 +1003,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   {isGenImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5 text-[#E5484D]" />}
-                  Ilustrasi AI Gratis
+                  Generate Gambar Gratis
                 </button>
 
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
@@ -1019,7 +1019,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
                   <Film className="h-3.5 w-3.5 text-[#E5484D]" />
-                  Upload Video
+                  Upload Klip Video
                   <input
                     type="file"
                     accept="video/*"
@@ -1034,7 +1034,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
                 >
                   <Layers className="h-3.5 w-3.5" />
-                  Slide Studio
+                  Ilustrasi Cepat
                 </button>
               </div>
 
