@@ -3,6 +3,7 @@ import {
   Archive,
   BarChart3,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   Film,
@@ -37,6 +38,7 @@ import {
   ClipperFramingMode,
   RenderedClipResult,
   StudioConfig,
+  TargetPlatform,
   ViralClipCandidate,
 } from '../types/studio';
 
@@ -85,6 +87,7 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
   const [zippingClipId, setZippingClipId] = useState<string | null>(null);
   const [listeningClipId, setListeningClipId] = useState<string | null>(null);
   const [showSafeZone, setShowSafeZone] = useState(false);
+  const [safeZonePlatform, setSafeZonePlatform] = useState<TargetPlatform>('tiktok');
 
   const sourcePreviewRef = useRef<HTMLVideoElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -1264,8 +1267,22 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {showSafeZone && (
+                <select
+                  aria-label="Platform Safe-Zone Klip"
+                  value={safeZonePlatform}
+                  onChange={(e) => setSafeZonePlatform(e.target.value as TargetPlatform)}
+                  className="rounded-md border border-white/15 bg-[#0B0E14] px-2 py-1 text-[11px] text-white"
+                >
+                  <option value="tiktok">TikTok</option>
+                  <option value="instagram">IG Reels</option>
+                  <option value="facebook">FB Reels</option>
+                  <option value="youtube">YouTube</option>
+                </select>
+              )}
               <SafeZoneToggleButton
                 visible={showSafeZone}
+                platform={safeZonePlatform}
                 onToggle={() => setShowSafeZone((v) => !v)}
               />
               <button
@@ -1314,7 +1331,11 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                     playsInline
                     className="h-full w-full object-contain"
                   />
-                  <SafeZoneGuide aspectRatio={outputRatio} visible={showSafeZone} />
+                  <SafeZoneGuide
+                    aspectRatio={outputRatio}
+                    visible={showSafeZone}
+                    platform={safeZonePlatform}
+                  />
                 </div>
 
                 <p className="text-xs font-medium text-white line-clamp-2">{item.title}</p>
@@ -1332,6 +1353,20 @@ export const VideoClipperView: React.FC<VideoClipperViewProps> = ({
                   >
                     <Download className="h-3.5 w-3.5" />
                     Unduh ({item.render.mimeType.includes('mp4') ? 'MP4' : 'WebM'})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tags = (item.hashtags?.length ? item.hashtags : ['#Shorts', '#FYP', '#Reels', '#TikTokViral']).join(' ');
+                      const copyBody = `${item.hookOverlay || item.title}\n\n${item.transcript?.trim() || item.title}\n\nSimpan & bagikan jika bermanfaat!\n\n${tags}`;
+                      void navigator.clipboard.writeText(copyBody).then(() => {
+                        onNotify('success', `Caption & hashtag Klip #${item.rank} (TikTok/IG/FB/YT) disalin!`);
+                      });
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-2.5 py-2 text-xs font-medium text-[#E6E9EF] hover:bg-white/10 whitespace-nowrap shrink-0"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-sky-300" />
+                    Caption FYP
                   </button>
                   {!item.render.mimeType.includes('mp4') && (
                     <button
