@@ -1,16 +1,20 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Check,
   Clapperboard,
   Copy,
   Film,
+  Grid2x2,
   Image as ImageIcon,
   Layers,
   Loader2,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   Wand2,
+  X,
 } from 'lucide-react';
 import { extractEnglishVisualQuery } from '../services/geminiClient';
 import { generateVisualPromptsWithBestAi } from '../services/multiAiClient';
@@ -64,6 +68,18 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
   const [matchingSceneId, setMatchingSceneId] = useState<string | null>(null);
   const [matchedCandidates, setMatchedCandidates] = useState<Record<string, AccurateMediaItem[]>>({});
 
+  // Manual Visual Picker Modal state
+  const [pickerSceneId, setPickerSceneId] = useState<string | null>(null);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerFilter, setPickerFilter] = useState<'all' | 'video' | 'image' | 'ai'>('all');
+  const [pickerStockItems, setPickerStockItems] = useState<AccurateMediaItem[]>([]);
+  const [pickerAiItems, setPickerAiItems] = useState<
+    Array<{ id: string; label: string; dataUrl: string; prompt: string }>
+  >([]);
+  const [isPickerSearching, setIsPickerSearching] = useState(false);
+  const [isPickerGeneratingAi, setIsPickerGeneratingAi] = useState(false);
+  const [applyingPickerId, setApplyingPickerId] = useState<string | null>(null);
+
   const handleGeneratePrompts = async () => {
     if (project.scenes.length === 0) return;
 
@@ -111,17 +127,15 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     ).trim();
   };
 
-  const fetchOpenImageDataUrl = async (scene: SceneSegment): Promise<string | null> => {
-    const topicEn = extractEnglishVisualQuery(project.topic || project.selectedTitle || '');
-    const sceneQueryEn = resolveSceneQuery(scene);
-    const promptText =
-      scene.visualPrompt.trim() ||
-      `${project.visualStyle} scene clearly depicting ${sceneQueryEn}${topicEn && !sceneQueryEn.includes(topicEn) ? ` (${topicEn})` : ''}`;
+  const fetchCustomPollinationsImage = async (
+    promptText: string,
+    seedOffset = 0
+  ): Promise<string | null> => {
     const w = project.aspectRatio === '16:9' ? 1280 : 720;
     const h = project.aspectRatio === '16:9' ? 720 : 1280;
-    const seed = Math.floor(Math.random() * 100000);
+    const seed = Math.floor(Math.random() * 100000) + seedOffset * 137;
     const encodedPrompt = encodeURIComponent(
-      `${promptText.slice(0, 200)}, ${project.visualStyle}, high quality, no text`
+      `${promptText.slice(0, 220)}, ${project.visualStyle}, high detail, zero text`
     );
     const rawUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=${w}&height=${h}&seed=${seed}&nologo=true`;
     const isStaticHost =
@@ -133,7 +147,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 7500);
+      const timeoutId = setTimeout(() => controller.abort(), 9000);
       const res = await fetch(target, { signal: controller.signal });
       clearTimeout(timeoutId);
       if (!res.ok) return null;
@@ -148,6 +162,15 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     } catch {
       return null;
     }
+  };
+
+  const fetchOpenImageDataUrl = async (scene: SceneSegment): Promise<string | null> => {
+    const topicEn = extractEnglishVisualQuery(project.topic || project.selectedTitle || '');
+    const sceneQueryEn = resolveSceneQuery(scene);
+    const promptText =
+      scene.visualPrompt.trim() ||
+      `${project.visualStyle} scene clearly depicting ${sceneQueryEn}${topicEn && !sceneQueryEn.includes(topicEn) ? ` (${topicEn})` : ''}`;
+    return fetchCustomPollinationsImage(promptText, 0);
   };
 
   const handleGenerateOpenImage = async (scene: SceneSegment) => {
@@ -436,6 +459,106 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
     } finally {
       setIsMatchingAllMedia(false);
     }
+  };
+
+  const runPickerSearch = async (scene: SceneSegment, customQuery: string) => {
+    const query = customQuery.trim() || resolveSceneQuery(scene);
+    if (!query) return;
+    setIsPickerSearching(true);
+    try {
+      const items = await searchAccurateMediaForScene(
+        query,
+        project.aspectRatio,
+        true,
+        project.topic || project.selectedTitle,
+        scene.narration
+      );
+      setPickerStockItems(items);
+      setMatchedCandidates((prev) => ({ ...prev, [scene.id]: items }));
+    } catch (err) {
+      onNotify('warning', err instanceof Error ? err.message : 'Gagal mencari stok visual.');
+    } finally {
+      setIsPickerSearching(false);
+    }
+  };
+
+  const openManualPicker = (scene: SceneSegment) => {
+    const initialQ = resolveSceneQuery(scene);
+    setPickerSceneId(scene.id);
+    setPickerQuery(initialQ);
+    setPickerFilter('all');
+    setPickerAiItems([]);
+    const cached = matchedCandidates[scene.id];
+    if (cached && cached.length > 0) {
+      setPickerStockItems(cached);
+    } else {
+      setPickerStockItems([]);
+      void runPickerSearch(scene, initialQ);
+    }
+  };
+
+  const handleGeneratePickerAiVariations = async (scene: SceneSegment) => {
+    const baseQuery = pickerQuery.trim() || resolveSceneQuery(scene);
+    const basePrompt =
+      scene.visualPrompt.trim() || `${project.visualStyle} scene clearly depicting ${baseQuery}`;
+    setIsPickerGeneratingAi(true);
+    setPickerFilter('ai');
+    try {
+      const framings = [
+        { label: 'Wide Atmospheric', mod: 'wide establishing shot, atmospheric lighting' },
+        { label: 'Close-Up Detail', mod: 'dramatic close-up detail, shallow depth of field' },
+        { label: 'Documentary Realism', mod: 'authentic editorial documentary angle, natural light' },
+        { label: 'Golden Hour Cinematic', mod: 'golden hour volumetric lighting, vivid composition' },
+      ];
+      const settled = await Promise.all(
+        framings.map(async (f, idx) => {
+          const promptFull = `${basePrompt}, ${f.mod}`;
+          const url = await fetchCustomPollinationsImage(promptFull, idx + 1);
+          return url
+            ? {
+                id: `ai-var-${Date.now()}-${idx}`,
+                label: f.label,
+                dataUrl: url,
+                prompt: promptFull,
+              }
+            : null;
+        })
+      );
+      const valid = settled.filter((x): x is NonNullable<typeof x> => Boolean(x));
+      if (valid.length === 0) {
+        onNotify('warning', 'Layanan ilustrasi AI sedang padat. Coba klik lagi atau gunakan hasil stok foto/video.');
+        return;
+      }
+      setPickerAiItems(valid);
+      onNotify('success', `${valid.length} variasi ilustrasi AI gratis siap dipilih.`);
+    } finally {
+      setIsPickerGeneratingAi(false);
+    }
+  };
+
+  const applyAiVariationToScene = (
+    sceneId: string,
+    variation: { dataUrl: string; prompt: string; label: string }
+  ) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) => {
+        if (s.id !== sceneId) return s;
+        if (s.videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(s.videoDataUrl);
+        return {
+          ...s,
+          imageDataUrl: variation.dataUrl,
+          imageSource: 'pollinations',
+          visualSearchQuery: pickerQuery.trim() || s.visualSearchQuery,
+          visualPrompt: variation.prompt,
+          videoDataUrl: undefined,
+          videoBlob: undefined,
+          videoFileName: undefined,
+        };
+      }),
+    }));
+    setPickerSceneId(null);
+    onNotify('success', `Ilustrasi AI (${variation.label}) dipasang ke adegan.`);
   };
 
   const handleGenerateOfflineCard = (scene: SceneSegment, index: number) => {
@@ -852,6 +975,15 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
+                  onClick={() => openManualPicker(scene)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
+                >
+                  <Grid2x2 className="h-3.5 w-3.5 text-amber-300" />
+                  Pilih Visual Manual
+                </button>
+
+                <button
+                  type="button"
                   disabled={matchingSceneId === scene.id}
                   onClick={() => handleMatchAccurateMediaForScene(scene)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-100 hover:bg-sky-500/20 disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -861,7 +993,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   ) : (
                     <Search className="h-3.5 w-3.5 text-sky-300" />
                   )}
-                  Cari Footage/Foto Akurat
+                  Cari Otomatis
                 </button>
 
                 <button
@@ -871,7 +1003,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   {isGenImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5 text-[#E5484D]" />}
-                  Generate Gambar Gratis
+                  Ilustrasi AI Gratis
                 </button>
 
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
@@ -887,7 +1019,7 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
 
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-[#181E2C] px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0">
                   <Film className="h-3.5 w-3.5 text-[#E5484D]" />
-                  Upload Klip Video
+                  Upload Video
                   <input
                     type="file"
                     accept="video/*"
@@ -902,16 +1034,25 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 text-xs font-medium text-[#9AA4B2] hover:text-white whitespace-nowrap shrink-0"
                 >
                   <Layers className="h-3.5 w-3.5" />
-                  Ilustrasi Cepat
+                  Slide Studio
                 </button>
               </div>
 
               {matchedCandidates[scene.id] && matchedCandidates[scene.id].length > 1 && (
-                <div className="border-t border-white/10 pt-2.5 space-y-1.5">
-                  <p className="text-[11px] font-mono-tabular text-[#9AA4B2]">
-                    Kandidat Media Terverifikasi ({matchedCandidates[scene.id].length}) — klik untuk ganti:
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
+                <div className="border-t border-white/10 pt-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[11px] font-mono-tabular text-[#9AA4B2]">
+                      Kandidat Media ({matchedCandidates[scene.id].length}) — klik thumbnail untuk ganti:
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openManualPicker(scene)}
+                      className="text-[11px] font-medium text-sky-300 hover:text-sky-200"
+                    >
+                      Lihat semua →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
                     {matchedCandidates[scene.id].slice(0, 4).map((item, mIdx) => (
                       <button
                         key={`${item.url}-${mIdx}`}
@@ -930,9 +1071,34 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
                             )
                             .finally(() => setMatchingSceneId(null));
                         }}
-                        className="rounded border border-white/10 bg-[#0B0E14] px-2 py-1 text-[11px] text-[#E6E9EF] hover:border-sky-400/50 truncate max-w-[180px]"
+                        className="group overflow-hidden rounded-lg border border-white/10 bg-[#0B0E14] text-left hover:border-sky-400/60"
+                        title={item.title}
                       >
-                        [{item.mediaType === 'video' ? 'MP4' : 'IMG'}] {item.source} · {item.score}%
+                        <div className="aspect-video w-full overflow-hidden bg-[#121722]">
+                          {item.previewUrl && /\.(mp4|webm|mov)(\?|$)/i.test(item.previewUrl) ? (
+                            <video
+                              src={item.previewUrl}
+                              muted
+                              playsInline
+                              preload="metadata"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : item.previewUrl ? (
+                            <img
+                              src={item.previewUrl}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="flex h-full items-center justify-center text-[10px] text-[#6C7687]">
+                              {item.mediaType === 'video' ? 'MP4' : 'IMG'}
+                            </div>
+                          )}
+                        </div>
+                        <div className="px-1.5 py-1 text-[10px] font-mono-tabular text-[#9AA4B2] truncate">
+                          {item.mediaType === 'video' ? 'VID' : 'IMG'} · {item.score}%
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -942,6 +1108,307 @@ export const Stage3Visuals: React.FC<Stage3VisualsProps> = ({
           );
         })}
       </section>
+
+      {/* Manual Scene Visual & Illustration Picker Modal */}
+      {(() => {
+        const activeScene = pickerSceneId
+          ? project.scenes.find((s) => s.id === pickerSceneId)
+          : undefined;
+        if (!activeScene) return null;
+
+        const activeIndex = project.scenes.findIndex((s) => s.id === activeScene.id);
+        const topicEn = extractEnglishVisualQuery(project.topic || project.selectedTitle || '');
+        const narrationDerivedQ = extractEnglishVisualQuery(activeScene.narration || '');
+        const suggestedChips = Array.from(
+          new Set(
+            [
+              activeScene.visualSearchQuery?.trim(),
+              narrationDerivedQ,
+              topicEn,
+              `${narrationDerivedQ} ${topicEn}`.trim(),
+            ].filter((x): x is string => Boolean(x && x.length >= 3))
+          )
+        ).slice(0, 4);
+
+        const filteredStock = pickerStockItems.filter((item) => {
+          if (pickerFilter === 'ai') return false;
+          if (pickerFilter === 'video') return item.mediaType === 'video';
+          if (pickerFilter === 'image') return item.mediaType !== 'video';
+          return true;
+        });
+
+        const showAi = pickerFilter === 'all' || pickerFilter === 'ai';
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pilih Visual Manual untuk Adegan"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
+            <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-white/15 bg-[#121722] shadow-2xl">
+              <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4">
+                <div className="space-y-1">
+                  <div className="text-xs font-mono-tabular text-[#9AA4B2]">
+                    Scene {String(activeIndex + 1).padStart(2, '0')} · {activeScene.title}
+                  </div>
+                  <h2 className="text-base font-semibold text-white">
+                    Pencocokan Visual &amp; Ilustrasi Manual (100% Gratis)
+                  </h2>
+                  <p className="text-xs text-[#E6E9EF] bg-[#0B0E14] rounded-md border border-white/10 px-3 py-1.5">
+                    “{activeScene.narration || 'Belum ada teks narasi pada adegan ini.'}”
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPickerSceneId(null)}
+                  aria-label="Tutup pemilih visual"
+                  className="rounded-lg border border-white/10 p-1.5 text-[#9AA4B2] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="border-b border-white/10 px-5 py-3.5 space-y-3 bg-[#0B0E14]">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void runPickerSearch(activeScene, pickerQuery);
+                  }}
+                  className="flex flex-wrap gap-2"
+                >
+                  <input
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Kata kunci visual (English), misal: mount hira cave mecca..."
+                    className="flex-1 min-w-[220px] rounded-lg border border-white/15 bg-[#121722] px-3.5 py-2 text-xs text-white placeholder-[#6C7687] focus:border-[#E5484D] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isPickerSearching}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F2555A] disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {isPickerSearching ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Search className="h-3.5 w-3.5" />
+                    )}
+                    Cari Media
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPickerGeneratingAi}
+                    onClick={() => handleGeneratePickerAiVariations(activeScene)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-100 hover:bg-sky-500/25 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {isPickerGeneratingAi ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-sky-300" />
+                    )}
+                    Buat 4 Ilustrasi AI Gratis
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-[#6C7687]">Saran kata kunci:</span>
+                    {suggestedChips.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => {
+                          setPickerQuery(chip);
+                          void runPickerSearch(activeScene, chip);
+                        }}
+                        className="rounded border border-white/10 bg-[#121722] px-2 py-0.5 text-[11px] text-[#E6E9EF] hover:border-sky-400/50"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#121722] p-0.5">
+                    {(
+                      [
+                        { id: 'all', label: 'Semua' },
+                        { id: 'video', label: 'Video Stok' },
+                        { id: 'image', label: 'Foto Referensi' },
+                        { id: 'ai', label: 'Ilustrasi AI' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setPickerFilter(tab.id)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          pickerFilter === tab.id
+                            ? 'bg-[#181E2C] text-white'
+                            : 'text-[#9AA4B2] hover:text-white'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                {showAi && pickerAiItems.length > 0 && (
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-semibold text-sky-200">
+                      4 Variasi Ilustrasi AI Gratis ({project.visualStyle})
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
+                      {pickerAiItems.map((aiItem) => (
+                        <div
+                          key={aiItem.id}
+                          className="overflow-hidden rounded-xl border border-white/10 bg-[#0B0E14] flex flex-col"
+                        >
+                          <div className="aspect-video w-full bg-[#121722] overflow-hidden">
+                            <img
+                              src={aiItem.dataUrl}
+                              alt={aiItem.label}
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+                          <div className="p-2.5 flex flex-col gap-2 flex-1 justify-between">
+                            <div>
+                              <p className="text-xs font-medium text-white">{aiItem.label}</p>
+                              <p className="text-[11px] text-[#9AA4B2]">Pollinations AI · Gratis</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => applyAiVariationToScene(activeScene.id, aiItem)}
+                              className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-[#E5484D] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#F2555A]"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              Pilih &amp; Pasang
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {pickerFilter !== 'ai' && (
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-semibold text-white">
+                      Hasil Stok Footage &amp; Foto Terverifikasi ({filteredStock.length})
+                    </p>
+                    {isPickerSearching ? (
+                      <div className="flex items-center justify-center gap-2 py-12 text-xs text-[#9AA4B2]">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#E5484D]" />
+                        Mencari foto &amp; video yang paling cocok dengan narasi...
+                      </div>
+                    ) : filteredStock.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-white/15 bg-[#0B0E14] p-8 text-center space-y-2">
+                        <p className="text-xs font-medium text-white">
+                          Tidak ditemukan media stok yang cocok untuk kata kunci "{pickerQuery}".
+                        </p>
+                        <p className="text-[11px] text-[#9AA4B2]">
+                          Coba ubah kata kunci bahasa Inggris menjadi lebih spesifik atau klik "Buat 4 Ilustrasi AI Gratis" di atas.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+                        {filteredStock.map((item, idx) => {
+                          const isBusy = applyingPickerId === item.url;
+                          return (
+                            <div
+                              key={`${item.url}-${idx}`}
+                              className="overflow-hidden rounded-xl border border-white/10 bg-[#0B0E14] flex flex-col"
+                            >
+                              <div className="relative aspect-video w-full bg-[#121722] overflow-hidden">
+                                {item.previewUrl && /\.(mp4|webm|mov)(\?|$)/i.test(item.previewUrl) ? (
+                                  <video
+                                    src={item.previewUrl}
+                                    controls
+                                    muted
+                                    playsInline
+                                    preload="metadata"
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : item.previewUrl ? (
+                                  <img
+                                    src={item.previewUrl}
+                                    alt={item.title}
+                                    referrerPolicy="no-referrer"
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full items-center justify-center text-xs text-[#6C7687]">
+                                    {item.mediaType === 'video' ? 'Klip Video' : 'Pratinjau'}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="p-3 flex flex-col gap-2 flex-1 justify-between">
+                                <div className="space-y-0.5">
+                                  <p className="text-xs font-medium text-white line-clamp-1">
+                                    {item.title}
+                                  </p>
+                                  <p className="text-[11px] font-mono-tabular text-[#9AA4B2]">
+                                    {item.source} · {item.mediaType === 'video' ? 'Video' : 'Foto'} · Skor{' '}
+                                    {item.score}%
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setApplyingPickerId(item.url);
+                                    void applyAccurateMediaToScene(activeScene.id, item)
+                                      .then(() => {
+                                        onUpdateProject((prev) => ({
+                                          ...prev,
+                                          scenes: prev.scenes.map((s) =>
+                                            s.id === activeScene.id
+                                              ? {
+                                                  ...s,
+                                                  visualSearchQuery: pickerQuery.trim() || s.visualSearchQuery,
+                                                }
+                                              : s
+                                          ),
+                                        }));
+                                        setPickerSceneId(null);
+                                        onNotify(
+                                          'success',
+                                          `${item.mediaType === 'video' ? 'Video' : 'Foto'} dari ${item.source} terpasang di Scene ${activeIndex + 1}.`
+                                        );
+                                      })
+                                      .catch((e) =>
+                                        onNotify(
+                                          'warning',
+                                          e instanceof Error ? e.message : 'Media gagal diunduh ke kanvas.'
+                                        )
+                                      )
+                                      .finally(() => setApplyingPickerId(null));
+                                  }}
+                                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E5484D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#F2555A] disabled:opacity-60"
+                                >
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Check className="h-3.5 w-3.5" />
+                                  )}
+                                  Pilih &amp; Pasang
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="flex justify-end border-t border-white/10 pt-5">
         <button

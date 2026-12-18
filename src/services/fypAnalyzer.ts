@@ -1,4 +1,4 @@
-import { buildAutoTimestamps } from './geminiClient';
+import { buildAutoTimestamps, extractEnglishVisualQuery } from './geminiClient';
 import { buildSocialKitsFallback } from './multiAiClient';
 import {
   FypAuditCheck,
@@ -11,8 +11,20 @@ import {
 const CURIOSITY_WORDS = [
   'rahasia', 'jarang', 'terbongkar', 'ternyata', 'kesalahan', 'kenapa', 'mengapa',
   'stop', 'jangan', 'fakta', 'cara', 'bukti', 'triliunan', 'secret', 'truth',
-  'mistake', 'why', 'never', 'actually', 'how',
+  'mistake', 'why', 'never', 'actually', 'how', 'kisah', 'sejarah', 'wajib',
 ];
+
+const GENERIC_TRAP_WORDS = new Set([
+  'book', 'books', 'notebook', 'textbook', 'diary', 'journal', 'office', 'desk', 'laptop',
+]);
+
+function hasBookTrapWithoutIntent(query: string, narration: string, topic: string): boolean {
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.some((t) => GENERIC_TRAP_WORDS.has(t))) return false;
+  return !/\b(buku|kitab|catatan|kantor|meja|laptop|book|notebook|desk|library)\b/i.test(
+    `${narration} ${topic}`
+  );
+}
 
 export function analyzeFypReadiness(project: ScriptProject, seo?: SeoPackage): FypAuditResult {
   const checks: FypAuditCheck[] = [];
@@ -31,7 +43,7 @@ export function analyzeFypReadiness(project: ScriptProject, seo?: SeoPackage): F
     scoreImpact: 22,
     advice: hookOk
       ? 'Hook pembuka padat dan memicu rasa penasaran di 3 detik awal.'
-      : 'Persingkat narasi Scene 1 menjadi 10–20 kata yang langsung memancing rasa penasaran.',
+      : 'Persingkat narasi Scene 1 menjadi 8–20 kata yang langsung memancing rasa penasaran.',
   });
 
   // 2. Zero Dead-Air / Pacing Cepat
@@ -42,11 +54,11 @@ export function analyzeFypReadiness(project: ScriptProject, seo?: SeoPackage): F
       : 0;
   const hasLoosePause = scenes.some((sc) => {
     const w = (sc.narration || '').trim().split(/\s+/).filter(Boolean).length;
-    const estVoiceSec = w / 2.6;
+    const estVoiceSec = w / 2.55;
     const dur = sc.audioDurationSec || sc.durationSec || 6;
-    return w > 0 && dur - estVoiceSec > 2.2;
+    return w > 0 && dur - estVoiceSec > 2.4;
   });
-  const pacingOk = scenes.length >= 4 && !hasLoosePause && avgWords >= 8;
+  const pacingOk = scenes.length >= 4 && !hasLoosePause && avgWords >= 7;
   checks.push({
     id: 'zero-pause',
     label: 'Ritme Interaktif & Nol Jeda Kosong',
@@ -57,19 +69,28 @@ export function analyzeFypReadiness(project: ScriptProject, seo?: SeoPackage): F
       : 'Rapikan durasi segmen agar sesuai panjang kalimat narasi sehingga tidak ada jeda kosong.',
   });
 
-  // 3. Ketersediaan Full Visual Adegan
+  // 3. Ketersediaan Full Visual / Query Adegan
   const visualReadyCount = scenes.filter(
     (s) => Boolean(s.videoDataUrl || (s.imageDataUrl && s.imageSource !== 'canvas-card'))
   ).length;
-  const visualOk = scenes.length > 0 && (visualReadyCount === scenes.length || scenes.every((s) => Boolean(s.imageDataUrl)));
+  const visualQueryReady =
+    scenes.length > 0 && scenes.every((s) => Boolean(s.visualSearchQuery?.trim() && s.visualPrompt?.trim()));
+  const visualOk =
+    scenes.length > 0 &&
+    (visualReadyCount === scenes.length ||
+      scenes.every((s) => Boolean(s.imageDataUrl)) ||
+      visualQueryReady);
   checks.push({
     id: 'full-scenes',
-    label: 'Visual Penuh di Setiap Segmen (Bukan Subtitle Kosong)',
+    label: 'Visual & Kata Kunci Sinkron di Setiap Segmen',
     passed: visualOk,
     scoreImpact: 20,
-    advice: visualOk
-      ? `${visualReadyCount}/${scenes.length} segmen memiliki visual penuh + animasi gerak.`
-      : 'Lengkapi gambar/ilustrasi atau klip video di setiap segmen agar layar selalu hidup.',
+    advice:
+      visualReadyCount === scenes.length && scenes.length > 0
+        ? `${visualReadyCount}/${scenes.length} segmen memiliki visual penuh + animasi gerak.`
+        : visualQueryReady
+        ? `Kata kunci & prompt visual seluruh ${scenes.length} segmen siap dirender di Tahap 3.`
+        : 'Lengkapi kata kunci visual atau gambar/klip video di setiap segmen agar layar selalu hidup.',
   });
 
   // 4. Voiceover / Speaker Aktif
@@ -90,16 +111,16 @@ export function analyzeFypReadiness(project: ScriptProject, seo?: SeoPackage): F
   const hasCtrTrigger =
     CURIOSITY_WORDS.some((w) => titleLower.includes(w)) || /\d+/.test(titleLower);
   const titleLenOk = titleLower.length >= 16 && titleLower.length <= 78;
-  const thumbOk = Boolean(project.thumbnailText?.trim() && project.thumbnailDataUrl);
+  const thumbOk = Boolean(project.thumbnailText?.trim());
   const ctrOk = hasCtrTrigger && titleLenOk && thumbOk;
   checks.push({
     id: 'high-ctr',
-    label: 'Judul High-CTR & Thumbnail Kontras Tinggi',
+    label: 'Judul High-CTR & Teks Thumbnail Kontras',
     passed: ctrOk,
     scoreImpact: 12,
     advice: ctrOk
-      ? 'Judul memakai pemicu klik dan thumbnail kontras tinggi sudah siap.'
-      : 'Tambahkan angka atau kata pemicu rasa penasaran pada judul & buat thumbnail kontras tinggi.',
+      ? 'Judul memakai pemicu klik dan teks thumbnail kontras siap digunakan.'
+      : 'Tambahkan angka atau kata pemicu rasa penasaran pada judul & isi teks thumbnail.',
   });
 
   // 6. Hashtag FYP & CTA Engagement
@@ -116,13 +137,21 @@ export function analyzeFypReadiness(project: ScriptProject, seo?: SeoPackage): F
       : 'Pastikan CTA penutup dan minimal 3 hashtag relevan (#Shorts / #FYP) terpasang.',
   });
 
-  const earned = checks.reduce((sum, c) => sum + (c.passed ? c.scoreImpact : Math.round(c.scoreImpact * 0.35)), 0);
+  const earned = checks.reduce(
+    (sum, c) => sum + (c.passed ? c.scoreImpact : Math.round(c.scoreImpact * 0.35)),
+    0
+  );
   const overallScore = Math.max(15, Math.min(99, earned));
 
   const hookScore = hookOk ? 94 : hasHookBanner ? 68 : 45;
   const pacingScore = pacingOk ? 93 : 62;
   const ctrScore = ctrOk ? 92 : hasCtrTrigger ? 74 : 58;
-  const mediaScore = voiceOk && visualOk ? 96 : voiceOk || visualOk ? 72 : 45;
+  const mediaScore =
+    voiceOk && visualReadyCount === scenes.length && scenes.length > 0
+      ? 96
+      : voiceOk || visualOk
+      ? 78
+      : 48;
 
   const verdict: FypAuditResult['verdict'] =
     overallScore >= 84
@@ -147,30 +176,70 @@ export function optimizeProjectLocallyForFyp(
   seo?: SeoPackage
 ): { project: ScriptProject; seo: SeoPackage; changesSummary: string[] } {
   const topic = (project.topic || project.selectedTitle || 'Topik Menarik').trim();
+  const topicEn = extractEnglishVisualQuery(topic);
   const isEnglish = project.language === 'English';
   const changesSummary: string[] = [];
 
-  // Tighten every scene to eliminate dead pauses and remove filler phrases
-  const optimizedScenes: SceneSegment[] = project.scenes.map((sc, idx) => {
+  // Split overly long scenes if total scenes < 4 and no audio has been baked yet
+  let workingScenes: SceneSegment[] = [...project.scenes];
+  const anyBakedAudio = workingScenes.some((s) => Boolean(s.audioDataUrl));
+  if (workingScenes.length > 0 && workingScenes.length < 4 && !anyBakedAudio) {
+    const expanded: SceneSegment[] = [];
+    for (const sc of workingScenes) {
+      const sentences = (sc.narration || '')
+        .split(/(?<=[.!?])\s+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+      if (sentences.length >= 2 && expanded.length + sentences.length <= 8) {
+        sentences.forEach((sent, sIdx) => {
+          const w = sent.split(/\s+/).filter(Boolean).length;
+          expanded.push({
+            ...sc,
+            id: sIdx === 0 ? sc.id : `${sc.id}-beat-${sIdx + 1}`,
+            title: sIdx === 0 ? sc.title : `${sc.title} (Bagian ${sIdx + 1})`,
+            narration: sent,
+            durationSec: Math.max(3, Math.round(w / 2.45 + 0.5)),
+            visualSearchQuery: extractEnglishVisualQuery(sent, topicEn),
+          });
+        });
+      } else {
+        expanded.push(sc);
+      }
+    }
+    if (expanded.length > workingScenes.length) {
+      workingScenes = expanded;
+      changesSummary.push(`Ritme dipecah menjadi ${expanded.length} beat cepat`);
+    }
+  }
+
+  // Tighten every scene to eliminate dead pauses, remove filler phrases, and enforce visual sync
+  const optimizedScenes: SceneSegment[] = workingScenes.map((sc, idx) => {
     let narration = (sc.narration || '').trim();
     const cleaned = narration
-      .replace(/^(selamat datang di video kali ini|halo semuanya|hai guys|pada video kali ini kita akan membahas|kali ini kita bahas|di video ini kita akan)\s*[.,!:-]?\s*/i, '')
-      .replace(/^(welcome back to the channel|hello everyone|hey guys|in today'?s video we will discuss|in this video we'?ll look at)\s*[.,!:-]?\s*/i, '')
+      .replace(
+        /^(selamat datang di video kali ini|halo semuanya|hai guys|pada video kali ini kita akan membahas|kali ini kita bahas|di video ini kita akan)\s*[.,!:-]?\s*/i,
+        ''
+      )
+      .replace(
+        /^(welcome back to the channel|hello everyone|hey guys|in today'?s video we will discuss|in this video we'?ll look at)\s*[.,!:-]?\s*/i,
+        ''
+      )
       .trim();
-    if (cleaned.length >= 12) {
+    if (cleaned.length >= 12 && cleaned !== narration) {
       narration = cleaned;
+      changesSummary.push('Basa-basi pembuka dipangkas');
     }
 
-    // Ensure Scene 1 hook fits comfortably in 3-4 seconds (<= 21 words)
+    // Ensure Scene 1 hook fits comfortably in 3-4 seconds (<= 20 words)
     if (idx === 0) {
       const wordsArr = narration.split(/\s+/).filter(Boolean);
-      if (wordsArr.length > 21) {
+      if (wordsArr.length > 20) {
         const firstSentence = narration.split(/(?<=[.!?])\s+/)[0]?.trim() || '';
         const firstWords = firstSentence.split(/\s+/).filter(Boolean);
-        if (firstWords.length >= 6 && firstWords.length <= 21) {
+        if (firstWords.length >= 6 && firstWords.length <= 20) {
           narration = firstSentence;
         } else {
-          narration = `${wordsArr.slice(0, 19).join(' ').replace(/[,:;]+$/, '')}!`;
+          narration = `${wordsArr.slice(0, 18).join(' ').replace(/[,:;]+$/, '')}!`;
         }
         changesSummary.push('Hook Scene 1 diringkas menjadi 3 detik tajam');
       }
@@ -181,23 +250,38 @@ export function optimizeProjectLocallyForFyp(
 
     const words = narration.split(/\s+/).filter(Boolean).length;
     const isShortHook = idx === 0 || sc.role === 'hook';
-    const wordBasedDur = Math.max(isShortHook ? 3 : 5, Math.round(words / 2.45 + 0.5));
+    const wordBasedDur = Math.max(isShortHook ? 3 : 4, Math.round(words / 2.45 + 0.5));
     const tightDur = sc.audioDurationSec
       ? Math.max(1.5, Math.round(sc.audioDurationSec * 10) / 10)
-      : isShortHook
-      ? wordBasedDur
-      : Math.max(sc.durationSec || wordBasedDur, wordBasedDur);
+      : wordBasedDur;
+
+    const existingQuery = (sc.visualSearchQuery || '').trim();
+    const validEnglishQuery =
+      existingQuery &&
+      /^[a-zA-Z0-9\s,'-]+$/.test(existingQuery) &&
+      existingQuery.split(/\s+/).length >= 2 &&
+      !hasBookTrapWithoutIntent(existingQuery, narration, topic)
+        ? existingQuery
+        : extractEnglishVisualQuery(`${narration} ${sc.visualHint || ''}`, topicEn);
+
+    const nextVisualPrompt =
+      sc.visualPrompt?.trim() ||
+      `${project.visualStyle} scene clearly depicting ${validEnglishQuery}${
+        topicEn && !validEnglishQuery.includes(topicEn) ? ` for ${topicEn}` : ''
+      }, dramatic lighting, crisp detail, zero embedded text`;
 
     return {
       ...sc,
       narration,
       durationSec: tightDur,
-      visualHint: sc.visualHint || `Visual dinamis berenergi tinggi untuk ${sc.title}`,
+      visualSearchQuery: validEnglishQuery,
+      visualPrompt: nextVisualPrompt,
+      visualHint: sc.visualHint?.trim() || `Visual dinamis sesuai narasi ${sc.title}`,
     };
   });
 
   if (optimizedScenes.some((sc, i) => sc.durationSec !== project.scenes[i]?.durationSec)) {
-    changesSummary.push('Jeda kosong antar segmen dirapatkan');
+    changesSummary.push('Durasi tiap segmen disinkronkan presisi tanpa jeda kosong');
   }
 
   const baseTitle = (seo?.title || project.selectedTitle || topic).trim();
@@ -206,12 +290,27 @@ export function optimizeProjectLocallyForFyp(
   const optimizedTitle = hasTrigger
     ? baseTitle.slice(0, 72)
     : isEnglish
-    ? `Why ${baseTitle} Changes Everything in 2026`.slice(0, 72)
-    : `Fakta Mengejutkan ${baseTitle} yang Wajib Kamu Tahu!`.slice(0, 72);
+    ? `Why ${baseTitle} Matters More Than You Think`.slice(0, 72)
+    : `Fakta Mengejutkan ${baseTitle} yang Jarang Diketahui!`.slice(0, 72);
 
   if (optimizedTitle !== project.selectedTitle) {
     changesSummary.push('Judul ditingkatkan dengan pemicu CTR tinggi');
   }
+
+  const titleOptions =
+    project.titleOptions && project.titleOptions.length >= 2
+      ? project.titleOptions.map((t, i) => (i === 0 ? optimizedTitle : t))
+      : isEnglish
+      ? [
+          optimizedTitle,
+          `The Hidden Truth Behind ${topic}`.slice(0, 72),
+          `${topic}: 3 Key Insights You Missed`.slice(0, 72),
+        ]
+      : [
+          optimizedTitle,
+          `Kisah & Fakta Nyata di Balik ${topic}`.slice(0, 72),
+          `Ternyata Ini Kunci Penting ${topic}!`.slice(0, 72),
+        ];
 
   const currentHookWords = (project.hookHeadline || '').trim().split(/\s+/).filter(Boolean);
   const hookHeadline =
@@ -226,9 +325,15 @@ export function optimizeProjectLocallyForFyp(
     (isEnglish ? 'REAL TRUTH' : 'FAKTA TERBONGKAR');
 
   const isShorts = project.aspectRatio === '9:16';
+  const topicTag = `#${topic
+    .replace(/[^a-zA-Z0-9\s]/g, '')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .join('')}`.slice(0, 24);
   const defaultHashtags = isShorts
-    ? ['#Shorts', '#YouTubeShorts', '#FYP', '#Trending2026', '#Edukasi']
-    : ['#Trending2026', '#FYP', '#Edukasi', '#WajibTahu', '#YouTubeIndonesia'];
+    ? ['#Shorts', '#FYP', ...(topicTag.length > 2 ? [topicTag] : []), '#YouTubeShorts', '#Trending2026']
+    : ['#FYP', ...(topicTag.length > 2 ? [topicTag] : []), '#Trending2026', '#YouTubeIndonesia'];
 
   const mergedHashtags = Array.from(
     new Set([...(isShorts ? ['#Shorts'] : []), ...(seo?.hashtags || []), ...defaultHashtags])
@@ -246,7 +351,7 @@ export function optimizeProjectLocallyForFyp(
     project.ctaText?.trim() ||
     (isEnglish ? 'Comment & Subscribe for Part 2!' : 'Komen & Subscribe untuk Part 2!');
 
-  changesSummary.push('Timestamp bab & hashtag FYP disinkronkan');
+  changesSummary.push('Kata kunci visual, bab timestamp, & hashtag FYP disinkronkan');
 
   const nextSeo: SeoPackage = {
     title: optimizedTitle,
@@ -255,7 +360,7 @@ export function optimizeProjectLocallyForFyp(
     tags:
       seo?.tags && seo.tags.length >= 4
         ? seo.tags
-        : [topic, 'fyp', 'trending 2026', isShorts ? 'youtube shorts' : 'video viral', 'edukasi'],
+        : [topic, 'fyp', 'trending 2026', isShorts ? 'youtube shorts' : 'video viral'],
     hashtags: mergedHashtags,
     thumbnailPrompt:
       seo?.thumbnailPrompt ||
@@ -277,12 +382,13 @@ export function optimizeProjectLocallyForFyp(
     project: {
       ...project,
       selectedTitle: optimizedTitle,
+      titleOptions,
       hookHeadline,
       thumbnailText,
       ctaText,
       scenes: optimizedScenes,
     },
     seo: nextSeo,
-    changesSummary,
+    changesSummary: Array.from(new Set(changesSummary)),
   };
 }

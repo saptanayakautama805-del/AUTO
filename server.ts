@@ -3242,6 +3242,407 @@ Tugas: Tulis ringkasan riset faktual 1 paragraf padat (3-4 kalimat, bahasa ${lan
     }
   });
 
+  // Live AI Trends Discovery Hub (100% free real-time RSS + public API aggregator)
+  type TrendCacheEntry = { expiresAt: number; items: Array<Record<string, unknown>> };
+  const trendsMemoryCache = new Map<string, TrendCacheEntry>();
+
+  function decodeXmlText(raw: string): string {
+    return raw
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function extractXmlTag(block: string, tagName: string): string {
+    const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = block.match(new RegExp(`<${escaped}[^>]*>([\\s\\S]*?)</${escaped}>`, 'i'));
+    return match && match[1] ? decodeXmlText(match[1]) : '';
+  }
+
+  function classifyTrendCategory(
+    text: string
+  ): 'tech' | 'education' | 'lifestyle' | 'business' | 'history' | 'viral' {
+    const lower = text.toLowerCase();
+    if (
+      /\b(ai|openai|gemini|chatgpt|robot|tech|teknologi|aplikasi|google|apple|iphone|android|chip|software|startup|cyber|kode|coding|data|gadget)\b/i.test(
+        lower
+      )
+    ) {
+      return 'tech';
+    }
+    if (
+      /\b(sejarah|kisah|islam|nabi|alquran|al-fatihah|masjid|kuno|peradaban|history|ancient|empire|war|kerajaan|sultan|nusantara)\b/i.test(
+        lower
+      )
+    ) {
+      return 'history';
+    }
+    if (
+      /\b(saham|ihsg|ekonomi|bisnis|rupiah|investasi|kripto|crypto|bitcoin|cuan|omzet|umkm|harga|pajak|finance|market|bank|dollar|emas)\b/i.test(
+        lower
+      )
+    ) {
+      return 'business';
+    }
+    if (
+      /\b(sains|science|fakta|riset|penelitian|edukasi|belajar|kesehatan|otak|psikologi|universitas|nasa|angkasa|biologi|fisika|tips)\b/i.test(
+        lower
+      )
+    ) {
+      return 'education';
+    }
+    if (
+      /\b(kuliner|resep|wisata|travel|film|musik|olahraga|timnas|bola|fashion|gaya hidup|kopi|skincare|konser|drama)\b/i.test(
+        lower
+      )
+    ) {
+      return 'lifestyle';
+    }
+    return 'viral';
+  }
+
+  function buildCapCutPresetForTrend(
+    title: string,
+    category: 'tech' | 'education' | 'lifestyle' | 'business' | 'history' | 'viral',
+    region: string,
+    summaryText: string
+  ) {
+    const cleanTitle = title.replace(/\s*[-–|]\s*[^-–|]{2,40}$/, '').trim() || title.trim();
+    const compactTag = cleanTitle
+      .replace(/[^a-zA-Z0-9\s]/g, '')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .join('');
+    const baseTag = compactTag.length > 2 ? `#${compactTag}` : '#TrendingHariIni';
+
+    if (category === 'history') {
+      return {
+        hookFormula: `Kisah nyata di balik ${cleanTitle} yang jarang diceritakan...`,
+        promptTemplate: `Buat video dokumenter pendek yang menyentuh dan faktual tentang "${cleanTitle}". Mulai dengan hook 3 detik yang memancing rasa ingin tahu, uraikan kronologi & fakta utamanya secara akurat, dan tutup dengan refleksi bermakna. Konteks: ${summaryText.slice(0, 160)}`,
+        recommendedStyle: 'Documentary',
+        recommendedSubtitle: 'cinema-clean',
+        recommendedColorGrade: 'warm-film',
+        recommendedMusic: 'ambient',
+        recommendedAspectRatio: '9:16',
+        recommendedDurationSec: 45,
+        hashtags: ['#FYP', '#Sejarah', '#KisahNyata', baseTag, '#Shorts'],
+      };
+    }
+    if (category === 'tech') {
+      return {
+        hookFormula: `${cleanTitle} baru saja mengubah cara kerja kita — ini dampaknya!`,
+        promptTemplate: `Buat video explainer ritme cepat tentang tren teknologi "${cleanTitle}". Jelaskan apa yang terjadi, kenapa penting sekarang, dan 3 dampak nyatanya bagi pengguna sehari-hari. Konteks: ${summaryText.slice(0, 160)}`,
+        recommendedStyle: 'Cyberpunk Neon',
+        recommendedSubtitle: 'hormozi-bold',
+        recommendedColorGrade: 'cinema-teal',
+        recommendedMusic: 'upbeat',
+        recommendedAspectRatio: '9:16',
+        recommendedDurationSec: 45,
+        hashtags: ['#FYP', '#Teknologi', '#TrenAI', baseTag, '#Shorts'],
+      };
+    }
+    if (category === 'business') {
+      return {
+        hookFormula: `Angka di balik ${cleanTitle} ini bikin banyak orang kaget...`,
+        promptTemplate: `Buat video edukasi bisnis & keuangan yang tajam tentang "${cleanTitle}". Buka dengan fakta/angka mengejutkan, jelaskan penyebab & peluangnya secara objektif, dan beri 1 langkah praktis untuk penonton. Konteks: ${summaryText.slice(0, 160)}`,
+        recommendedStyle: 'Cinematic',
+        recommendedSubtitle: 'hormozi-bold',
+        recommendedColorGrade: 'vivid-shorts',
+        recommendedMusic: 'lofi',
+        recommendedAspectRatio: '9:16',
+        recommendedDurationSec: 45,
+        hashtags: ['#FYP', '#Bisnis', '#EdukasiKeuangan', baseTag, '#Shorts'],
+      };
+    }
+    if (category === 'education') {
+      return {
+        hookFormula: `Fakta sains & riset terbaru di balik ${cleanTitle}!`,
+        promptTemplate: `Buat video edukasi faktual dan mudah dipahami tentang "${cleanTitle}". Ubah konsep kompleks menjadi visual yang konkret untuk setiap adegan tanpa jargon rumit. Konteks: ${summaryText.slice(0, 160)}`,
+        recommendedStyle: 'Realistic Photography',
+        recommendedSubtitle: 'karaoke-pill',
+        recommendedColorGrade: 'natural',
+        recommendedMusic: 'lofi',
+        recommendedAspectRatio: '9:16',
+        recommendedDurationSec: 45,
+        hashtags: ['#FYP', '#FaktaUnik', '#Edukasi', baseTag, '#Shorts'],
+      };
+    }
+    if (category === 'lifestyle') {
+      return {
+        hookFormula: `Kenapa ${cleanTitle} lagi ramai dibicarakan minggu ini?`,
+        promptTemplate: `Buat video gaya hidup estetik & komunikatif membahas "${cleanTitle}". Gunakan transisi cepat, visual konkret per segmen, dan ajakan diskusi di komentar. Konteks: ${summaryText.slice(0, 160)}`,
+        recommendedStyle: 'Cinematic',
+        recommendedSubtitle: 'karaoke-pill',
+        recommendedColorGrade: 'warm-film',
+        recommendedMusic: 'lofi',
+        recommendedAspectRatio: '9:16',
+        recommendedDurationSec: 30,
+        hashtags: ['#FYP', '#Lifestyle', '#Trending2026', baseTag, '#Shorts'],
+      };
+    }
+    return {
+      hookFormula:
+        region === 'US'
+          ? `Everyone is talking about ${cleanTitle} — here is what actually happened!`
+          : `Lagi ramai dibahas: ini fakta sebenarnya soal ${cleanTitle}!`,
+      promptTemplate: `Buat video singkat FYP yang padat fakta dan visual konkret membahas topik trending "${cleanTitle}". Buka langsung ke inti peristiwa tanpa basa-basi. Konteks: ${summaryText.slice(0, 160)}`,
+      recommendedStyle: 'Documentary',
+      recommendedSubtitle: 'hormozi-bold',
+      recommendedColorGrade: 'vivid-shorts',
+      recommendedMusic: 'upbeat',
+      recommendedAspectRatio: '9:16',
+      recommendedDurationSec: 45,
+      hashtags: ['#FYP', '#Viral', '#TrendingHariIni', baseTag, '#Shorts'],
+    };
+  }
+
+  async function fetchLiveTrendsFromSources(regionParam: string) {
+    const regions = regionParam === 'US' ? ['US'] : regionParam === 'ID' ? ['ID'] : ['ID', 'US'];
+    const collected: Array<Record<string, unknown>> = [];
+    const seenKeys = new Set<string>();
+
+    const pushTrend = (raw: {
+      title: string;
+      summary: string;
+      trafficLabel: string;
+      source: string;
+      sourceUrl?: string;
+      publishedAt?: string;
+      region: string;
+      forcedCategory?: 'tech' | 'education' | 'lifestyle' | 'business' | 'history' | 'viral';
+    }) => {
+      const cleanTitle = raw.title.replace(/\s+/g, ' ').trim();
+      if (cleanTitle.length < 4) return;
+      const key = cleanTitle.toLowerCase().slice(0, 64);
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+
+      const category = raw.forcedCategory || classifyTrendCategory(`${cleanTitle} ${raw.summary}`);
+      const preset = buildCapCutPresetForTrend(cleanTitle, category, raw.region, raw.summary || cleanTitle);
+      collected.push({
+        id: `trend-${Buffer.from(key).toString('base64url').slice(0, 16)}-${collected.length}`,
+        title: cleanTitle,
+        category,
+        region: raw.region,
+        trafficLabel: raw.trafficLabel,
+        source: raw.source,
+        sourceUrl: raw.sourceUrl,
+        publishedAt: raw.publishedAt,
+        summary: raw.summary || cleanTitle,
+        ...preset,
+      });
+    };
+
+    const tasks: Array<Promise<void>> = [];
+
+    for (const geo of regions) {
+      // 1. Google Trends Daily RSS (free, no key)
+      tasks.push(
+        (async () => {
+          try {
+            const resp = await fetch(`https://trends.google.com/trending/rss?geo=${geo}`, {
+              headers: { 'User-Agent': 'FreeAIVideoStudio/1.0' },
+              signal: AbortSignal.timeout(5500),
+            });
+            if (!resp.ok) return;
+            const xml = await resp.text();
+            const items = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+            for (const block of items.slice(0, 12)) {
+              const title = extractXmlTag(block, 'title');
+              const traffic = extractXmlTag(block, 'ht:approx_traffic') || 'Trending';
+              const newsTitle = extractXmlTag(block, 'ht:news_item_title');
+              const newsUrl = extractXmlTag(block, 'ht:news_item_url') || extractXmlTag(block, 'link');
+              const pubDate = extractXmlTag(block, 'pubDate');
+              pushTrend({
+                title,
+                summary: newsTitle || `Pencarian populer di Google Trends ${geo}`,
+                trafficLabel: `${traffic} pencarian`,
+                source: `Google Trends ${geo}`,
+                sourceUrl: newsUrl || undefined,
+                publishedAt: pubDate || undefined,
+                region: geo,
+              });
+            }
+          } catch {
+            // Skip unreachable feed
+          }
+        })()
+      );
+
+      // 2. Google News Top Stories RSS (free, no key)
+      const newsUrl =
+        geo === 'ID'
+          ? 'https://news.google.com/rss?hl=id&gl=ID&ceid=ID:id'
+          : 'https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en';
+      tasks.push(
+        (async () => {
+          try {
+            const resp = await fetch(newsUrl, {
+              headers: { 'User-Agent': 'FreeAIVideoStudio/1.0' },
+              signal: AbortSignal.timeout(5500),
+            });
+            if (!resp.ok) return;
+            const xml = await resp.text();
+            const items = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+            for (const block of items.slice(0, 12)) {
+              const fullTitle = extractXmlTag(block, 'title');
+              const parts = fullTitle.split(/\s+[-–]\s+/);
+              const mediaOutlet = parts.length > 1 ? parts.pop() : '';
+              const title = parts.join(' - ') || fullTitle;
+              const link = extractXmlTag(block, 'link');
+              const pubDate = extractXmlTag(block, 'pubDate');
+              pushTrend({
+                title,
+                summary: mediaOutlet ? `Sorotan berita terbaru dari ${mediaOutlet}` : fullTitle,
+                trafficLabel: mediaOutlet ? `Media: ${mediaOutlet}` : 'Berita Populer',
+                source: `Google News ${geo}`,
+                sourceUrl: link || undefined,
+                publishedAt: pubDate || undefined,
+                region: geo,
+              });
+            }
+          } catch {
+            // Skip unreachable feed
+          }
+        })()
+      );
+    }
+
+    // 3. Google News Technology & Business Indonesia RSS (so categories always have rich real topics)
+    if (regions.includes('ID')) {
+      tasks.push(
+        (async () => {
+          try {
+            const techResp = await fetch(
+              'https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=id&gl=ID&ceid=ID:id',
+              { headers: { 'User-Agent': 'FreeAIVideoStudio/1.0' }, signal: AbortSignal.timeout(5500) }
+            );
+            if (!techResp.ok) return;
+            const xml = await techResp.text();
+            const items = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+            for (const block of items.slice(0, 8)) {
+              const fullTitle = extractXmlTag(block, 'title');
+              const title = fullTitle.replace(/\s+[-–]\s+[^-–]+$/, '').trim() || fullTitle;
+              const link = extractXmlTag(block, 'link');
+              const pubDate = extractXmlTag(block, 'pubDate');
+              pushTrend({
+                title,
+                summary: fullTitle,
+                trafficLabel: 'Teknologi & AI Populer',
+                source: 'Google News Tech ID',
+                sourceUrl: link || undefined,
+                publishedAt: pubDate || undefined,
+                region: 'ID',
+                forcedCategory: 'tech',
+              });
+            }
+          } catch {
+            // Ignore
+          }
+        })()
+      );
+    }
+
+    // 4. Hacker News live top stories JSON (free global tech/AI pulse)
+    tasks.push(
+      (async () => {
+        try {
+          const idsResp = await fetch('https://hacker-news.firebaseio.com/v0/topstories.json', {
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!idsResp.ok) return;
+          const ids = (await idsResp.json()) as number[];
+          const topIds = Array.isArray(ids) ? ids.slice(0, 8) : [];
+          const stories = await Promise.all(
+            topIds.map(async (id) => {
+              const r = await fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, {
+                signal: AbortSignal.timeout(4000),
+              });
+              if (!r.ok) return null;
+              return (await r.json()) as {
+                title?: string;
+                url?: string;
+                score?: number;
+                descendants?: number;
+                time?: number;
+              };
+            })
+          );
+          for (const st of stories) {
+            if (!st?.title) continue;
+            pushTrend({
+              title: st.title,
+              summary: `Diskusi teknologi global (${st.score || 0} poin · ${st.descendants || 0} komentar)`,
+              trafficLabel: `${st.score || 0} upvotes`,
+              source: 'Hacker News Live',
+              sourceUrl: st.url,
+              publishedAt: st.time ? new Date(st.time * 1000).toISOString() : undefined,
+              region: 'US',
+              forcedCategory: 'tech',
+            });
+          }
+        } catch {
+          // Ignore
+        }
+      })()
+    );
+
+    await Promise.allSettled(tasks);
+    return collected;
+  }
+
+  app.get('/api/trends', async (req, res) => {
+    const regionRaw = String(req.query.region || 'ALL').toUpperCase();
+    const region = regionRaw === 'ID' || regionRaw === 'US' ? regionRaw : 'ALL';
+    const category = String(req.query.category || 'all').toLowerCase();
+    const query = String(req.query.q || '').trim().toLowerCase();
+    const forceRefresh = String(req.query.refresh || '') === '1';
+
+    try {
+      let cached = trendsMemoryCache.get(region);
+      if (forceRefresh || !cached || Date.now() > cached.expiresAt) {
+        const fresh = await fetchLiveTrendsFromSources(region);
+        cached = {
+          expiresAt: Date.now() + 5 * 60 * 1000,
+          items: fresh,
+        };
+        trendsMemoryCache.set(region, cached);
+      }
+
+      let items = cached.items;
+      if (category && category !== 'all') {
+        items = items.filter((item) => item.category === category);
+      }
+      if (query) {
+        items = items.filter((item) => {
+          const hay = `${String(item.title || '')} ${String(item.summary || '')} ${String(
+            item.source || ''
+          )}`.toLowerCase();
+          return hay.includes(query);
+        });
+      }
+
+      res.json({
+        updatedAt: new Date().toISOString(),
+        region,
+        total: items.length,
+        items: items.slice(0, 36),
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Gagal mengambil daftar tren langsung.',
+        items: [],
+      });
+    }
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { FileCode2, LogOut, Scissors, SlidersHorizontal, User, X } from 'lucide-react';
+import { FileCode2, Flame, LogOut, Scissors, SlidersHorizontal, Sparkles, TrendingUp, User, X } from 'lucide-react';
+import { AiCreatorView } from './components/AiCreatorView';
+import { AutoCutView } from './components/AutoCutView';
 import { AutopilotStudio } from './components/AutopilotStudio';
 import {
   EmailLoginGate,
@@ -14,6 +16,7 @@ import { Stage2Voiceover } from './components/Stage2Voiceover';
 import { Stage3Visuals } from './components/Stage3Visuals';
 import { Stage4Assembly } from './components/Stage4Assembly';
 import { Stage5YouTube } from './components/Stage5YouTube';
+import { TrendsAiView } from './components/TrendsAiView';
 import { VideoClipperView } from './components/VideoClipperView';
 import { connectYouTubeAccount, disconnectYouTubeAccount } from './services/youtubeClient';
 import { normalizeFreeGeminiModel } from './services/geminiClient';
@@ -27,6 +30,10 @@ import {
   saveRenderedVideoToVault,
 } from './services/mediaStore';
 import {
+  AiTrendItem,
+  AspectRatio,
+  ColorGradePreset,
+  MusicMood,
   NoticeBanner,
   RenderedClipResult,
   RenderResult,
@@ -38,6 +45,8 @@ import {
   StudioStage,
   StudioThemePreset,
   StudioViewMode,
+  SubtitleStylePreset,
+  VisualStyle,
   VoiceSettings,
   YouTubeChannel,
 } from './types/studio';
@@ -475,6 +484,15 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<IntegrationHubTab>('all');
   const [notice, setNotice] = useState<NoticeBanner | null>(null);
   const [themePreset, setThemePreset] = useState<StudioThemePreset>(loadInitialTheme);
+  const [pendingAiPrompt, setPendingAiPrompt] = useState<{
+    prompt: string;
+    style?: VisualStyle;
+    subtitleStyle?: SubtitleStylePreset;
+    colorGrade?: ColorGradePreset;
+    musicMood?: MusicMood;
+    aspectRatio?: AspectRatio;
+    durationSec?: number;
+  } | null>(null);
 
   const openIntegrations = (tab: IntegrationHubTab = 'all') => {
     setSettingsTab(tab);
@@ -887,6 +905,47 @@ export default function App() {
     notify('success', `Klip "${clip.title}" siap disimpan atau di-push ke YouTube, TikTok, IG & FB!`);
   };
 
+  const handleUseTrendInAiMaker = (trend: AiTrendItem) => {
+    setPendingAiPrompt({
+      prompt: trend.promptTemplate || trend.title,
+      style: trend.recommendedStyle,
+      subtitleStyle: trend.recommendedSubtitle,
+      colorGrade: trend.recommendedColorGrade,
+      musicMood: trend.recommendedMusic,
+      aspectRatio: trend.recommendedAspectRatio,
+      durationSec: trend.recommendedDurationSec,
+    });
+    setProject((prev) => ({
+      ...prev,
+      topic: trend.title,
+      hookHeadline: trend.hookFormula.slice(0, 48).toUpperCase(),
+      visualStyle: trend.recommendedStyle,
+      subtitleStyle: trend.recommendedSubtitle,
+      colorGrade: trend.recommendedColorGrade,
+      musicMood: trend.recommendedMusic,
+      aspectRatio: trend.recommendedAspectRatio,
+      targetDurationSec: trend.recommendedDurationSec,
+    }));
+    setViewMode('ai-maker');
+    notify('success', `Tren "${trend.title.slice(0, 38)}..." siap dibuat di Pembuat AI!`);
+  };
+
+  const handleUseTrendInAutopilot = (trend: AiTrendItem) => {
+    setProject((prev) => ({
+      ...prev,
+      topic: trend.promptTemplate || trend.title,
+      hookHeadline: trend.hookFormula.slice(0, 48).toUpperCase(),
+      visualStyle: trend.recommendedStyle,
+      subtitleStyle: trend.recommendedSubtitle,
+      colorGrade: trend.recommendedColorGrade,
+      musicMood: trend.recommendedMusic,
+      aspectRatio: trend.recommendedAspectRatio,
+      targetDurationSec: trend.recommendedDurationSec,
+    }));
+    setViewMode('autopilot');
+    notify('success', `Topik tren & preset gaya CapCut dipasang ke Autopilot FYP!`);
+  };
+
   const noticeStyles: Record<NoticeBanner['type'], string> = {
     info: 'border-sky-500/30 bg-sky-500/10 text-sky-100',
     success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100',
@@ -935,7 +994,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Uniform Clean Navigation Links */}
-          <nav className="hidden md:flex items-center gap-5 text-[13px] font-medium" aria-label="Navigasi Utama">
+          <nav className="hidden lg:flex items-center gap-4 text-[13px] font-medium" aria-label="Navigasi Utama">
             <button
               type="button"
               onClick={() => setViewMode('autopilot')}
@@ -943,7 +1002,7 @@ export default function App() {
                 viewMode === 'autopilot' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Autopilot FYP
+              Autopilot
               {viewMode === 'autopilot' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
@@ -951,13 +1010,44 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setViewMode('history')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'history' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
+              onClick={() => setViewMode('ai-maker')}
+              className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'ai-maker' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Riwayat &amp; Seri{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
-              {viewMode === 'history' && (
+              <Sparkles className="h-3.5 w-3.5 text-[#E5484D]" />
+              Pembuat AI
+              {viewMode === 'ai-maker' && (
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('autocut')}
+              className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'autocut' || viewMode === 'clipper'
+                  ? 'text-white font-semibold'
+                  : 'text-[#94A0B2] hover:text-white'
+              }`}
+            >
+              <Scissors className="h-3.5 w-3.5 text-[#E5484D]" />
+              AutoCut
+              {(viewMode === 'autocut' || viewMode === 'clipper') && (
+                <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('trends')}
+              className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'trends' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
+              }`}
+            >
+              <TrendingUp className="h-3.5 w-3.5 text-[#E5484D]" />
+              Tren AI
+              {viewMode === 'trends' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
@@ -969,7 +1059,7 @@ export default function App() {
                 viewMode === 'editor' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              Editor Tahap
+              Editor
               {viewMode === 'editor' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
@@ -977,14 +1067,13 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setViewMode('clipper')}
-              className={`relative inline-flex items-center gap-1.5 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'clipper' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
+              onClick={() => setViewMode('history')}
+              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                viewMode === 'history' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
-              <Scissors className="h-3.5 w-3.5 text-[#E5484D]" />
-              Auto-Clipper AI
-              {viewMode === 'clipper' && (
+              Riwayat{projectHistory.length > 0 ? ` (${projectHistory.length})` : ''}
+              {viewMode === 'history' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
               )}
             </button>
@@ -992,10 +1081,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('export')}
-              className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative inline-flex items-center gap-1 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 viewMode === 'export' ? 'text-white font-semibold' : 'text-[#94A0B2] hover:text-white'
               }`}
             >
+              <Flame className="h-3.5 w-3.5 text-[#E5484D]" />
               Simpan &amp; Push
               {viewMode === 'export' && (
                 <span className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E5484D]" />
@@ -1071,8 +1161,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Nav Strip */}
-        <div className="flex md:hidden items-center gap-5 overflow-x-auto border-t border-white/10 px-4 py-2.5 text-xs font-medium">
+        {/* Mobile / Tablet Nav Strip */}
+        <div className="flex lg:hidden items-center gap-4 overflow-x-auto border-t border-white/10 px-4 py-2.5 text-xs font-medium">
           <button
             type="button"
             onClick={() => setViewMode('autopilot')}
@@ -1080,16 +1170,36 @@ export default function App() {
               viewMode === 'autopilot' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Autopilot FYP
+            Autopilot
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('history')}
+            onClick={() => setViewMode('ai-maker')}
             className={`whitespace-nowrap shrink-0 ${
-              viewMode === 'history' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
+              viewMode === 'ai-maker' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Riwayat &amp; Seri
+            Pembuat AI
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('autocut')}
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'autocut' || viewMode === 'clipper'
+                ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4'
+                : 'text-[#94A0B2]'
+            }`}
+          >
+            AutoCut
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('trends')}
+            className={`whitespace-nowrap shrink-0 ${
+              viewMode === 'trends' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
+            }`}
+          >
+            Tren AI
           </button>
           <button
             type="button"
@@ -1098,16 +1208,16 @@ export default function App() {
               viewMode === 'editor' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Editor Tahap
+            Editor
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('clipper')}
+            onClick={() => setViewMode('history')}
             className={`whitespace-nowrap shrink-0 ${
-              viewMode === 'clipper' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
+              viewMode === 'history' ? 'text-white font-semibold underline decoration-[#E5484D] underline-offset-4' : 'text-[#94A0B2]'
             }`}
           >
-            Auto-Clipper AI
+            Riwayat
           </button>
           <button
             type="button"
@@ -1167,6 +1277,47 @@ export default function App() {
           />
         )}
 
+        {viewMode === 'ai-maker' && (
+          <AiCreatorView
+            project={project}
+            config={config}
+            voiceSettings={voiceSettings}
+            pendingPrompt={pendingAiPrompt}
+            onConsumePendingPrompt={() => setPendingAiPrompt(null)}
+            onUpdateProject={setProject}
+            onUpdateSeo={setSeo}
+            onSetRenderResult={setRenderResult}
+            onOpenEditor={() => {
+              setViewMode('editor');
+              setStage(1);
+            }}
+            onCompleteToExport={() => setViewMode('export')}
+            onNotify={notify}
+          />
+        )}
+
+        {viewMode === 'autocut' && (
+          <AutoCutView
+            project={project}
+            config={config}
+            onUpdateProject={setProject}
+            onUpdateSeo={setSeo}
+            onSetRenderResult={setRenderResult}
+            onCompleteToExport={() => setViewMode('export')}
+            onOpenClipper={() => setViewMode('clipper')}
+            onNotify={notify}
+          />
+        )}
+
+        {viewMode === 'trends' && (
+          <TrendsAiView
+            config={config}
+            onUseInAiMaker={handleUseTrendInAiMaker}
+            onUseInAutopilot={handleUseTrendInAutopilot}
+            onNotify={notify}
+          />
+        )}
+
         {viewMode === 'history' && (
           <ProjectHistoryView
             userEmail={userSession.email}
@@ -1204,6 +1355,10 @@ export default function App() {
             onOpenEditor={() => {
               setViewMode('editor');
               setStage(1);
+            }}
+            onOpenRenderStage={() => {
+              setViewMode('editor');
+              setStage(4);
             }}
             onNotify={notify}
           />
@@ -1243,9 +1398,11 @@ export default function App() {
             {stage === 1 && (
               <Stage1Script
                 project={project}
+                seo={seo}
                 config={config}
                 onUpdateConfig={setConfig}
                 onUpdateProject={setProject}
+                onUpdateSeo={setSeo}
                 onOpenSettings={() => openIntegrations('ai')}
                 onNotify={notify}
                 onNextStage={() => setStage(2)}

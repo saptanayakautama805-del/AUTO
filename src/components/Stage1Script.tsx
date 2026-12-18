@@ -14,6 +14,8 @@ import {
   Mic,
   Plus,
   Search,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   Wand2,
@@ -23,14 +25,28 @@ import { analyzeFypReadiness, optimizeProjectLocallyForFyp } from '../services/f
 import { buildViralTemplateFallback } from '../services/geminiClient';
 import { AI_PROVIDER_OPTIONS, generateScriptWithBestAi } from '../services/multiAiClient';
 import { researchTopicKnowledge } from '../services/knowledgeClient';
+import {
+  autoFixScriptPrecision,
+  validateScriptPrecision,
+  validateScriptWithFreeAi,
+} from '../services/scriptValidator';
 import { extractTextFromDocumentFile, extractTextFromUrl } from '../services/sourceExtractor';
-import { AiProvider, AspectRatio, SceneSegment, ScriptProject, StudioConfig } from '../types/studio';
+import {
+  AiProvider,
+  AspectRatio,
+  SceneSegment,
+  ScriptProject,
+  SeoPackage,
+  StudioConfig,
+} from '../types/studio';
 
 interface Stage1ScriptProps {
   project: ScriptProject;
+  seo?: SeoPackage;
   config: StudioConfig;
   onUpdateConfig?: (updater: (prev: StudioConfig) => StudioConfig) => void;
   onUpdateProject: (updater: (prev: ScriptProject) => ScriptProject) => void;
+  onUpdateSeo?: (seo: SeoPackage) => void;
   onOpenSettings: () => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
   onNextStage: () => void;
@@ -56,20 +72,25 @@ const DURATION_OPTIONS = [
 
 export const Stage1Script: React.FC<Stage1ScriptProps> = ({
   project,
+  seo,
   config,
   onUpdateConfig,
   onUpdateProject,
+  onUpdateSeo,
   onOpenSettings,
   onNotify,
   onNextStage,
 }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isObserving, setIsObserving] = useState(false);
+  const [isValidatingAi, setIsValidatingAi] = useState(false);
+  const [aiAuditNotes, setAiAuditNotes] = useState<string[] | null>(null);
   const [articleUrlInput, setArticleUrlInput] = useState(project.sourceUrl || '');
   const [isExtractingSource, setIsExtractingSource] = useState(false);
 
   const totalEstimatedSec = project.scenes.reduce((acc, s) => acc + (Number(s.durationSec) || 0), 0);
-  const fypAudit = useMemo(() => analyzeFypReadiness(project), [project]);
+  const fypAudit = useMemo(() => analyzeFypReadiness(project, seo), [project, seo]);
+  const precisionReport = useMemo(() => validateScriptPrecision(project), [project]);
 
   const handleExtractFromUrl = async () => {
     if (!articleUrlInput.trim()) {
@@ -126,15 +147,57 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
       return;
     }
     const beforeScore = fypAudit.overallScore;
-    const { project: optimized, changesSummary } = optimizeProjectLocallyForFyp(project);
-    const afterAudit = analyzeFypReadiness(optimized);
+    const { project: optimized, seo: optimizedSeo, changesSummary } = optimizeProjectLocallyForFyp(
+      project,
+      seo
+    );
+    const afterAudit = analyzeFypReadiness(optimized, optimizedSeo);
     onUpdateProject(() => optimized);
+    onUpdateSeo?.(optimizedSeo);
     const summaryNote =
       changesSummary.length > 0 ? ` (${changesSummary.slice(0, 2).join(', ')})` : '';
     onNotify(
       'success',
       `Optimasi FYP selesai: skor ${beforeScore} -> ${afterAudit.overallScore}/100!${summaryNote}`
     );
+  };
+
+  const handleAutoFixPrecision = () => {
+    if (project.scenes.length === 0) {
+      onNotify('warning', 'Buat segmen naskah terlebih dahulu sebelum validasi.');
+      return;
+    }
+    const beforeScore = precisionReport.overallScore;
+    const { project: fixedProject, fixedCount, summary } = autoFixScriptPrecision(project);
+    const afterReport = validateScriptPrecision(fixedProject);
+    onUpdateProject(() => fixedProject);
+    if (fixedCount === 0 && afterReport.overallScore === beforeScore) {
+      onNotify('info', `Naskah sudah presisi (${afterReport.overallScore}/100). Tidak ada perbaikan mendesak.`);
+      return;
+    }
+    onNotify(
+      'success',
+      `Presisi naskah ditingkatkan ${beforeScore} -> ${afterReport.overallScore}/100${
+        summary.length ? ` (${summary.slice(0, 2).join('; ')})` : ''
+      }.`
+    );
+  };
+
+  const handleRunAiPrecisionCheck = async () => {
+    if (project.scenes.length === 0) {
+      onNotify('warning', 'Tambahkan minimal 1 segmen naskah terlebih dahulu.');
+      return;
+    }
+    setIsValidatingAi(true);
+    try {
+      const notes = await validateScriptWithFreeAi(project, config);
+      setAiAuditNotes(notes);
+      onNotify('success', `Validasi presisi mendalam selesai (${notes.length} catatan audit).`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menjalankan cek AI.');
+    } finally {
+      setIsValidatingAi(false);
+    }
   };
 
   const handleGenerateScript = async () => {
@@ -621,8 +684,9 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
 
             <button
               type="button"
+              disabled={isGenerating}
               onClick={handleCreateManualTemplate}
-              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181E2C] px-4 py-2.5 text-sm font-medium text-[#E6E9EF] transition-colors hover:bg-white/10 disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <FileText className="h-4 w-4 text-[#9AA4B2]" />
               Template Riset Lokal
@@ -744,6 +808,117 @@ export const Stage1Script: React.FC<Stage1ScriptProps> = ({
                   </a>
                 ))}
               </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {project.scenes.length > 0 && (
+        <section className="rounded-xl border border-white/10 bg-[#121722] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <ShieldCheck
+                  className={`h-4 w-4 ${
+                    precisionReport.overallScore >= 85
+                      ? 'text-emerald-400'
+                      : precisionReport.overallScore >= 65
+                      ? 'text-amber-400'
+                      : 'text-[#E5484D]'
+                  }`}
+                />
+                <span>Validasi Presisi Naskah: {precisionReport.overallScore}/100</span>
+              </div>
+              <p className="text-xs font-mono-tabular text-[#9AA4B2]">
+                Sinkron Durasi: {precisionReport.durationScore}/100 · Relevansi Topik:{' '}
+                {precisionReport.topicScore}/100 · Sinkron Visual: {precisionReport.visualSyncScore}
+                /100 · Struktur: {precisionReport.structureScore}/100
+              </p>
+              <p className="text-[11px] font-mono-tabular text-[#6C7687]">
+                {precisionReport.totalWords} kata · Estimasi suara ±{precisionReport.estimatedVoiceSec}
+                d · Durasi slide {precisionReport.configuredDurationSec}d (Target{' '}
+                {precisionReport.targetDurationSec}d)
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isValidatingAi || isGenerating}
+                onClick={handleRunAiPrecisionCheck}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-100 hover:bg-sky-500/20 disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                {isValidatingAi ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Memvalidasi AI...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5 text-sky-300" />
+                    Cek Presisi Mendalam (Gratis)
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleAutoFixPrecision}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#181E2C] border border-white/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+              >
+                <Wand2 className="h-3.5 w-3.5 text-emerald-400" />
+                Perbaiki Presisi Otomatis
+              </button>
+            </div>
+          </div>
+
+          {precisionReport.issues.length === 0 ? (
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>
+                Seluruh segmen naskah lolos validasi presisi: durasi WPM, keterkaitan topik, dan kata
+                kunci visual sudah selaras.
+              </span>
+            </div>
+          ) : (
+            <div className="grid gap-2 border-t border-white/10 pt-3 md:grid-cols-2">
+              {precisionReport.issues.slice(0, 6).map((issue, iIdx) => (
+                <div
+                  key={`${issue.sceneId || issue.category}-${iIdx}`}
+                  className="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2.5 text-xs space-y-1"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle
+                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                        issue.severity === 'warning' ? 'text-amber-400' : 'text-sky-400'
+                      }`}
+                    />
+                    <span className="font-medium text-[#E6E9EF]">{issue.message}</span>
+                  </div>
+                  <p className="pl-5 text-[11px] text-[#9AA4B2]">{issue.suggestion}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {aiAuditNotes && aiAuditNotes.length > 0 && (
+            <div className="rounded-lg border border-sky-400/25 bg-[#0B0E14] p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-sky-200">
+                  Hasil Audit Semantik &amp; Fakta (AI Gratis)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAiAuditNotes(null)}
+                  className="text-[11px] text-[#9AA4B2] hover:text-white"
+                >
+                  Tutup
+                </button>
+              </div>
+              <ul className="space-y-1 text-xs text-[#E6E9EF] list-disc pl-4">
+                {aiAuditNotes.map((note, idx) => (
+                  <li key={idx}>{note}</li>
+                ))}
+              </ul>
             </div>
           )}
         </section>

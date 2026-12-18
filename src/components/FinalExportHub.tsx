@@ -56,6 +56,7 @@ interface FinalExportHubProps {
   onOpenSettings: () => void;
   onBackToAutopilot: () => void;
   onOpenEditor: () => void;
+  onOpenRenderStage?: () => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
 }
 
@@ -73,6 +74,7 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   onOpenSettings,
   onBackToAutopilot,
   onOpenEditor,
+  onOpenRenderStage,
   onNotify,
 }) => {
   const [privacyStatus, setPrivacyStatus] = useState<PrivacyStatus>('private');
@@ -82,6 +84,8 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
   const [isRegenThumb, setIsRegenThumb] = useState(false);
   const [isRegenSocial, setIsRegenSocial] = useState(false);
+  const [isOptimizingFyp, setIsOptimizingFyp] = useState(false);
+  const [needsReRenderAfterFyp, setNeedsReRenderAfterFyp] = useState(false);
   const [isConvertingMp4, setIsConvertingMp4] = useState(false);
   const [mp4Progress, setMp4Progress] = useState(0);
   const [isZipping, setIsZipping] = useState(false);
@@ -154,28 +158,34 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
   };
 
   const handleOptimizeFyp = async () => {
-    const beforeScore = fypAudit.overallScore;
-    const optimized = optimizeProjectLocallyForFyp(project, seo);
-    const thumbUrl = await generateHighCtrThumbnail({
-      aspectRatio: optimized.project.aspectRatio,
-      thumbnailText: optimized.project.thumbnailText,
-      title: optimized.seo.title || optimized.project.selectedTitle,
-      backgroundImageUrl: optimized.project.scenes[0]?.imageDataUrl,
-    }).catch(() => optimized.project.thumbnailDataUrl);
+    setIsOptimizingFyp(true);
+    try {
+      const beforeScore = fypAudit.overallScore;
+      const optimized = optimizeProjectLocallyForFyp(project, seo);
+      const thumbUrl = await generateHighCtrThumbnail({
+        aspectRatio: optimized.project.aspectRatio,
+        thumbnailText: optimized.project.thumbnailText,
+        title: optimized.seo.title || optimized.project.selectedTitle,
+        backgroundImageUrl: optimized.project.scenes[0]?.imageDataUrl,
+      }).catch(() => optimized.project.thumbnailDataUrl);
 
-    const updatedProject = {
-      ...optimized.project,
-      thumbnailDataUrl: thumbUrl || optimized.project.thumbnailDataUrl,
-    };
-    const afterScore = analyzeFypReadiness(updatedProject, optimized.seo).overallScore;
-    onUpdateProject(() => updatedProject);
-    onUpdateSeo(optimized.seo);
-    onNotify(
-      'success',
-      `Optimasi FYP diterapkan (skor ${beforeScore} -> ${afterScore}/100, thumbnail & SEO YouTube diperbarui)!${
-        renderResult ? ' Klik "Edit Detail Segmen" bila ingin render ulang video dengan pacing baru.' : ''
-      }`
-    );
+      const updatedProject = {
+        ...optimized.project,
+        thumbnailDataUrl: thumbUrl || optimized.project.thumbnailDataUrl,
+      };
+      const afterScore = analyzeFypReadiness(updatedProject, optimized.seo).overallScore;
+      onUpdateProject(() => updatedProject);
+      onUpdateSeo(optimized.seo);
+      if (renderResult) {
+        setNeedsReRenderAfterFyp(true);
+      }
+      onNotify(
+        'success',
+        `Optimasi FYP diterapkan (skor ${beforeScore} -> ${afterScore}/100, thumbnail, hashtag & SEO diperbarui)!`
+      );
+    } finally {
+      setIsOptimizingFyp(false);
+    }
   };
 
   const triggerDownload = (target: RenderResult) => {
@@ -750,14 +760,34 @@ export const FinalExportHub: React.FC<FinalExportHubProps> = ({
                 </span>
                 <button
                   type="button"
+                  disabled={isOptimizingFyp}
                   onClick={handleOptimizeFyp}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#E5484D]/40 bg-[#E5484D]/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#E5484D]/25 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#E5484D]/40 bg-[#E5484D]/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#E5484D]/25 disabled:opacity-60 whitespace-nowrap"
                 >
-                  <Flame className="h-3 w-3 text-[#E5484D]" />
-                  Optimasi FYP
+                  {isOptimizingFyp ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-[#E5484D]" />
+                  ) : (
+                    <Flame className="h-3 w-3 text-[#E5484D]" />
+                  )}
+                  {isOptimizingFyp ? 'Mengoptimasi...' : 'Optimasi FYP'}
                 </button>
               </div>
             </div>
+
+            {needsReRenderAfterFyp && renderResult && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+                <span>Hook &amp; pacing diperbarui. Render ulang video bila ingin menerapkan ke file MP4.</span>
+                {onOpenRenderStage && (
+                  <button
+                    type="button"
+                    onClick={onOpenRenderStage}
+                    className="rounded border border-amber-300/40 bg-amber-400/20 px-2.5 py-1 font-semibold text-white hover:bg-amber-400/30 whitespace-nowrap"
+                  >
+                    Render Ulang (Tahap 4)
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div className="rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-2 flex items-center justify-between">

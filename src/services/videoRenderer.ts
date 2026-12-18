@@ -2348,7 +2348,8 @@ export async function renderVideoInBrowser(params: {
           outgoingVideoIdx = -1;
         }
         if (current.video) {
-          current.video.currentTime = 0;
+          const clipStart = Math.max(0, Number(current.scene.videoStartSec || 0));
+          current.video.currentTime = clipStart;
           void current.video.play().catch(() => undefined);
         }
         activePlayingVideoIdx = activeIdx;

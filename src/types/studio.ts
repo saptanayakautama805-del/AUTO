@@ -2,7 +2,15 @@ export type AspectRatio = '16:9' | '9:16';
 
 export type StudioStage = 1 | 2 | 3 | 4 | 5;
 
-export type StudioViewMode = 'autopilot' | 'clipper' | 'history' | 'editor' | 'export';
+export type StudioViewMode =
+  | 'autopilot'
+  | 'ai-maker'
+  | 'autocut'
+  | 'trends'
+  | 'clipper'
+  | 'history'
+  | 'editor'
+  | 'export';
 
 export type MusicMood = 'ambient' | 'lofi' | 'upbeat' | 'none';
 
@@ -110,6 +118,7 @@ export interface SceneSegment {
   videoDataUrl?: string;
   videoBlob?: Blob;
   videoFileName?: string;
+  videoStartSec?: number;
   audioDataUrl?: string;
   audioFileName?: string;
   audioDurationSec?: number;
@@ -392,4 +401,57 @@ export interface RenderedClipResult {
   startSec: number;
   endSec: number;
   render: RenderResult;
+}
+
+export interface ScriptPrecisionIssue {
+  sceneId?: string;
+  sceneIndex?: number;
+  category: 'duration' | 'topic' | 'visual' | 'structure';
+  severity: 'warning' | 'info';
+  message: string;
+  suggestion: string;
+}
+
+export interface ScriptPrecisionReport {
+  overallScore: number;
+  durationScore: number;
+  topicScore: number;
+  visualSyncScore: number;
+  structureScore: number;
+  totalWords: number;
+  estimatedVoiceSec: number;
+  configuredDurationSec: number;
+  targetDurationSec: number;
+  issues: ScriptPrecisionIssue[];
+  aiNotes?: string[];
+}
+
+export type TrendCategoryId =
+  | 'all'
+  | 'tech'
+  | 'education'
+  | 'lifestyle'
+  | 'business'
+  | 'history'
+  | 'viral';
+
+export interface AiTrendItem {
+  id: string;
+  title: string;
+  category: Exclude<TrendCategoryId, 'all'>;
+  region: string;
+  trafficLabel: string;
+  source: string;
+  sourceUrl?: string;
+  publishedAt?: string;
+  summary: string;
+  hookFormula: string;
+  promptTemplate: string;
+  recommendedStyle: VisualStyle;
+  recommendedSubtitle: SubtitleStylePreset;
+  recommendedColorGrade: ColorGradePreset;
+  recommendedMusic: MusicMood;
+  recommendedAspectRatio: AspectRatio;
+  recommendedDurationSec: number;
+  hashtags: string[];
 }
